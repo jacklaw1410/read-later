@@ -154,6 +154,10 @@ public struct FigureImageView: View {
                             alignment: .center
                         )
                 }
+                // The dialog marker lives on the image area, not the outer
+                // stack: an identifier on the stack shadows the zoom bar
+                // buttons below it, and the three controls lose their IDs.
+                .accessibilityIdentifier(AccessibilityID.figureEnlarge)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -161,7 +165,6 @@ public struct FigureImageView: View {
         }
         .frame(height: figureDialogHeight(viewportHeight: viewportHeight))
         .padding(Theme.screenGutter)
-        .accessibilityIdentifier(AccessibilityID.figureEnlarge)
         .transaction { $0.disablesAnimations = reduceMotion }
     }
 
