@@ -39,10 +39,12 @@ public enum WashableTextStyle: Sendable, Hashable {
     case small
 }
 
-/// Ink for the platform text view. Skipped blocks use reduced ink.
+/// Ink for the platform text view. Skipped blocks use reduced ink;
+/// captions and other meta lines use secondary ink.
 public enum WashableTextTone: Sendable, Hashable {
     case ink
     case skip
+    case meta
 }
 
 /// One marked range inside a text view, with the emphasis to draw.

@@ -22,6 +22,9 @@ public struct BlockView: View {
     /// Pull-quote voice policy. `.readTwice` renders the quote visual with
     /// the wash; `.neverSpoken` keeps the skip shell. One-line owner veto.
     private let pullQuotePolicy: PullQuotePolicy
+    /// V4 table scroll hint. True only when the grid overflows its viewport,
+    /// measured by paired width preferences in `gridBody`.
+    @State private var showsTableHint = false
 
     public init(
         block: ReadLaterCore.Block,
@@ -61,9 +64,13 @@ public struct BlockView: View {
         case .code:
             SkipShell(label: BlockKind.code.skipChipLabel) { codeBody }
         case .table:
-            SkipShell(label: BlockKind.table.skipChipLabel) { tableBody }
+            // V4: the grid scrolls in place with its caption below. No
+            // shell box and no chip — the scroll region's accessibility
+            // label carries the skipped-by-audio mark keeping order.
+            tableBody
         case .figure, .image:
-            SkipShell(label: BlockKind.figure.skipChipLabel) { figureBody }
+            // V4: a tappable placeholder with its caption below. No shell.
+            figureBody
         case .math:
             SkipShell(label: BlockKind.math.skipChipLabel) { mathBody }
         case .embed:
@@ -177,41 +184,60 @@ public struct BlockView: View {
         // field carries the caption source today.
         Text(block.text)
             .font(Theme.code())
-            .foregroundStyle(Theme.skipInk)
+            .foregroundStyle(Theme.inkSecondary)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var tableBody: some View {
-        // The caption ships inside the table text (slice invariant), so the
-        // grid would repeat it. `tableDisplay` prefers the `caption` field
-        // and drops the duplicate row; the caption renders once above the
-        // grid, washed when spoken (caption sentences carry slots), tappable
-        // for lookup either way. Figure captions keep the same contract in
+        // V4: the grid first, the caption below it and OUTSIDE the scroll
+        // area, so media meets the eye before the meta line. The caption
+        // ships inside the table text (slice invariant), so the grid would
+        // repeat it: `tableDisplay` prefers the `caption` field and drops
+        // the duplicate row. Figure captions keep the same contract in
         // `figureBody`.
         let display = tableDisplay(caption: block.caption, rows: tableRows())
         return VStack(alignment: .leading, spacing: 8) {
+            if !display.rows.isEmpty {
+                gridBody(rows: display.rows)
+            }
             if let caption = display.caption {
                 WashableText(
                     text: caption,
                     slots: spokenSlots,
                     wash: wash,
                     style: .small,
-                    tone: spokenSlots.isEmpty ? .skip : .ink
+                    tone: .meta
                 ) { slot, word in
                     tap(slot, word)
                 }
+                .accessibilityIdentifier(AccessibilityID.tableCaption)
             }
-            if !display.rows.isEmpty {
-                gridBody(rows: display.rows)
-            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(BlockKind.table.skipChipLabel ?? "Table")
+    }
+
+    /// Width keys for the V4 trailing-edge scroll hint. The grid reports
+    /// its width, the viewport reports its own; the hint shows only when
+    /// the grid overflows.
+    private struct TableWidths: PreferenceKey, Equatable {
+        static var defaultValue: TableWidths { TableWidths() }
+        var content: CGFloat?
+        var viewport: CGFloat?
+        static func reduce(value: inout TableWidths, nextValue: () -> TableWidths) {
+            let next = nextValue()
+            if next.content != nil { value.content = next.content }
+            if next.viewport != nil { value.viewport = next.viewport }
         }
     }
 
     private func gridBody(rows: [[String]]) -> some View {
-        // Wide tables scroll INSIDE the shell, never the reader (§6, Q21:
-        // tables scroll, never enlarge). Cells keep a floor width so a wide
-        // grid overflows into the scroll view instead of crushing.
+        // Wide tables scroll INSIDE the reader, never enlarge (Q21: tables
+        // scroll, never enlarge). Cells keep a floor width so a wide grid
+        // overflows into the scroll view instead of crushing. The scroll
+        // view bleeds to the screen edges (negative gutter padding, content
+        // padding restored inside) and a trailing gradient hints at more.
         ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
@@ -232,19 +258,40 @@ public struct BlockView: View {
                     }
                 }
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                    .background(rowIndex == 0 ? Theme.chipSurface : Color.clear)
-                    .fontWeight(rowIndex == 0 ? .bold : .regular)
-                    if rowIndex < rows.count - 1 {
-                        Divider()
-                    }
+            .padding(.horizontal, Theme.screenGutter)
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: TableWidths.self,
+                        value: TableWidths(content: geo.size.width, viewport: nil)
+                    )
                 }
             }
         }
+        .padding(.horizontal, -Theme.screenGutter)
+        .background {
+            GeometryReader { geo in
+                Color.clear.preference(key: TableWidths.self, value: TableWidths(content: nil, viewport: geo.size.width))
+            }
+        }
+        .onPreferenceChange(TableWidths.self) { widths in
+            if let content = widths.content, let viewport = widths.viewport {
+                showsTableHint = tableContentOverflows(contentWidth: content, viewportWidth: viewport)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if showsTableHint {
+                LinearGradient(
+                    colors: [.clear, Theme.inkSecondary.opacity(0.14)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 24)
+                .allowsHitTesting(false)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityIdentifier(AccessibilityID.tableScroll)
     }
 
     private var figureBody: some View {
@@ -260,22 +307,20 @@ public struct BlockView: View {
     private var mathBody: some View {
         Text(block.text)
             .font(Theme.body())
-            .foregroundStyle(Theme.skipInk)
+            .foregroundStyle(Theme.inkSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
     }
 
     private var embedBody: some View {
-        // Q21 keeps the calm type; the shell revamp is a design session.
-        // The open-original action appears only once the extractor supplies
-        // an embed target URL through `onOpenOriginal` — no seam today.
-        VStack(spacing: 8) {
+        // Q21 keeps the calm type; the open-original action appears only
+        // once the extractor supplies an embed target URL through
+        // `onOpenOriginal` — no seam today.
+        VStack(alignment: .leading, spacing: 8) {
             Text("\(block.text) · audio skips")
                 .font(Theme.caption())
-                .foregroundStyle(Theme.skipInk)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, onOpenOriginal == nil ? 14 : 4)
+                .foregroundStyle(Theme.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let onOpenOriginal {
                 Button("Open original ↗", action: onOpenOriginal)
                     .buttonStyle(SecondaryActionButtonStyle())
@@ -288,11 +333,11 @@ public struct BlockView: View {
     private var pullQuoteBody: some View {
         HStack(spacing: 0) {
             Rectangle()
-                .fill(Theme.skipBorder)
+                .fill(Theme.inkSecondary)
                 .frame(width: ReaderMetrics.quoteBorder)
             Text(block.text)
                 .font(.system(size: 16, weight: .regular, design: .serif).italic())
-                .foregroundStyle(Theme.skipInk)
+                .foregroundStyle(Theme.inkSecondary)
                 .padding(.leading, 10)
         }
     }
@@ -369,39 +414,37 @@ public struct BlockView: View {
     }
 }
 
-/// Reduced-ink shell for a block the audio skips. Never plain grey and never
-/// alpha-only: it keeps its own surface, border and chip.
+/// Shell L: a transparent ghost indent, not a box. One solid 2 pt hairline
+/// on the leading edge, content 16 pt in, and a 20 pt stroked mute badge
+/// sitting on the hairline that carries the skip — so the text stays clean
+/// with no uppercase chip. The `label` names the skip to accessibility.
 struct SkipShell<Content: View>: View {
     var label: String?
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let label {
-                SkipChip(text: label)
+        HStack(alignment: .top, spacing: 0) {
+            Rectangle()
+                .fill(Theme.line)
+                .frame(width: 2)
+            VStack(alignment: .leading, spacing: 8) {
+                content()
             }
-            content()
+            .padding(.leading, 16)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Theme.skipSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.skipBorder, lineWidth: 1))
-    }
-}
-
-struct SkipChip: View {
-    var text: String
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(Theme.chip())
-            .tracking(Theme.chipTracking)
-            .foregroundStyle(Theme.chipInk)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Theme.chipSurface)
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Theme.chipBorder, lineWidth: 1))
+        .overlay(alignment: .topLeading) {
+            Image(systemName: "speaker.slash")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.inkSecondary)
+                .frame(width: 20, height: 20)
+                .background(Theme.paper)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                .offset(x: -10)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label ?? "Skipped by audio")
+        .accessibilityIdentifier(AccessibilityID.skipShell)
     }
 }

@@ -115,6 +115,22 @@ extension Theme {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xC9CDD2) : NSColor.washHex(0x191C1F) }
     }
 
+    /// Secondary ink for meta lines (figure and table captions). Reads the
+    /// generated `inkSecondary` pair so dark mode cannot be forgotten.
+    static var platformMetaInk: NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xA8B0B8) : NSColor.washHex(0x5B6570) }
+    }
+
+    /// Base ink for a wash tone: spoken ink, reduced skip ink, or secondary
+    /// meta ink. One switch so a new tone cannot silently render as ink.
+    static func platformBaseInk(for tone: WashableTextTone) -> NSColor {
+        switch tone {
+        case .skip: return platformSkipInk
+        case .meta: return platformMetaInk
+        case .ink: return platformInk
+        }
+    }
+
     static func platformFont(for style: WashableTextStyle) -> NSFont {
         switch style {
         case .body:
@@ -454,7 +470,7 @@ struct _WashableTextView: NSViewRepresentable {
         paragraph.minimumLineHeight = ReaderMetrics.bodyLineHeight
         paragraph.maximumLineHeight = ReaderMetrics.bodyLineHeight
         }
-        let ink = tone == .skip ? Theme.platformSkipInk : Theme.platformInk
+        let ink = Theme.platformBaseInk(for: tone)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: Theme.platformFont(for: style),
             .foregroundColor: ink,
@@ -604,6 +620,21 @@ extension Theme {
 
     static var platformSkipInk: UIColor {
         UIColor { $0.userInterfaceStyle == .dark ? UIColor.washHex(0xC9CDD2) : UIColor.washHex(0x191C1F) }
+    }
+
+    /// Secondary ink for meta lines (figure and table captions).
+    static var platformMetaInk: UIColor {
+        UIColor { $0.userInterfaceStyle == .dark ? UIColor.washHex(0xA8B0B8) : UIColor.washHex(0x5B6570) }
+    }
+
+    /// Base ink for a wash tone: spoken ink, reduced skip ink, or secondary
+    /// meta ink. One switch so a new tone cannot silently render as ink.
+    static func platformBaseInk(for tone: WashableTextTone) -> UIColor {
+        switch tone {
+        case .skip: return platformSkipInk
+        case .meta: return platformMetaInk
+        case .ink: return platformInk
+        }
     }
 
     static func platformFont(for style: WashableTextStyle) -> UIFont {
@@ -957,7 +988,7 @@ struct _WashableTextView: UIViewRepresentable {
             paragraph.minimumLineHeight = ReaderMetrics.bodyLineHeight
             paragraph.maximumLineHeight = ReaderMetrics.bodyLineHeight
             }
-            let ink = tone == .skip ? Theme.platformSkipInk : Theme.platformInk
+            let ink = Theme.platformBaseInk(for: tone)
             let built = NSMutableAttributedString(string: text, attributes: [
                 .font: Theme.platformFont(for: style),
                 .foregroundColor: ink,

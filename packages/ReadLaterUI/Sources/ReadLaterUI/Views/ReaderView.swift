@@ -255,7 +255,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("NOTES")
+            Text("Notes")
                 .font(Theme.mono())
                 .foregroundStyle(Theme.inkSecondary)
             Divider()

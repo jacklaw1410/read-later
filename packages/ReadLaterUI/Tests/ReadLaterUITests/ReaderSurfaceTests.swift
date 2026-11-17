@@ -273,12 +273,12 @@ final class ReaderSurfaceTests: XCTestCase {
     // MARK: - Fidelity slice: shell labels and image naming
 
     func testMathChipLabelIsFormula() {
-        XCTAssertEqual(BlockKind.math.skipChipLabel, "formula · skipped by audio")
+        XCTAssertEqual(BlockKind.math.skipChipLabel, "Formula · skipped by audio")
     }
 
     func testFigureAndImageChipsStayCalm() {
-        XCTAssertEqual(BlockKind.figure.skipChipLabel, "image · skipped by audio")
-        XCTAssertEqual(BlockKind.image.skipChipLabel, "image · skipped by audio")
+        XCTAssertEqual(BlockKind.figure.skipChipLabel, "Image · skipped by audio")
+        XCTAssertEqual(BlockKind.image.skipChipLabel, "Image · skipped by audio")
     }
 
     func testAccessibleImageLabelUsesAlt() {
