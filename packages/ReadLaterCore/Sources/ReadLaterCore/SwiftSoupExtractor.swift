@@ -447,10 +447,17 @@ private struct BlockWalker {
                 for url in chunk.urls where !fallbackURLs.contains(url) { fallbackURLs.append(url) }
             }
             // One chunk: its text carries the bare-URL rewrite, so it is
-            // the block text and the marks are valid against it.
-            let fallbackText = inline.count == 1 ? inline[0].text : text
+            // the block text and the marks are valid against it. Several
+            // chunks: the raw text never passed through the run, so rewrite
+            // its plaintext URLs the same way (marks stay empty there).
+            let fallbackText: String
             if inline.count == 1 {
+                fallbackText = inline[0].text
                 fallbackMarks = inline[0].marks
+            } else {
+                let rewritten = Self.rewritePlainURLs(text)
+                for url in rewritten.urls where !fallbackURLs.contains(url) { fallbackURLs.append(url) }
+                fallbackText = rewritten.text
             }
             emit(
                 Classifier.classify(
@@ -474,7 +481,10 @@ private struct BlockWalker {
         // and the image path stayed dead. Capture src/srcset/alt instead;
         // the block keeps the reference and the placeholder keeps the caption.
         let imageRef = Self.imageRef(of: element, tag: tag)
-        guard !text.isEmpty || imageRef.url != nil else { return }
+        // Media shells carry no text either: a bare video/audio/embed keeps
+        // its source for the open-original action instead of dropping.
+        let embedRef = Self.embedRef(of: element, tag: tag)
+        guard !text.isEmpty || imageRef.url != nil || embedRef != nil else { return }
         if tag != "pre" && tag != "code" {
             // Older pages break paragraphs with `<br /><br />` inside one `<p>`, and
             // the text API turns each break into a space. Split on the breaks so each
@@ -528,7 +538,9 @@ private struct BlockWalker {
             alt: imageRef.alt,
             urls: urls.isEmpty ? nil : urls,
             marks: marks.isEmpty ? nil : marks,
-            anchorID: Self.idOf(element)
+            anchorID: Self.idOf(element),
+            pixelHint: imageRef.pixelHint,
+            embedURL: embedRef
         )
     }
 
@@ -741,7 +753,7 @@ private struct BlockWalker {
         }
     }
 
-    mutating func emit(_ verdict: Classification, text: String, imageURL: String? = nil, alt: String? = nil, urls: [String]? = nil, marks: [InlineMark]? = nil, ordinal: Int? = nil, caption: String? = nil, anchorID: String? = nil) {
+    mutating func emit(_ verdict: Classification, text: String, imageURL: String? = nil, alt: String? = nil, urls: [String]? = nil, marks: [InlineMark]? = nil, ordinal: Int? = nil, caption: String? = nil, anchorID: String? = nil, pixelHint: PixelHint? = nil, embedURL: String? = nil) {
         blocks.append(Block(
             id: nextID,
             kind: verdict.kind,
@@ -754,7 +766,9 @@ private struct BlockWalker {
             urls: urls,
             ordinal: ordinal,
             caption: caption,
-            anchorID: anchorID
+            anchorID: anchorID,
+            pixelHint: pixelHint,
+            embedURL: embedURL
         ))
         nextID += 1
     }
@@ -769,24 +783,25 @@ private struct BlockWalker {
     /// when it is an `img`, else its first descendant `img` (a `figure`
     /// wrapping one). Prefers `src`; falls back to the first `srcset`
     /// candidate. URLs stay as written — no base resolution yet.
-    static func imageRef(of element: Element, tag: String) -> (url: String?, alt: String?) {
+    static func imageRef(of element: Element, tag: String) -> (url: String?, alt: String?, pixelHint: PixelHint?) {
         let img: Element?
         if tag == "img" {
             img = element
         } else if tag == "figure" {
             img = ((try? element.select("img")) ?? Elements()).array().first
         } else {
-            return (nil, nil)
+            return (nil, nil, nil)
         }
-        guard let img else { return (nil, nil) }
+        guard let img else { return (nil, nil, nil) }
         let alt = (try? img.attr("alt")).flatMap { $0.isEmpty ? nil : $0 }
+        let hint = Self.pixelHint(of: img)
         if let src = try? img.attr("src"), !src.isEmpty {
-            return (src, alt)
+            return (src, alt, hint)
         }
         if let srcset = try? img.attr("srcset"), !srcset.isEmpty {
-            return (firstSrcsetURL(srcset), alt)
+            return (firstSrcsetURL(srcset), alt, hint)
         }
-        return (nil, alt)
+        return (nil, alt, hint)
     }
 
     /// First URL in a `srcset` list (`"a.jpg 1x, b.jpg 2x"` → `"a.jpg"`).
@@ -797,6 +812,99 @@ private struct BlockWalker {
             if !url.isEmpty { return url }
         }
         return nil
+    }
+
+    /// Advisory pixel observations for one `img` (`spec/fidelity-rebuild.md`
+    /// §4, additive for Q21/session use). Records `width`/`height` when
+    /// numeric, `aria-hidden`, and `hidden`/hidden-CSS markers. Nil when
+    /// nothing was observed. Never a verdict: the renderer still decides.
+    static func pixelHint(of img: Element) -> PixelHint? {
+        let width = (try? img.attr("width")).flatMap(Self.intValue)
+        let height = (try? img.attr("height")).flatMap(Self.intValue)
+        var ariaHidden: Bool?
+        if img.hasAttr("aria-hidden") {
+            let value = ((try? img.attr("aria-hidden")) ?? "").lowercased()
+            ariaHidden = value == "false" ? nil : true
+        }
+        var hidden: Bool?
+        if img.hasAttr("hidden") {
+            hidden = true
+        } else if let style = try? img.attr("style") {
+            let flat = style.lowercased().replacingOccurrences(of: " ", with: "")
+            if flat.contains("display:none") || flat.contains("visibility:hidden")
+                || flat.contains("visibility:collapse")
+            {
+                hidden = true
+            }
+        }
+        guard width != nil || height != nil || ariaHidden != nil || hidden != nil else { return nil }
+        return PixelHint(width: width, height: height, ariaHidden: ariaHidden, hidden: hidden)
+    }
+
+    /// Leading integer of an attribute (`"800"` → `800`, `"800px"` → `800`).
+    /// Nil when the value carries no digits.
+    static func intValue(_ raw: String) -> Int? {
+        let digits = String(raw.prefix(while: { $0.isNumber }))
+        return digits.isEmpty ? nil : Int(digits)
+    }
+
+    /// The media source for an embed shell (`video`/`audio`/`embed`/`iframe`
+    /// `src`, `object` `data`, else the first nested `<source>`). As
+    /// written, unresolved. Nil for every other tag. The open-original
+    /// action reads this; voice ignores it.
+    static func embedRef(of element: Element, tag: String) -> String? {
+        switch tag {
+        case "video", "audio", "embed", "iframe":
+            if let src = try? element.attr("src"), !src.isEmpty { return src }
+        case "object":
+            if let data = try? element.attr("data"), !data.isEmpty { return data }
+            if let src = try? element.attr("src"), !src.isEmpty { return src }
+        default:
+            return nil
+        }
+        if let source = ((try? element.select("source")) ?? Elements()).array().first,
+           let src = try? source.attr("src"), !src.isEmpty
+        {
+            return src
+        }
+        return nil
+    }
+
+    // MARK: - Plaintext bare URLs (`spec/fidelity-rebuild.md` §5)
+
+    /// Rewrites plaintext bare URLs to their short domain for speech
+    /// (`"Visit https://example.com/x now"` → `"Visit example.com now"`).
+    /// Returns the rewritten text plus every full URL in order. Voice never
+    /// reads a raw URL; the full target rides in `urls`.
+    static func rewritePlainURLs(_ text: String) -> (text: String, urls: [String]) {
+        guard let regex = try? NSRegularExpression(
+            pattern: "(https?://[^\\s<>\"']+|www\\.[^\\s<>\"']+)",
+            options: .caseInsensitive
+        ) else { return (text, []) }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return (text, []) }
+        var out = text
+        var urls: [String] = []
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: out) else { continue }
+            var url = String(out[range])
+            // Trailing punctuation is sentence ink, not address.
+            while let last = url.last, ".,;:!?)'\"›»]}".contains(last) || (last == "." ) {
+                url = String(url.dropLast())
+            }
+            // A trailing `...` ellipsis left a stub: keep stripping.
+            while url.hasSuffix(".") { url = String(url.dropLast()) }
+            guard !url.isEmpty else { continue }
+            // Skip email-shaped tokens the `www.` arm may catch mid-word.
+            if url.contains("@") { continue }
+            let domain = shortDomain(of: url)
+            guard !domain.isEmpty, domain != url else { continue }
+            let tail = String(out[range]).dropFirst(url.count)
+            out.replaceSubrange(range, with: domain + tail)
+            if !urls.contains(url) { urls.insert(url, at: 0) }
+        }
+        return (out, urls)
     }
 
     // MARK: - Element helpers
@@ -861,20 +969,31 @@ private struct BlockWalker {
                 }
                 return
             }
+            // Plaintext bare URLs speak the short domain (`§5`): rewrite
+            // before buffering so mark offsets stay valid. Inside a link
+            // the link path owns the text; skip the rewrite there.
+            var source = value
+            if linkDepth == 0 {
+                let rewritten = BlockWalker.rewritePlainURLs(value)
+                for url in rewritten.urls where !pendingURLs.contains(url) {
+                    pendingURLs.append(url)
+                }
+                source = rewritten.text
+            }
             beforeInline()
             // Single-space on append, so mark offsets stay valid without a
             // second normalise pass. Leading/trailing space trims at flush.
-            if let first = value.first, first.isWhitespace,
+            if let first = source.first, first.isWhitespace,
                !buffer.isEmpty, buffer.last?.isWhitespace == false
             {
                 buffer += " "
             }
-            let parts = value.split(whereSeparator: { $0.isWhitespace })
+            let parts = source.split(whereSeparator: { $0.isWhitespace })
             buffer += parts.joined(separator: " ")
-            if let last = value.last, last.isWhitespace {
+            if let last = source.last, last.isWhitespace {
                 buffer += " "
             }
-            if linkDepth > 0 { linkBuffer += value.count }
+            if linkDepth > 0 { linkBuffer += source.count }
         }
 
         mutating func add(inline element: Element) {

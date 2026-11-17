@@ -235,7 +235,7 @@ final class ReaderSurfaceTests: XCTestCase {
         return BlockView(
             block: block,
             wash: .idle,
-            spoken: SpokenIndex(plan: plan),
+            spoken: SpokenWordNumbering(plan: plan),
             onTapWord: { _, _, _ in },
             onTapNote: { _ in }
         )

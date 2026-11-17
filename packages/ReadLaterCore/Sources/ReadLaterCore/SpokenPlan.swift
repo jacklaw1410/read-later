@@ -155,13 +155,36 @@ enum SpokenPlanEngine {
     /// TTS string for one sentence. First sentence of an ordered item
     /// carries the ordinal; every other sentence is the slice verbatim.
     static func utteranceText(block: Block, sentence: Sentence) -> String {
+        utteranceText(block: block, sentence: sentence, previous: nil)
+    }
+
+    /// TTS string with the preceding sibling for definition joins
+    /// (`spec/fidelity-rebuild.md` §13): a `dd` block whose previous
+    /// sibling is a `dt` reads `"term: definition"` on its first sentence.
+    /// Blocks stay separate; only the utterance joins. `previous` is the
+    /// immediately preceding sibling in the same parent (pass nil when
+    /// unknown). Ordinal and definition prefixes never combine.
+    static func utteranceText(block: Block, sentence: Sentence, previous: Block?) -> String {
         let first = block.spoken.min(by: { $0.offset < $1.offset })
-        if let prefix = ordinalPrefix(for: block),
-           let first, first.offset == sentence.offset, first.length == sentence.length
-        {
+        let isFirst = first.map { $0.offset == sentence.offset && $0.length == sentence.length } ?? true
+        if isFirst, let prefix = ordinalPrefix(for: block) {
+            return prefix + sentence.text
+        }
+        if isFirst, let prefix = definitionPrefix(for: block, previous: previous) {
             return prefix + sentence.text
         }
         return sentence.text
+    }
+
+    /// Voice prefix for a definition (`"term: "`). Nil unless `block` is
+    /// a `dd` item and `previous` is its `dt` term sibling. The term is
+    /// the previous block's text verbatim; like the ordinal prefix it
+    /// lives outside `spoken` so the karaoke invariant holds.
+    static func definitionPrefix(for block: Block, previous: Block?) -> String? {
+        guard block.reason == "dd", let previous, previous.reason == "dt" else { return nil }
+        let term = previous.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return nil }
+        return term + ": "
     }
 
     // MARK: - Helpers (module-internal, shared with the invariant)

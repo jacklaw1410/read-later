@@ -331,6 +331,19 @@ public enum SpokenPlanBuilder {
     public static func utteranceText(block: Block, sentence: Sentence) -> String {
         SpokenPlanEngine.utteranceText(block: block, sentence: sentence)
     }
+
+    /// TTS string with the preceding sibling: a `dd` block after a `dt`
+    /// reads `"term: definition"` on its first sentence. Blocks stay
+    /// separate; only the utterance joins.
+    public static func utteranceText(block: Block, sentence: Sentence, previous: Block?) -> String {
+        SpokenPlanEngine.utteranceText(block: block, sentence: sentence, previous: previous)
+    }
+
+    /// Voice prefix for a definition (`"term: "`). Nil unless `block` is
+    /// a `dd` item and `previous` is its `dt` term sibling.
+    public static func definitionPrefix(for block: Block, previous: Block?) -> String? {
+        SpokenPlanEngine.definitionPrefix(for: block, previous: previous)
+    }
 }
 
 public struct InvariantViolation: Sendable, Hashable, CustomStringConvertible {

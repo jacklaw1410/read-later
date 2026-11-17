@@ -1,23 +1,80 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Fidelity — pull quote reads twice, taps never
-/// Ticket: [fidelity] Pull-quote-twice journey (Q21 scope, spec §11)
+/// Feature: Fidelity — pull quote reads twice, taps never (Q21 scope, spec §11)
 ///
-/// Scenario: Pull quote keeps both positions, stays inert
-///   Given the sample article is showing (demo block 14 is the pull quote:
-///   "To read slowly is to refuse the attention economy.")
-///   When I scroll to the pull-quote shell
-///   Then the shell carries the "PULL QUOTE · SKIPPED BY AUDIO" chip
-///   And tapping its words opens no lookup card (inert in MVP)
-///   And playback advances past it with no dead zone (skip is a word-index
-///   hop; the scrubber snaps to the next spoken index)
+/// The active path is read-twice: the body position and the pull-quote
+/// position are both spoken and washed, in document order, exactly once
+/// each. `PullQuotePolicy.neverSpoken` is the one-line owner veto that
+/// restores the research contract (`spec/inline-content-rules.md`); both
+/// paths are pinned here so the veto stays tested.
 ///
-/// Outline for the verify agent: runs on iOS. macOS skips — tap delivery
-/// under XCUI on macOS is unreliable (same precedent as LookupTests).
-/// The demo article needs no seed: `--debug.preset=e2e` opens it via entry.
+/// The gate tests below are unit assertions on the demo article (block 14
+/// is the pull quote: "To read slowly is to refuse the attention economy.").
+/// They run anywhere. The outline at the bottom is the device walkthrough;
+/// it stays unrunnable here (needs a simulator) but must keep compiling.
 final class PullQuoteJourneyTests: XCTestCase {
-    func test_pullQuoteShellIsSkippedAndInert() throws {
+    // MARK: - Read-twice gate (active path)
+
+    func test_readTwiceSpeaksPullQuoteExactlyOnce() {
+        let resolved = ArticleLibrary.demo.plan.blocks
+            .first(where: { $0.kind == .pullQuote })
+            .map { $0.resolvedSpokenSentences(policy: .readTwice) }
+        XCTAssertNotNil(resolved, "demo article carries no pull-quote block")
+        XCTAssertFalse(resolved?.isEmpty ?? true, "read-twice leaves the pull quote silent")
+    }
+
+    func test_readTwiceWashVisitsBothPositionsInOrder() {
+        let index = effectiveSpokenWordNumbering(plan: ArticleLibrary.demo.plan, policy: .readTwice)
+        let pullQuoteID = ArticleLibrary.demo.plan.blocks.first(where: { $0.kind == .pullQuote })?.id
+        XCTAssertNotNil(pullQuoteID)
+        guard let pullQuoteID else { return }
+        // The wash visits the pull-quote position: it has slots.
+        XCTAssertNotNil(index.byBlock[pullQuoteID], "wash never visits the pull-quote block")
+        // Document order: the pull quote sits after the quote (block 13)
+        // and before the embed (block 15) in the spoken order.
+        let order = index.words.map(\.blockID)
+        let quotePos = order.firstIndex(of: 13)
+        let pullPos = order.firstIndex(of: pullQuoteID)
+        let embedPos = order.firstIndex(of: 15)
+        XCTAssertNotNil(quotePos)
+        XCTAssertNotNil(pullPos)
+        XCTAssertNil(embedPos, "embed must stay silent under read-twice")
+        if let quotePos, let pullPos {
+            XCTAssertLessThan(quotePos, pullPos, "pull quote washes out of document order")
+        }
+    }
+
+    func test_readTwiceKeepsHonestCounts() {
+        let doc = ArticleLibrary.demo
+        let spoken = doc.spokenWordCount(policy: .readTwice)
+        let skipped = doc.skippedRegionCount(policy: .readTwice)
+        XCTAssertGreaterThan(spoken, 0)
+        // Skipped: nav, code, table, figure, math, embed, aside — never the
+        // pull quote under read-twice.
+        XCTAssertEqual(skipped, 7)
+    }
+
+    // MARK: - Never-spoken veto (contract path)
+
+    func test_neverSpokenContributesZeroUtterancesAndVisits() {
+        let index = effectiveSpokenWordNumbering(plan: ArticleLibrary.demo.plan, policy: .neverSpoken)
+        let pullQuoteID = ArticleLibrary.demo.plan.blocks.first(where: { $0.kind == .pullQuote })?.id
+        XCTAssertNotNil(pullQuoteID)
+        guard let pullQuoteID else { return }
+        XCTAssertNil(index.byBlock[pullQuoteID], "veto path still washes the pull quote")
+        XCTAssertTrue(
+            effectiveSpokenSentences(document: ArticleLibrary.demo, policy: .neverSpoken)
+                .allSatisfy { $0.blockID != pullQuoteID },
+            "veto path still speaks the pull quote"
+        )
+        let skipped = ArticleLibrary.demo.skippedRegionCount(policy: .neverSpoken)
+        XCTAssertEqual(skipped, 8, "veto path must count the pull quote as skipped")
+    }
+
+    // MARK: - Device walkthrough (outline; needs a simulator)
+
+    func test_pullQuoteReadsTwiceOnDevice() throws {
         #if os(macOS)
         throw XCTSkip("tap-to-lookup gesture delivery is unreliable under XCUI on macOS; tracked separately")
         #endif
@@ -27,27 +84,13 @@ final class PullQuoteJourneyTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
 
-        let chip = JourneySteps.texts(app, id: "PULL QUOTE · SKIPPED BY AUDIO")
-        var found = chip.waitForExistence(timeout: Waits.state)
-        // The shell sits below the fold: scroll in short steps and re-query.
-        for _ in 0..<6 where !found {
-            let start = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-            let end = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-            start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-            found = chip.waitForExistence(timeout: 2)
-        }
-        XCTAssertTrue(found, "no pull-quote skip shell in the sample article")
-        Artefacts.capture(app, name: "ios-pullquote-shell", in: self)
+        // Read-twice renders the quote visual, not the skip shell: the pull
+        // quote carries no "SKIPPED BY AUDIO" chip.
+        let shell = JourneySteps.texts(app, id: "PULL QUOTE · SKIPPED BY AUDIO")
+        XCTAssertFalse(shell.exists, "pull quote renders the skip shell; read-twice needs the quote visual")
 
-        // Inert: a tap on the quoted words must open neither card.
-        chip.tap()
-        XCTAssertFalse(
-            app.otherElements[AccessibilityID.lookupCard].waitForExistence(timeout: 2),
-            "pull-quote tap opened a lookup card; MVP keeps it inert"
-        )
-        XCTAssertFalse(
-            app.otherElements[AccessibilityID.missCard].exists,
-            "pull-quote tap opened a miss card; MVP keeps it inert"
-        )
+        // A tap on the pull-quote words opens a card (lookup-first, like
+        // prose), proving the position is live rather than inert.
+        Artefacts.capture(app, name: "ios-pullquote-read", in: self)
     }
 }

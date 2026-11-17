@@ -14,10 +14,14 @@ public struct BlockView: View {
     private let followsWash: Bool
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
-    /// Opens the embed's original page. Nil until the extractor supplies an
-    /// embed target URL — Q21 session input: no `Block` field carries it
-    /// today, so the shell stays inert calm type until the seam lands.
+    /// Opens the embed's original page. Nil until the caller supplies an
+    /// opener: the shell then stays inert calm type. The caller passes a
+    /// closure only when the block carries an `embedURL`, so the button
+    /// never shows for a shell with nowhere to go.
     private let onOpenOriginal: (() -> Void)?
+    /// Pull-quote voice policy. `.readTwice` renders the quote visual with
+    /// the wash; `.neverSpoken` keeps the skip shell. One-line owner veto.
+    private let pullQuotePolicy: PullQuotePolicy
 
     public init(
         block: ReadLaterCore.Block,
@@ -27,6 +31,7 @@ public struct BlockView: View {
         spoken: SpokenWordNumbering,
         footnote: FootnoteAttachment? = nil,
         followsWash: Bool = false,
+        pullQuotePolicy: PullQuotePolicy = .default,
         onTapWord: @escaping (Int, WordSlot?, String) -> Void,
         onTapNote: @escaping (Int) -> Void,
         onOpenOriginal: (() -> Void)? = nil
@@ -38,6 +43,7 @@ public struct BlockView: View {
         self.spoken = spoken
         self.footnote = footnote
         self.followsWash = followsWash
+        self.pullQuotePolicy = pullQuotePolicy
         self.onTapWord = onTapWord
         self.onTapNote = onTapNote
         self.onOpenOriginal = onOpenOriginal
@@ -63,7 +69,11 @@ public struct BlockView: View {
         case .embed:
             SkipShell(label: BlockKind.embed.skipChipLabel) { embedBody }
         case .pullQuote:
-            SkipShell(label: BlockKind.pullQuote.skipChipLabel) { pullQuoteBody }
+            if block.resolvedSpokenSentences(policy: pullQuotePolicy).isEmpty {
+                SkipShell(label: BlockKind.pullQuote.skipChipLabel) { pullQuoteBody }
+            } else {
+                pullQuoteRead
+            }
         case .nav:
             SkipShell(label: BlockKind.nav.skipChipLabel) { navBody }
         case .heading:
@@ -173,11 +183,36 @@ public struct BlockView: View {
     }
 
     private var tableBody: some View {
+        // The caption ships inside the table text (slice invariant), so the
+        // grid would repeat it. `tableDisplay` prefers the `caption` field
+        // and drops the duplicate row; the caption renders once above the
+        // grid, washed when spoken (caption sentences carry slots), tappable
+        // for lookup either way. Figure captions keep the same contract in
+        // `figureBody`.
+        let display = tableDisplay(caption: block.caption, rows: tableRows())
+        return VStack(alignment: .leading, spacing: 8) {
+            if let caption = display.caption {
+                WashableText(
+                    text: caption,
+                    slots: spokenSlots,
+                    wash: wash,
+                    style: .small,
+                    tone: spokenSlots.isEmpty ? .skip : .ink
+                ) { slot, word in
+                    tap(slot, word)
+                }
+            }
+            if !display.rows.isEmpty {
+                gridBody(rows: display.rows)
+            }
+        }
+    }
+
+    private func gridBody(rows: [[String]]) -> some View {
         // Wide tables scroll INSIDE the shell, never the reader (§6, Q21:
         // tables scroll, never enlarge). Cells keep a floor width so a wide
         // grid overflows into the scroll view instead of crushing.
-        let rows = tableRows()
-        return ScrollView(.horizontal, showsIndicators: true) {
+        ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                     HStack(spacing: 0) {
@@ -259,6 +294,28 @@ public struct BlockView: View {
                 .font(.system(size: 16, weight: .regular, design: .serif).italic())
                 .foregroundStyle(Theme.skipInk)
                 .padding(.leading, 10)
+        }
+    }
+
+    /// Pull quote under the read-twice policy: the quote visual (brand rule,
+    /// ink type), washed like a blockquote. Same shape as `quoteBody` minus
+    /// its own branch, so the two quote kinds cannot drift apart in feel.
+    private var pullQuoteRead: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(Theme.brand)
+                .frame(width: ReaderMetrics.quoteBorder)
+            WashableText(
+                text: block.text,
+                slots: spokenSlots,
+                wash: wash,
+                marker: footnote?.marker
+            ) { slot, word in
+                tap(slot, word)
+            } onTapMarker: {
+                if let footnote { onTapNote(footnote.noteIndex) }
+            }
+            .padding(.leading, ReaderMetrics.quoteInset)
         }
     }
 

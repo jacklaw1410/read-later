@@ -199,6 +199,14 @@
           "description": "The element id as written. Footnote href-to-id refs resolve through this. Absent when the element had no id.",
           "type": "string"
         },
+        "pixel_hint": {
+          "description": "Advisory pixel-filter observations recorded at extract time (img width/height attributes, aria-hidden, hidden or hidden-CSS markers). Renderer still decides what to skip. Absent when nothing was observed.",
+          "$ref": "#/$defs/pixelHint"
+        },
+        "embed_url": {
+          "description": "Media source for video/audio/embed/object blocks (src, else data, else first nested source), as written. Open-original action reads it; voice ignores it. Absent for every other kind.",
+          "type": "string"
+        },
         "children": {
           "description": "Nested blocks, e.g. figure > img + figcaption.",
           "type": "array",
@@ -211,6 +219,31 @@
         },
         "lowConfidence": {
           "description": "True when confidence < 0.8. Logged as telemetry.",
+          "type": "boolean"
+        }
+      }
+    },
+    "pixelHint": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "description": "The width attribute as written, when numeric.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "height": {
+          "description": "The height attribute as written, when numeric.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "aria_hidden": {
+          "description": "True when the element carried aria-hidden (any value but false).",
+          "type": "boolean"
+        },
+        "hidden": {
+          "description": "True for a hidden attribute or hidden CSS observed at extract time.",
           "type": "boolean"
         }
       }

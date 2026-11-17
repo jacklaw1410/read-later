@@ -87,6 +87,17 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
     /// The element's `id` as written. Footnote href→id refs resolve
     /// through this; the link side lives in `marks`/`urls`.
     public var anchorID: String?
+    /// Pixel-filter observations recorded at extract time
+    /// (`spec/fidelity-rebuild.md` §4): `width`/`height` attributes when the
+    /// element carries them, `aria-hidden` presence, and `hidden`/hidden-CSS
+    /// markers. Advisory only: the renderer still decides what to skip.
+    /// Nil when nothing was observed.
+    public var pixelHint: PixelHint?
+    /// Media source for `video`/`audio`/`embed`/`object` blocks (`src`,
+    /// else `data`, else the first nested `<source>`), as written.
+    /// Unresolved against any base. The open-original action reads this;
+    /// voice ignores it. Nil for every other kind.
+    public var embedURL: String?
 
     public init(
         id: Int,
@@ -103,7 +114,9 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         urls: [String]? = nil,
         ordinal: Int? = nil,
         caption: String? = nil,
-        anchorID: String? = nil
+        anchorID: String? = nil,
+        pixelHint: PixelHint? = nil,
+        embedURL: String? = nil
     ) {
         self.id = max(0, id)
         self.kind = kind
@@ -125,6 +138,8 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         self.ordinal = ordinal
         self.caption = caption
         self.anchorID = anchorID
+        self.pixelHint = pixelHint
+        self.embedURL = embedURL
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -132,6 +147,8 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         case imageURL = "image_url"
         case alt, marks, urls, ordinal, caption
         case anchorID = "anchor_id"
+        case pixelHint = "pixel_hint"
+        case embedURL = "embed_url"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -160,6 +177,37 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         ordinal = try c.decodeIfPresent(Int.self, forKey: .ordinal)
         caption = try c.decodeIfPresent(String.self, forKey: .caption)
         anchorID = try c.decodeIfPresent(String.self, forKey: .anchorID)
+        pixelHint = try c.decodeIfPresent(PixelHint.self, forKey: .pixelHint)
+        embedURL = try c.decodeIfPresent(String.self, forKey: .embedURL)
+    }
+}
+
+/// Advisory pixel-filter observations recorded at extract time
+/// (`spec/fidelity-rebuild.md` §4). Every field is an observation, not a
+/// verdict: the renderer still decides what to skip. All optional so old
+/// plans decode; absent entirely when nothing was observed.
+public struct PixelHint: Codable, Sendable, Hashable {
+    /// The `width` attribute as written, when numeric.
+    public var width: Int?
+    /// The `height` attribute as written, when numeric.
+    public var height: Int?
+    /// True when the element carried `aria-hidden` (any value but `"false"`).
+    public var ariaHidden: Bool?
+    /// True for a `hidden` attribute or hidden CSS (`display:none`,
+    /// `visibility:hidden`) observed at extract time.
+    public var hidden: Bool?
+
+    public init(width: Int? = nil, height: Int? = nil, ariaHidden: Bool? = nil, hidden: Bool? = nil) {
+        self.width = width
+        self.height = height
+        self.ariaHidden = ariaHidden
+        self.hidden = hidden
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case width, height
+        case ariaHidden = "aria_hidden"
+        case hidden
     }
 }
 

@@ -16,6 +16,9 @@ final class ReaderSession {
     let spoken: SpokenWordNumbering
     /// Block roles and counts the reader draws each render. Built once per open by `ReaderSeed`.
     let blockRoles: BlockRoles
+    /// Pull-quote voice policy (read-twice default; one-line owner veto).
+    /// Shared by the wash index, the speech sentences and the reader view.
+    let pullQuotePolicy: PullQuotePolicy
 
     let washState = WashState()
     let playbackState = PlaybackState()
@@ -64,6 +67,7 @@ final class ReaderSession {
         self.blockRoles = seed.blockRoles
         self.entryKey = seed.entryKey
         self.isMarkedFinished = seed.markedDone
+        self.pullQuotePolicy = seed.pullQuotePolicy
         self.speech = speech
         self.telemetry = telemetry
         self.speedStore = speedStore
@@ -78,6 +82,23 @@ final class ReaderSession {
         self.playbackState.speed = speedStore.speed
 
         speech.rate = playbackState.speed
+        // Ordered items speak their number ("3. text"); the adapter maps
+        // the reported ranges back past the prefix so the wash stays on
+        // the word. Both halves live outside Core.
+        if let adapter = speech as? AVSpeechController {
+            let prefixes = Dictionary(
+                uniqueKeysWithValues: SpokenWordNumbering.flatten(document.plan.blocks).compactMap { block in
+                    SpokenPlanBuilder.ordinalPrefix(for: block).map { (block.id, $0) }
+                }
+            )
+            adapter.ordinalPrefixForBlock = { prefixes[$0] }
+        }
+        // Lookup-first: a tap inside a link run still opens the card first.
+        // The card's chip carries the run's URL; nil shows no chip.
+        self.lookup.linkURLProvider = { [weak self] blockID, utf16Index in
+            self?.document.readingOrder.first { $0.id == blockID }?
+                .linkURL(atUTF16Index: utf16Index)
+        }
         speech.onWord = { [weak self] range in self?.advance(to: range) }
         speech.onStateChange = { [weak self] state in self?.speechStateChanged(state) }
         if let startWord = seed.startWord { begin(at: startWord) }
@@ -380,6 +401,12 @@ final class ReaderSession {
         pronouncer.speak(word)
     }
 
+    /// The link chip's open: closes the card with the lookup-close restore
+    /// and returns the run's URL for the caller to open.
+    func openLinkURL() -> URL? {
+        lookup.openLinkURL()
+    }
+
     // MARK: - Notes
 
     func openNote(_ index: Int) {
@@ -492,27 +519,36 @@ final class ReaderSession {
 /// One rendered lookup card. The word index and the pre-tap playback state travel with
 /// it, because the card prints both and the close path needs the second.
 enum PaperCard: Identifiable {
-    case hit(LookupResult, wordIndex: Int?, wasPlaying: Bool)
-    case miss(word: String, kind: MissKind, wordIndex: Int?, wasPlaying: Bool)
+    case hit(LookupResult, wordIndex: Int?, wasPlaying: Bool, linkURL: URL? = nil)
+    case miss(word: String, kind: MissKind, wordIndex: Int?, wasPlaying: Bool, linkURL: URL? = nil)
 
     var id: String {
         switch self {
-        case let .hit(result, _, _): return "hit-\(result.word)"
-        case let .miss(word, kind, _, _): return "miss-\(kind)-\(word)"
+        case let .hit(result, _, _, _): return "hit-\(result.word)"
+        case let .miss(word, kind, _, _, _): return "miss-\(kind)-\(word)"
         }
     }
 
     var wasPlaying: Bool {
         switch self {
-        case let .hit(_, _, wasPlaying): return wasPlaying
-        case let .miss(_, _, _, wasPlaying): return wasPlaying
+        case let .hit(_, _, wasPlaying, _): return wasPlaying
+        case let .miss(_, _, _, wasPlaying, _): return wasPlaying
         }
     }
 
     var wordIndex: Int? {
         switch self {
-        case let .hit(_, index, _): return index
-        case let .miss(_, _, index, _): return index
+        case let .hit(_, index, _, _): return index
+        case let .miss(_, _, index, _, _): return index
+        }
+    }
+
+    /// The link run's URL when the tapped word sits inside one. Nil shows
+    /// no chip (plain-word tap).
+    var linkURL: URL? {
+        switch self {
+        case let .hit(_, _, _, linkURL): return linkURL
+        case let .miss(_, _, _, _, linkURL): return linkURL
         }
     }
 }

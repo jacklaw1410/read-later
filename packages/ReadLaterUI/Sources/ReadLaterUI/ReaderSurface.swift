@@ -48,8 +48,14 @@ public extension BlockKind {
 public extension Block {
     /// A block is skipped when it has no utterances. That is the same
     /// test the voice uses, so the ink and the audio cannot disagree.
+    /// Pull quotes resolve under the policy: read-twice speaks where the
+    /// block stands, never-spoken keeps the skip shell.
     var isSkippedByAudio: Bool {
-        spoken.isEmpty && kind != .footnoteMarker && kind != .footnoteBody
+        isSkippedByAudio(policy: .default)
+    }
+
+    func isSkippedByAudio(policy: PullQuotePolicy) -> Bool {
+        resolvedSpokenSentences(policy: policy).isEmpty && kind != .footnoteMarker && kind != .footnoteBody
     }
 
     /// Notes render below the body, never inline.
@@ -70,15 +76,27 @@ public extension Document {
     }
 
     /// Word count the voice will speak. Used by the reader subhead.
+    /// Pull-quote words count under the read-twice default, matching the
+    /// wash; pass `.neverSpoken` for the veto path.
     var spokenWordCount: Int {
-        readingOrder.reduce(0) { total, block in
+        spokenWordCount(policy: .default)
+    }
+
+    func spokenWordCount(policy: PullQuotePolicy) -> Int {
+        effectiveBlocks(readingOrder, policy: policy).reduce(0) { total, block in
             total + block.spoken.reduce(0) { $0 + SpokenWordNumbering.wordRanges(in: $1.text, base: 0).count }
         }
     }
 
     /// Number of reduced-ink blocks, excluding notes and markers.
     var skippedRegionCount: Int {
-        readingOrder.filter { $0.isSkippedByAudio }.count
+        skippedRegionCount(policy: .default)
+    }
+
+    func skippedRegionCount(policy: PullQuotePolicy) -> Int {
+        effectiveBlocks(readingOrder, policy: policy).filter {
+            $0.kind != .footnoteMarker && $0.kind != .footnoteBody && $0.spoken.isEmpty
+        }.count
     }
 }
 
@@ -98,7 +116,7 @@ public struct BlockRoles: Sendable {
     public let spokenWordCount: Int
     public let skippedRegionCount: Int
 
-    public init(document: Document) {
+    public init(document: Document, policy: PullQuotePolicy = .default) {
         let body = document.bodyBlocks
         let notes = document.noteBlocks
         var attachments: [Int: FootnoteAttachment] = [:]
@@ -117,8 +135,8 @@ public struct BlockRoles: Sendable {
         self.readableBlocks = body.filter { $0.kind != .footnoteMarker }
         self.noteBlocks = notes
         self.footnotes = attachments
-        self.spokenWordCount = document.spokenWordCount
-        self.skippedRegionCount = document.skippedRegionCount
+        self.spokenWordCount = document.spokenWordCount(policy: policy)
+        self.skippedRegionCount = document.skippedRegionCount(policy: policy)
     }
 }
 
@@ -131,6 +149,8 @@ public struct ReaderSeed: Sendable {
     public let document: Document
     public let spoken: SpokenWordNumbering
     public let blockRoles: BlockRoles
+    /// Pull-quote voice policy for this open (read-twice default).
+    public let pullQuotePolicy: PullQuotePolicy
     /// Word to start at, clamped to the spoken words. Nil when there is no
     /// saved place or no spoken word, so the wash stays empty.
     public let startWord: Int?
@@ -146,14 +166,16 @@ public struct ReaderSeed: Sendable {
         document: Document,
         savedWordIndex: Int?,
         entryKey: String = "",
-        markedDone: Bool = false
+        markedDone: Bool = false,
+        pullQuotePolicy: PullQuotePolicy = .default
     ) {
-        let spoken = SpokenWordNumbering(plan: document.plan)
+        let spoken = effectiveSpokenWordNumbering(plan: document.plan, policy: pullQuotePolicy)
         self.document = document
         self.spoken = spoken
-        self.blockRoles = BlockRoles(document: document)
+        self.blockRoles = BlockRoles(document: document, policy: pullQuotePolicy)
         self.entryKey = entryKey
         self.markedDone = markedDone
+        self.pullQuotePolicy = pullQuotePolicy
         if let saved = savedWordIndex, spoken.totalWords > 0 {
             self.startWord = min(max(saved, 0), spoken.totalWords - 1)
         } else {
