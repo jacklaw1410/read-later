@@ -52,6 +52,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "diagnostics": {
+      "description": "Optional telemetry counters (footnote-orphan-marker, footnote-orphan-body, footnote-ambiguous). Never blocks.",
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
     "blocks": {
       "type": "array",
       "items": { "$ref": "#/$defs/block" }
@@ -102,6 +107,34 @@
         }
       }
     },
+    "mark": {
+      "type": "object",
+      "required": ["kind", "offset", "length"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["emphasis", "strong", "code", "sub", "sup", "link", "abbr"]
+        },
+        "offset": {
+          "description": "Character offset inside the block text.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "href": {
+          "description": "Link target for link marks.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Expansion for abbr marks.",
+          "type": "string"
+        }
+      }
+    },
     "block": {
       "type": "object",
       "required": [
@@ -141,6 +174,29 @@
         },
         "alt": {
           "description": "The alt text as written, for the caption well and accessibility. Absent when the element carried no alt.",
+          "type": "string"
+        },
+        "marks": {
+          "description": "Inline ranges (emphasis, code, sub/sup, link href, abbr title). Voice reads plain words. Absent when the block has none.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "urls": {
+          "description": "Full link targets in document order, deduped. Bare URLs show the short domain in text. Absent when the block has no links.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ordinal": {
+          "description": "One-based position inside its ol. Voice prefix only, never baked into text. Absent unless an ordered-list item.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "caption": {
+          "description": "Table caption (caption, then figcaption, then aria-label). Voice reads it once. Absent when the table has none.",
+          "type": "string"
+        },
+        "anchor_id": {
+          "description": "The element id as written. Footnote href-to-id refs resolve through this. Absent when the element had no id.",
           "type": "string"
         },
         "children": {

@@ -74,6 +74,24 @@ public enum Classifier {
         if role == "navigation" {
             return Classification(kind: .nav, confidence: 0.85, reason: "role=navigation")
         }
+        // Fidelity rebuild §6: role markup is a real table. Roles row/cell
+        // only arrive here for stray elements outside `processTable`.
+        if role == "table" {
+            return Classification(kind: .table, confidence: 0.9, reason: "role=table")
+        }
+        if role == "row" || role == "cell" || role == "gridcell"
+            || role == "columnheader" || role == "rowheader"
+        {
+            return Classification(kind: .table, confidence: 0.85, reason: "role=\(role)")
+        }
+        // Fidelity rebuild §10: DPUB-ARIA roles classify directly. The
+        // href-plus-backlink pass reclassifies referenced bodies later.
+        if role == "doc-footnote" || role == "doc-endnote" {
+            return Classification(kind: .footnoteBody, confidence: 0.9, reason: "role=\(role)")
+        }
+        if role == "doc-noteref" {
+            return Classification(kind: .footnoteMarker, confidence: 0.9, reason: "role=doc-noteref")
+        }
         if !classes.isDisjoint(with: pullClasses) {
             return Classification(kind: .pullQuote, confidence: 0.85, reason: "pullquote-class")
         }

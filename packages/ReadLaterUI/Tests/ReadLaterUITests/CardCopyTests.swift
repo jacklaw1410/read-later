@@ -56,3 +56,7 @@ import ReadLaterCore
             == "Source · Apple 譯典通 (built-in) + English–Chinese pack · no entry"
     )
 }
+
+@Test func openLinkChipCopy() {
+    #expect(CardCopy.openLink == "Open link ↗")
+}

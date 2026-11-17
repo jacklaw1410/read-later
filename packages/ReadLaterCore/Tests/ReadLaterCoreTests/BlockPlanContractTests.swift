@@ -355,6 +355,50 @@ struct BlockPlanContractTests {
         """)
         #expect(plan.schemaVersion == 1)
     }
+
+    @Test func additiveFieldsDecodeAndRoundTrip() throws {
+        let plan = try decode("""
+        {"version": 1, "source": "a.html", "source_sha256": "abc", "sentence_count": 1,
+         "spoken_words": 3, "validation_failures": 0,
+         "diagnostics": {"footnote-orphan-marker": 1, "footnote-orphan-body": 0, "footnote-ambiguous": 0},
+         "blocks": [{"id": 0, "kind": "list", "confidence": 0.9, "reason": "li",
+           "text": "First item here.", "children": [], "spoken": [], "lowConfidence": false,
+           "marks": [{"kind": "link", "offset": 0, "length": 5, "href": "https://example.com/x"}],
+           "urls": ["https://example.com/x"], "ordinal": 1,
+           "anchor_id": "item1"}],
+         "skipped": []}
+        """)
+        let block = try #require(plan.blocks.first)
+        #expect(block.marks?.first?.kind == .link)
+        #expect(block.marks?.first?.href == "https://example.com/x")
+        #expect(block.urls == ["https://example.com/x"])
+        #expect(block.ordinal == 1)
+        #expect(block.caption == nil)
+        #expect(block.anchorID == "item1")
+        #expect(plan.diagnostics?["footnote-orphan-marker"] == 1)
+        let data = try JSONEncoder().encode(plan)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let blocks = try #require(object["blocks"] as? [[String: Any]])
+        #expect(blocks[0]["ordinal"] as? Int == 1)
+        #expect(object["diagnostics"] as? [String: Int] == ["footnote-orphan-marker": 1, "footnote-orphan-body": 0, "footnote-ambiguous": 0])
+    }
+
+    @Test func missingAdditiveFieldsDefaultToNil() throws {
+        let plan = try decode("""
+        {"version": 1, "source": "a.html", "source_sha256": "abc", "sentence_count": 0,
+         "spoken_words": 0, "validation_failures": 0,
+         "blocks": [{"id": 0, "kind": "prose", "confidence": 0.9, "reason": "p",
+           "text": "Plain.", "children": [], "spoken": [], "lowConfidence": false}],
+         "skipped": []}
+        """)
+        let block = try #require(plan.blocks.first)
+        #expect(block.marks == nil)
+        #expect(block.urls == nil)
+        #expect(block.ordinal == nil)
+        #expect(block.caption == nil)
+        #expect(block.anchorID == nil)
+        #expect(plan.diagnostics == nil)
+    }
 }
 
 private func makePlanForKeys() -> BlockPlan {

@@ -13,6 +13,11 @@ enum CardCopy {
     static let notNow = "Not now"
     static let close = "Close"
     static let searchWeb = "Web search ↗"
+    /// Lookup-first chip for a word tapped inside a link run
+    /// (`spec/inline-content-rules.md` §tap-disambiguation). Tapping it
+    /// opens the run's URL in the browser; on return the caller restores
+    /// `wasPlaying`, hold and `savedScrollTop` exactly like a lookup close.
+    static let openLink = "Open link ↗"
 
     /// Hit card provenance. Built from the result even when the gloss is empty,
     /// so an empty gloss never silences the source line.

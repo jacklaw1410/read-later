@@ -75,4 +75,10 @@ public enum AccessibilityID {
     public static let missClose = "miss.close"
     public static let missInstall = "miss.install"
     public static let missSearch = "miss.search"
+
+    // Fidelity slice: link-first chip, figure enlarge, embed action.
+    public static let lookupOpenLink = "lookup.openLink"
+    public static let figureImage = "figure.image"
+    public static let figureEnlargeClose = "figure.enlargeClose"
+    public static let embedOpen = "embed.open"
 }

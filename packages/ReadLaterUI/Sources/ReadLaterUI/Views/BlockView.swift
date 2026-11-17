@@ -14,6 +14,10 @@ public struct BlockView: View {
     private let followsWash: Bool
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
+    /// Opens the embed's original page. Nil until the extractor supplies an
+    /// embed target URL — Q21 session input: no `Block` field carries it
+    /// today, so the shell stays inert calm type until the seam lands.
+    private let onOpenOriginal: (() -> Void)?
 
     public init(
         block: ReadLaterCore.Block,
@@ -24,7 +28,8 @@ public struct BlockView: View {
         footnote: FootnoteAttachment? = nil,
         followsWash: Bool = false,
         onTapWord: @escaping (Int, WordSlot?, String) -> Void,
-        onTapNote: @escaping (Int) -> Void
+        onTapNote: @escaping (Int) -> Void,
+        onOpenOriginal: (() -> Void)? = nil
     ) {
         self.block = block
         self.wash = wash
@@ -35,6 +40,7 @@ public struct BlockView: View {
         self.followsWash = followsWash
         self.onTapWord = onTapWord
         self.onTapNote = onTapNote
+        self.onOpenOriginal = onOpenOriginal
     }
 
     public var body: some View {
@@ -154,6 +160,11 @@ public struct BlockView: View {
         // indicators hides code with no cue that more exists, and the reader
         // is on a 430 pt window. Line breaks inside a string are visible; a
         // line that is silently cut is not.
+        //
+        // Q21 session input: the label order (figcaption, then aria-label,
+        // then language class like "language-python" → "Python code", else
+        // the fallback "code block") is extractor business — no `Block`
+        // field carries the caption source today.
         Text(block.text)
             .font(Theme.code())
             .foregroundStyle(Theme.skipInk)
@@ -162,22 +173,39 @@ public struct BlockView: View {
     }
 
     private var tableBody: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(tableRows().enumerated()), id: \.offset) { rowIndex, row in
-                HStack(spacing: 0) {
-                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                        WashableText(text: cell, slots: [], wash: WashState(), playback: PlaybackState(), style: .small, tone: .skip) { _, word in
-                            tap(nil, word)
+        // Wide tables scroll INSIDE the shell, never the reader (§6, Q21:
+        // tables scroll, never enlarge). Cells keep a floor width so a wide
+        // grid overflows into the scroll view instead of crushing.
+        let rows = tableRows()
+        return ScrollView(.horizontal, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                    HStack(spacing: 0) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            WashableText(text: cell, slots: [], wash: WashState(), playback: PlaybackState(), style: .small, tone: .skip) { _, word in
+                                tap(nil, word)
+                            }
+                            .frame(minWidth: 88, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                    }
+                    .background(rowIndex == 0 ? Theme.chipSurface : Color.clear)
+                    .fontWeight(rowIndex == 0 ? .bold : .regular)
+                    if rowIndex < rows.count - 1 {
+                        Divider()
                     }
                 }
-                .background(rowIndex == 0 ? Theme.chipSurface : Color.clear)
-                .fontWeight(rowIndex == 0 ? .bold : .regular)
-                if rowIndex < tableRows().count - 1 {
-                    Divider()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                    .background(rowIndex == 0 ? Theme.chipSurface : Color.clear)
+                    .fontWeight(rowIndex == 0 ? .bold : .regular)
+                    if rowIndex < rows.count - 1 {
+                        Divider()
+                    }
                 }
             }
         }
@@ -185,23 +213,12 @@ public struct BlockView: View {
     }
 
     private var figureBody: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                LinearGradient(
-                    colors: [Theme.line, Theme.skipSurface],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                Image(systemName: "photo")
-                    .font(.system(size: 28))
-                    .foregroundStyle(Theme.inkSecondary)
-            }
-            .frame(height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .accessibilityLabel(accessibleImageLabel)
-            WashableText(text: block.text, slots: [], wash: WashState(), playback: PlaybackState(), style: .note, tone: .skip) { _, word in
-                tap(nil, word)
-            }
+        FigureImageView(
+            imageURL: block.imageURL,
+            alt: block.alt,
+            caption: block.text
+        ) { word in
+            tap(nil, word)
         }
     }
 
@@ -214,12 +231,23 @@ public struct BlockView: View {
     }
 
     private var embedBody: some View {
-        Text("\(block.text) · audio skips")
-            .font(Theme.caption())
-            .foregroundStyle(Theme.skipInk)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
+        // Q21 keeps the calm type; the shell revamp is a design session.
+        // The open-original action appears only once the extractor supplies
+        // an embed target URL through `onOpenOriginal` — no seam today.
+        VStack(spacing: 8) {
+            Text("\(block.text) · audio skips")
+                .font(Theme.caption())
+                .foregroundStyle(Theme.skipInk)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, onOpenOriginal == nil ? 14 : 4)
+            if let onOpenOriginal {
+                Button("Open original ↗", action: onOpenOriginal)
+                    .buttonStyle(SecondaryActionButtonStyle())
+                    .frame(minHeight: Theme.minTarget)
+                    .accessibilityIdentifier(AccessibilityID.embedOpen)
+            }
+        }
     }
 
     private var pullQuoteBody: some View {
@@ -245,7 +273,10 @@ public struct BlockView: View {
     /// Spoken label for the grey placeholder. The alt text when the element
     /// carried one, else the generic marker. The caption well below still
     /// reads the block text; this only names the box to accessibility.
-    var accessibleImageLabel: String {
+    ///
+    /// Public for the unit tests: the alt-to-label contract is the whole
+    /// placeholder naming rule until the Q21 visual revamp.
+    public var accessibleImageLabel: String {
         guard let alt = block.alt, !alt.isEmpty else { return "Image" }
         return alt
     }
@@ -253,7 +284,10 @@ public struct BlockView: View {
     /// Splits table text into rows and cells. Child blocks are rows when
     /// present; otherwise non-empty lines are rows. Cells split on tabs,
     /// then on markdown pipes, then stay whole.
-    func tableRows() -> [[String]] {
+    ///
+    /// Public for the unit tests: grid parsing is render logic, and the
+    /// extractor's comma-joined fallback must keep working through it.
+    public func tableRows() -> [[String]] {
         let sources: [String]
         if block.children.isEmpty {
             sources = block.text.components(separatedBy: .newlines)

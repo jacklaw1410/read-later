@@ -97,7 +97,7 @@ enum SpokenPlanEngine {
     /// Fills `spoken` on every block (recursively), then returns a plan with
     /// counts set. Skipped kinds keep empty `spoken` and are logged in
     /// `skipped`, matching the block-plan schema.
-    static func build(blocks: [Block], source: String, sourceSHA256: String) -> BlockPlan {
+    static func build(blocks: [Block], source: String, sourceSHA256: String, diagnostics: [String: Int]? = nil) -> BlockPlan {
         var filled = blocks
         for index in filled.indices {
             Self.fill(&filled[index])
@@ -111,6 +111,7 @@ enum SpokenPlanEngine {
                 spokenWords += wordCount(in: sentence.text)
             }
             if neverSpoken.contains(block.kind)
+                && block.spoken.isEmpty
                 && !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
                 skipped.append(SkippedBlock(
@@ -133,18 +134,54 @@ enum SpokenPlanEngine {
             spokenWords: spokenWords,
             validationFailures: SpokenPlanCheck.violations(in: filled).count,
             blocks: filled,
-            skipped: skipped
+            skipped: skipped,
+            diagnostics: diagnostics
         )
+    }
+
+    /// Voice prefix for an ordered-list item (`spec/fidelity-rebuild.md`
+    /// §3): `"3. "`. Nil for unordered items and every other block.
+    ///
+    /// The prefix lives outside `spoken` on purpose. `spoken` sentences
+    /// must stay exact slices of `Block.text` (karaoke invariant); the
+    /// speech adapter prepends this to the first utterance's TTS string.
+    /// Wash ranges are unaffected, but the adapter must offset reported
+    /// word ranges past the prefix. Unwired adapter: open question.
+    static func ordinalPrefix(for block: Block) -> String? {
+        guard let ordinal = block.ordinal, block.kind == .list else { return nil }
+        return "\(ordinal). "
+    }
+
+    /// TTS string for one sentence. First sentence of an ordered item
+    /// carries the ordinal; every other sentence is the slice verbatim.
+    static func utteranceText(block: Block, sentence: Sentence) -> String {
+        let first = block.spoken.min(by: { $0.offset < $1.offset })
+        if let prefix = ordinalPrefix(for: block),
+           let first, first.offset == sentence.offset, first.length == sentence.length
+        {
+            return prefix + sentence.text
+        }
+        return sentence.text
     }
 
     // MARK: - Helpers (module-internal, shared with the invariant)
 
     /// Recursively fills `spoken`, leaving skipped kinds and empty texts empty.
+    ///
+    /// Tables speak their caption once (`caption`, then `figcaption`, then
+    /// `aria-label`, stored as `Block.caption`). The caption text ships
+    /// inside the table text, so the spoken caption stays an exact slice
+    /// and the invariant holds. Cells and rows stay silent. A caption from
+    /// `aria-label` is not in the text and stays silent: open question.
     static func fill(_ block: inout Block) {
         for index in block.children.indices {
             fill(&block.children[index])
         }
         if neverSpoken.contains(block.kind) {
+            if block.kind == .table, let spoken = captionSentences(for: block) {
+                block.spoken = spoken
+                return
+            }
             block.spoken = []
             return
         }
@@ -157,6 +194,17 @@ enum SpokenPlanEngine {
 
     static func wordCount(in text: String) -> Int {
         text.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    /// Caption sentences mapped into block-text offsets. Nil when no
+    /// caption, or the caption is not a substring of the text.
+    static func captionSentences(for block: Block) -> [Sentence]? {
+        guard let caption = block.caption, !caption.isEmpty else { return nil }
+        guard let range = block.text.range(of: caption) else { return nil }
+        let base = block.text.distance(from: block.text.startIndex, to: range.lowerBound)
+        return sentences(in: caption).map { s in
+            Sentence(offset: base + s.offset, length: s.length, text: s.text)
+        }
     }
 
     /// Character-offset slice. Offsets throughout the plan count Characters

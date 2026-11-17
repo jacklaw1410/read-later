@@ -153,7 +153,7 @@ public enum ContentRoot {
                 // F19 1.15: a data table beside the article root keeps its
                 // rows instead of flattening. process() sorts layout frames
                 // from data tables, so the root rule only asks for real text.
-                if tag == "table" {
+                if tag == "table" || ((try? sibling.attr("role")) ?? "").lowercased() == "table" {
                     if normalise((try? sibling.text()) ?? "").count >= 40 {
                         roots.append(sibling)
                     }

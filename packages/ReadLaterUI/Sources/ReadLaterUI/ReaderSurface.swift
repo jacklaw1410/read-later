@@ -32,7 +32,8 @@ public extension BlockKind {
         case .table: return "table · skipped by audio"
         case .image: return "image · skipped by audio"
         case .figure: return "image · skipped by audio"
-        case .math: return "math · skipped by audio"
+        // Spec §12 names the shell FORMULA, not MATH. The chip uppercases.
+        case .math: return "formula · skipped by audio"
         case .embed: return "embed · skipped by audio"
         case .pullQuote: return "pull quote · skipped by audio"
         case .aside: return "aside · skipped by audio"
