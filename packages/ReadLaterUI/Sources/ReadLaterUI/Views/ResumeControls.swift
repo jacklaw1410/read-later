@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Strip above the player while auto-scroll is held. One pill, one button.
-public struct HoldBadge: View, Equatable {
+/// Strip above the player during playback while auto-scroll is held. One
+/// pill, one button.
+public struct HoldResumeControl: View, Equatable {
     private let isHeld: Bool
     private let isPlaying: Bool
     private let onResume: () -> Void
@@ -12,9 +13,9 @@ public struct HoldBadge: View, Equatable {
         self.onResume = onResume
     }
 
-    /// Data-only: the resume closure captures the stable session, so a wash
-    /// tick that rebuilds the parent must not re-evaluate this badge (M7).
-    nonisolated public static func == (lhs: HoldBadge, rhs: HoldBadge) -> Bool {
+    /// Data-only: the action closure is ignored in equality, so a wash tick
+    /// that rebuilds the parent must not re-evaluate this control (M7).
+    nonisolated public static func == (lhs: HoldResumeControl, rhs: HoldResumeControl) -> Bool {
         lhs.isHeld == rhs.isHeld && lhs.isPlaying == rhs.isPlaying
     }
 
@@ -52,11 +53,12 @@ public struct HoldBadge: View, Equatable {
     }
 }
 
-/// Quiet return pill. Shown whenever the wash is off-screen while paused
-/// or held. Same surface, ink, edge and chip type as the hold badge, so
-/// the two read as one control. The tap is the explicit user action that
-/// scrolls back; play alone never yanks.
-public struct ReturnToWashPill: View, Equatable {
+/// Quiet wash resume control. Shown whenever the wash is off-screen while
+/// playback is paused; the Hold resume control covers the held case during
+/// playback. Same surface, ink, edge and chip type as the Hold resume
+/// control, so the two read as one control. The tap is the explicit user
+/// action that scrolls back; play alone never yanks.
+public struct WashResumeControl: View, Equatable {
     private let onReturn: () -> Void
 
     public init(onReturn: @escaping () -> Void) {
@@ -64,8 +66,8 @@ public struct ReturnToWashPill: View, Equatable {
     }
 
     /// No data: every instance is identical. The parent gates visibility, so
-    /// the pill itself never distinguishes a tick (M7).
-    nonisolated public static func == (lhs: ReturnToWashPill, rhs: ReturnToWashPill) -> Bool {
+    /// the control itself never distinguishes a tick (M7).
+    nonisolated public static func == (lhs: WashResumeControl, rhs: WashResumeControl) -> Bool {
         true
     }
 

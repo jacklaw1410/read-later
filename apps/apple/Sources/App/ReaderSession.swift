@@ -368,7 +368,7 @@ final class ReaderSession {
         washState.wordIndex = nil
         playbackState.isPlaying = false
         playbackState.isFinished = false
-        playbackState.isHeld = false
+        endHold(outcome: .close)
         playbackState.isScrubbing = false
         lookup.cancel()
         latch.clear()
@@ -377,24 +377,33 @@ final class ReaderSession {
     // MARK: - Hold
 
     /// Called when the reader scrolls the page themselves. Auto-scroll stops
-    /// following so the page does not fight the finger. Playback continues.
+    /// following so the page does not fight the finger. Hold applies whether
+    /// playback runs or is paused; playback itself is unchanged.
     func userScrolled() {
-        guard playbackState.isPlaying, playbackState.autoScroll else { return }
+        guard playbackState.autoScroll else { return }
         playbackState.autoScroll = false
         playbackState.isHeld = true
         telemetry.record(TelemetryName.holdStart, fields: ["reason": "scroll"])
     }
 
+    /// Turning following off enters Hold, whether playback runs or is paused.
     func holdFollowing() {
+        guard !playbackState.isHeld else { return }
         playbackState.autoScroll = false
-        playbackState.isHeld = playbackState.isPlaying
-        telemetry.record(TelemetryName.holdStart, fields: ["reason": "menu"])
+        playbackState.isHeld = true
+        telemetry.record(TelemetryName.holdStart, fields: ["reason": "follow"])
     }
 
-    func resumeFollowing() {
+    enum HoldEndOutcome: String {
+        case resume
+        case close
+    }
+
+    func endHold(outcome: HoldEndOutcome = .resume) {
+        guard playbackState.isHeld else { return }
         playbackState.autoScroll = true
         playbackState.isHeld = false
-        telemetry.record(TelemetryName.holdEnd, fields: ["outcome": "resume"])
+        telemetry.record(TelemetryName.holdEnd, fields: ["outcome": outcome.rawValue])
     }
 
     #if DEBUG

@@ -193,12 +193,12 @@ compile out of Release and require launch arguments
 | `playback.play` | `TelemetryLog.swift:59` | `ReaderSession.swift:126` | Play branch starts audio | none |
 | `playback.pause` | `TelemetryLog.swift:60` | `ReaderSession.swift:123`, `:138` | Pause branch or `.speaking` case in toggle | none |
 | `audio.interruption` | `TelemetryLog.swift:89` | `StallProbe.swift:57-60` | An audio interruption began or ended, before the hold or resume | `type` (raw value), `state` |
-| `playback.finished` | `TelemetryLog.swift:61` | `ReaderSession.swift:451` | Speech state becomes `.finished` | none |
+| `playback.finished` | `TelemetryLog.swift:62` | `ReaderSession.swift:460` | Speech state becomes `.finished` | none |
 | `playback.speed_change` | `TelemetryLog.swift:69` | `ReaderSession.swift:180` | Reader changes pace | `from`, `to` |
 | `scrub.commit` | `TelemetryLog.swift:78` | `ReaderSession.swift:206-209` | After restart on scrub release | `fraction` (4 dp), `word` |
 | `scrub.begin` | `TelemetryLog.swift:79` | `ReaderSession.swift:243-245` | Drag begins | `state` (speech state description) |
-| `hold.start` | `TelemetryLog.swift:70` | `ReaderSession.swift:385`, `:391` | Scroll or menu disables auto-follow | `reason`: `scroll`, `menu` |
-| `hold.end` | `TelemetryLog.swift:71` | `ReaderSession.swift:397` | Reader resumes auto-follow | `outcome=resume` |
+| `hold.start` | `TelemetryLog.swift:71` | `ReaderSession.swift:386`, `:394` | Scroll or follow-dot disables auto-follow | `reason`: `scroll`, `follow` |
+| `hold.end` | `TelemetryLog.swift:72` | `ReaderSession.swift:406` | Hold ends, by Resume, by closing the reader, or by opening another article; only when a hold was active | `outcome`: `resume` or `close` |
 | `speech.enqueue` | `TelemetryLog.swift:82` | `AVSpeechController.swift:376-379` | Each utterance enqueued | `utterance`, `inFlight` |
 | `speech.did_finish` | `TelemetryLog.swift:83` | `AVSpeechController.swift:481-486` | Utterance finish delegate callback | `utterance`, `inFlight`, `nextToEnqueue`, `state` |
 | `speech.did_pause` | `TelemetryLog.swift:80` | `AVSpeechController.swift:502-505` | Pause delegate callback, including late ones | `tracked`, `state` |
@@ -213,7 +213,7 @@ compile out of Release and require launch arguments
 |---|---|---|---|---|
 | `lookup.start` | `TelemetryLog.swift:59` | `apps/apple/Sources/App/LookupController.swift:58` | Token tap, after trimming | `word` |
 | `lookup.hit` | `TelemetryLog.swift:60` | `LookupController.swift:70-76` | Provider returns a hit | `source` (LookupSource raw value), `lines` (gloss line count) |
-| `lookup.miss` | `TelemetryLog.swift:61` | `LookupController.swift:80-83` | Provider returns a miss, after refinement | `kind` (MissKind description) |
+| `lookup.miss` | `TelemetryLog.swift:65` | `LookupController.swift:80-83` | Provider returns a miss, after refinement | `kind` (MissKind description) |
 | `card.shown` | `TelemetryLog.swift:62-65` | `packages/ReadLaterUI/Sources/ReadLaterUI/LookupCard.swift:112-115`, `MissCard.swift:145-148` | One main-loop turn after card `.onAppear`, once per card | `word`, `kind`: `hit` / `miss` |
 | `card.close` | `TelemetryLog.swift:51-54` | `LookupController.swift:99` | Close request, before teardown | none |
 
@@ -221,8 +221,8 @@ compile out of Release and require launch arguments
 
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
-| `app.hide` | `TelemetryLog.swift:69` | `RootView.swift:366-371` | Scene phase `.background` | none |
-| `app.return` | `TelemetryLog.swift:70` | `RootView.swift:372-374` | Scene phase `.active` | none |
+| `app.hide` | `TelemetryLog.swift:73` | `RootView.swift:366-371` | Scene phase `.background` | none |
+| `app.return` | `TelemetryLog.swift:74` | `RootView.swift:372-374` | Scene phase `.active` | none |
 | `store.write` | `TelemetryLog.swift:82` | `Store.swift:107-120`, `SyncOplog.swift:28-32` | Every `timedWrite` and every direct `oplog.append` | `write`, `ms`, `copyMs`, `encodeMs`, `main`; `record.position` adds `source`, `word`, `encodeMs` (`Store.swift:210-214`) |
 
 The `write` values seen on `store.write` are asserted in
@@ -247,7 +247,7 @@ the tap window adds its two keys at `DebugFrameMonitor.swift:119-125`.
 
 | Event | Emitted at | When | Fields |
 |---|---|---|---|
-| `speech.idle`, `speech.warming`, `speech.speaking`, `speech.paused`, `speech.finished` | `ReaderSession.swift:429-431`; states from `packages/ReadLaterCore/Sources/ReadLaterCore/Contracts.swift:68-74` | Every speech delegate state change, including late callbacks | none |
+| `speech.idle`, `speech.warming`, `speech.speaking`, `speech.paused`, `speech.finished` | `ReaderSession.swift:438-440`; states from `packages/ReadLaterCore/Sources/ReadLaterCore/Contracts.swift:68-74` | Every speech delegate state change, including late callbacks | none |
 | `paste.tap` | `packages/ReadLaterUI/Sources/ReadLaterUI/EntryPaste.swift:122` | iOS paste button tap | `source=button` |
 | `paste.delivered` | `EntryPaste.swift:135-138` | Board text read within the 6 s prompt wait | `branch=prompt`, `chars` |
 | `paste.blocked` | `EntryPaste.swift:144-147` | Poll expires; followed by an immediate `flush()` | none |
