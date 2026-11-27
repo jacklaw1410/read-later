@@ -164,7 +164,7 @@ final class DocumentController {
     /// row names `readFailed`; a missing document (released by design)
     /// skips silently, while a corrupt plan or disk failure names
     /// `readFailed` like the row fetch above.
-    func openLatestSavedPlace(current: ReaderSession?) -> OpenOutcome {
+    func openLatestSavedPlace(current: ReaderSession?) async -> OpenOutcome {
         guard let store else { return noOpen() }
         let saved: ReadingPosition
         do {
@@ -185,7 +185,7 @@ final class DocumentController {
             // next launch re-reads.
             return noOpen()
         }
-        let reopened = reopenedDocument(document)
+        let reopened = await reopenedDocument(document)
         let resolved = store.resolve(row: saved, newPlan: reopened.plan)
         var outcome = open(
             reopened, startWord: resolved.start, source: .library, current: current)
@@ -230,7 +230,8 @@ final class DocumentController {
         }
         do {
             if let document = try store.document(id: row.documentID) {
-                return openAtPlace(reopenedDocument(document), row: row, current: current)
+                let reopened = await reopenedDocument(document)
+                return openAtPlace(reopened, row: row, current: current)
             }
         } catch {
             return failed(.openFailed)
@@ -302,7 +303,7 @@ final class DocumentController {
     /// The old plan stays on disk until `open` saves the validated result, so
     /// a failed extraction, a missing page or a hash mismatch keeps the
     /// article readable from the plan the reader already has.
-    private func reopenedDocument(_ document: ReadLaterCore.Document) -> ReadLaterCore.Document {
+    private func reopenedDocument(_ document: ReadLaterCore.Document) async -> ReadLaterCore.Document {
         guard document.plan.extractorVersion < BlockPlan.currentExtractorVersion,
               let store,
               let page = try? store.rawPage(
@@ -310,7 +311,7 @@ final class DocumentController {
         else {
             return document
         }
-        return LibraryReopen.document(
+        return await LibraryReopen.document(
             document,
             page: FetchedPage(html: page.html, status: page.status, url: page.finalURL),
             telemetry: telemetry)
@@ -441,10 +442,10 @@ final class DocumentController {
             // First failure wins, like every other sheet message.
             return failed(.reported(error.message))
         case .success(let page):
-            switch ArticleIngress.read(
-                page,
-                telemetry: telemetry,
-                original: ArticleIngress.originalForRefetch(request: url, canonical: row.url)
+            switch await Ingest.document(
+                from: page,
+                original: ArticleIngress.originalForRefetch(request: url, canonical: row.url),
+                telemetry: telemetry
             ) {
             case .failure(let error):
                 return failed(.reported(error.message))

@@ -37,7 +37,12 @@ enum StoreBootstrap {
         guard let store, let b64 = DebugLaunch.options.seedTextB64,
               let data = Data(base64Encoded: b64),
               let text = String(data: data, encoding: .utf8),
-              case .success(let document) = ArticleIngress.pasted(text, telemetry: telemetry) else { return }
+              let document = PasteLoader.document(from: text, title: nil) else { return }
+        telemetry.record(TelemetryName.planReady, fields: [
+            "source": EntrySource.rawText.rawValue,
+            "words": String(document.plan.spokenWords),
+            "thread": "main",
+        ])
         try? store.save(document: document)
         try? store.recordPosition(of: document, wordIndex: 0, source: "seed")
         #endif

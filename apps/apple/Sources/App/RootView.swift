@@ -77,6 +77,7 @@ struct RootView: View {
         .frame(minWidth: 380, minHeight: 560)
 #if os(macOS)
         .onAppear {
+            #if DEBUG
             let options = LaunchOptions()
             if options.isActive {
                 DispatchQueue.main.async {
@@ -102,6 +103,7 @@ struct RootView: View {
                     }
                 }
             }
+            #endif
         }
 #endif
         .background(Theme.paper)
@@ -156,7 +158,7 @@ struct RootView: View {
             // the telemetry run, so speech.first_word lands in the trace.
             telemetry.record(TelemetryName.entryTap)
             if model.session == nil {
-                model.openLatestSavedPlace()
+                await model.openLatestSavedPlace()
             }
             if let session = model.session, !session.playbackState.isPlaying {
                 session.togglePlay()
