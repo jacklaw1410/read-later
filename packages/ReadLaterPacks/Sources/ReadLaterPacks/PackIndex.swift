@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(SQLite3)
 import SQLite3
+#else
+import CSQLite3
+#endif
 
 /// One headword row read back from the on-disk index. Empty phonetic and
 /// part-of-speech fields arrive as nil, the shape the cards expect.
