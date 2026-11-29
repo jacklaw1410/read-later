@@ -14,7 +14,7 @@ enum DebugLaunch {
     /// Parsed once per process. Every read is a plain static lookup.
     static let options = LaunchOptions()
 
-    /// Runs before `AppModel.init()` opens the store. A reset after that point
+    /// Runs before `StoreBootstrap` opens the store. A reset after that point
     /// would leave the open store pointing at a deleted file.
     static func prepare() {
         guard options.isActive else { return }
@@ -57,7 +57,7 @@ enum DebugLaunch {
     }
 
     private static func resetStore() {
-        guard let dir = AppModel.storeDirectory else { return }
+        guard let dir = StoreBootstrap.storeDirectory else { return }
         try? FileManager.default.removeItem(at: dir)
     }
 

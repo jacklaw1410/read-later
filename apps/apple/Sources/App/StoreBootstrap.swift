@@ -1,0 +1,45 @@
+import Foundation
+import ReadLaterCore
+import ReadLaterStore
+import ReadLaterUI
+
+/// Opens the resume store and seeds it for a debug launch. Kept out of
+/// `AppModel` so the model holds observable state and wording only.
+enum StoreBootstrap {
+    /// Application Support/ReadLater. Shared with the debug reset, so a test
+    /// launch deletes the same directory this opens.
+    nonisolated static var storeDirectory: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ReadLater", isDirectory: true)
+    }
+
+    /// The resume store is best-effort: reading works without it, only the
+    /// launch offer disappears.
+    @MainActor
+    static func openStore(telemetry: TelemetryHub) -> ReadLaterStore.Store? {
+        guard let dir = storeDirectory else { return nil }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return try? ReadLaterStore.Store(
+            databaseURL: dir.appendingPathComponent("store.sqlite"),
+            device: "apple-app",
+            telemetry: telemetry
+        )
+    }
+
+    /// Debug-only seeding for device latency runs (M2/M4 treatment). The
+    /// article arrives as base64 in `--debug.seedTextB64` and lands in the
+    /// store with its place at word zero, so the test opens the newest
+    /// library row instead of typing the raw text. Runs before the library
+    /// refresh, so the row is there on launch. Debug builds only.
+    @MainActor
+    static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
+        #if DEBUG
+        guard let store, let b64 = DebugLaunch.options.seedTextB64,
+              let data = Data(base64Encoded: b64),
+              let text = String(data: data, encoding: .utf8),
+              case .success(let document) = ArticleIngress.pasted(text, telemetry: telemetry) else { return }
+        try? store.save(document: document)
+        try? store.recordPosition(of: document, wordIndex: 0, source: "seed")
+        #endif
+    }
+}
