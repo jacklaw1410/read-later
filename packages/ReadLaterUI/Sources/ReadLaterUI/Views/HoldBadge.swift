@@ -52,13 +52,6 @@ public struct HoldBadge: View, Equatable {
     }
 }
 
-/// When the return-to-wash pill shows. The wash is off-screen and the
-/// reader is not following it: paused, or held after a deliberate scroll.
-/// Pure so tests cover the rule without a scroll view.
-public func shouldShowReturnPill(washVisible: Bool, isHeld: Bool, isPlaying: Bool) -> Bool {
-    !washVisible && (isHeld || !isPlaying)
-}
-
 /// Quiet return pill. Shown whenever the wash is off-screen while paused
 /// or held. Same surface, ink, edge and chip type as the hold badge, so
 /// the two read as one control. The tap is the explicit user action that
@@ -105,31 +98,5 @@ public struct ReturnToWashPill: View, Equatable {
         .overlay(alignment: .top) {
             Theme.line.frame(height: 1)
         }
-    }
-}
-
-/// Decides when a scroll counts as a deliberate move away from the wash.
-///
-/// Programmatic scrolls arrive as bursts, so one far event never holds.
-/// Two consecutive far events hold. A near event resets the count.
-public struct HoldDetector: Sendable {
-    private var farCount = 0
-
-    public init() {}
-
-    /// Check one scroll event. Return true when this event holds the follow.
-    public mutating func scrollEvent(
-        distanceFromWash: CGFloat,
-        isFollowing: Bool,
-        isScrubbing: Bool
-    ) -> Bool {
-        if isScrubbing { return false }
-        guard isFollowing else { return false }
-        if abs(distanceFromWash) > ReaderMetrics.autoScrollTolerance {
-            farCount += 1
-            return farCount >= 2
-        }
-        farCount = 0
-        return false
     }
 }

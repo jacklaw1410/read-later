@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import ReadLaterCore
 
 /// One fetched page: the bytes the extractor reads, the status that decides a

@@ -4,7 +4,7 @@ import SwiftUI
 /// The three non-clean states. Card copy is owned by
 /// design/miss-state.md and quoted exactly; `MissKind` labels come from
 /// `LookupOutcome` and are never reworded here.
-public struct MissCard: View {
+public struct MissCardView: View {
     private let telemetry: TelemetryHub
     private let word: String
     private let kind: MissKind
@@ -56,23 +56,13 @@ public struct MissCard: View {
     /// The offer renders once: pack absent, network up, never declined, and a
     /// state where a pack could help.
     private var showsOffer: Bool {
-        Self.showsOffer(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
+        MissCard.showsOffer(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
     }
 
     /// The web search is a second, deliberate tap. Never offline, never beside
     /// the offer: one secondary action per card.
     private var showsSearch: Bool {
-        Self.showsSearch(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
-    }
-
-    nonisolated static func showsOffer(kind: MissKind, packInstalled: Bool, isOnline: Bool, offerDeclined: Bool) -> Bool {
-        kind != .noNetwork && !packInstalled && isOnline && !offerDeclined
-    }
-
-    nonisolated static func showsSearch(kind: MissKind, packInstalled: Bool, isOnline: Bool, offerDeclined: Bool) -> Bool {
-        isOnline && kind != .noNetwork
-            && !showsOffer(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
-            && (packInstalled || offerDeclined)
+        MissCard.showsSearch(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
     }
 
     public var body: some View {

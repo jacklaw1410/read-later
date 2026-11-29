@@ -94,7 +94,7 @@ struct Main {
     static func main() throws {
         let args = CommandLine.arguments
         guard args.count >= 2 else {
-            fputs("usage: gloss-samples <pack.gz> [--out-dir <dir>]\n", stderr)
+            FileHandle.standardError.write(Data("usage: gloss-samples <pack.gz> [--out-dir <dir>]\n".utf8))
             exit(2)
         }
         let packURL = URL(fileURLWithPath: args[1])
@@ -184,13 +184,13 @@ struct Main {
 
         let picked = pointer + mixed + paren + ordinary + accent
         guard picked.count == 20, Set(picked).count == 20 else {
-            fputs("selection failed: \(picked.count) words, \(Set(picked).count) distinct\n", stderr)
+            FileHandle.standardError.write(Data("selection failed: \(picked.count) words, \(Set(picked).count) distinct\n".utf8))
             exit(1)
         }
 
         func sample(_ tapped: String) throws -> SampleRecord {
             guard let display = store.displayEntry(for: tapped) else {
-                fputs("missing entry for \(tapped)\n", stderr)
+                FileHandle.standardError.write(Data("missing entry for \(tapped)\n".utf8))
                 exit(1)
             }
             let stored = table.record(for: display.subtitle ?? tapped) ?? table.record(for: tapped)

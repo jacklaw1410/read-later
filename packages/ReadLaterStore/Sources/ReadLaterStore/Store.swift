@@ -328,7 +328,7 @@ public final class Store: Sendable {
     /// Keeps the page one article was planned from. Local only: no changelog
     /// row. Upserts on the resume key, like the position row.
     public func saveRawPage(_ page: RawPage, for document: Document) throws {
-        let compressed = try (Data(page.html.utf8) as NSData).compressed(using: .zlib) as Data
+        let compressed = try zlibCompressed(Data(page.html.utf8))
         try timedWrite("raw_page.save", fields: [
             "contentHash": Self.resumeKey(for: document),
             "bytes": String(compressed.count),
@@ -362,7 +362,7 @@ public final class Store: Sendable {
                 SELECT html_zlib, status, final_url, fetched_at FROM raw_page WHERE content_hash = ?
                 """, arguments: [contentHash]) else { return nil }
             let compressed: Data = row["html_zlib"]
-            guard let data = try? (compressed as NSData).decompressed(using: .zlib) as Data,
+            guard let data = try? zlibDecompressed(compressed),
                   let html = String(data: data, encoding: .utf8),
                   let finalURL = URL(string: row["final_url"]) else {
                 throw StoreError.rawPageCorrupted

@@ -111,14 +111,19 @@ final class EntryPasteItemTests: XCTestCase {
 
     func testAttributedStringStripsToPlainText() {
         #if canImport(AppKit)
-        let color: Any = NSColor.red
-        #else
-        let color: Any = UIColor.red
-        #endif
         let attributed = NSAttributedString(
             string: "A paragraph.",
-            attributes: [.foregroundColor: color]
+            attributes: [.foregroundColor: NSColor.red]
         )
+        #elseif canImport(UIKit)
+        let attributed = NSAttributedString(
+            string: "A paragraph.",
+            attributes: [.foregroundColor: UIColor.red]
+        )
+        #else
+        // Linux Foundation has no colour attribute; the string is enough.
+        let attributed = NSAttributedString(string: "A paragraph.")
+        #endif
         XCTAssertEqual(EntryPaste.text(fromItem: attributed), "A paragraph.")
     }
 
