@@ -19,6 +19,9 @@ import Foundation
 ///     --debug.reset=all
 ///     --debug.seedPasteboard=https://example.com/article
 ///     --debug.autoplay=3000
+///     --debug.telemetryDir=/tmp/telemetry
+///     --debug.interactions=23
+///     --debug.benchmarkExit=firstFrame
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.

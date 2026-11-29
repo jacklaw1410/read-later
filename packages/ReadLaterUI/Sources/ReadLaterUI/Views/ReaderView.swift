@@ -1,5 +1,4 @@
 import ReadLaterCore
-import QuartzCore
 import SwiftUI
 
 /// Reads a document in order. The body renders `document.bodyBlocks`; notes
@@ -37,6 +36,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     @State private var viewportHeight: CGFloat = 0
     @State private var lastReportedVisible = true
     @State private var didMarkEntered = false
+    /// One per open: records `reader.first_frame` on the first presented frame.
+    @State private var firstFrameProbe: ReaderFirstFrameProbe?
 
     public init(
         document: ReadLaterCore.Document,
@@ -207,20 +208,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             guard !didMarkEntered else { return }
             didMarkEntered = true
             telemetry.markReaderEntered(source: source.rawValue)
-            markFirstFrame()
+            let probe = ReaderFirstFrameProbe(telemetry: telemetry)
+            firstFrameProbe = probe
+            probe.start()
         }
-    }
-
-    /// The first committed Reader frame is the one this appearance callback is
-    /// drawn in, so the transaction's completion is the frame's landing point.
-    /// `reader.entered` marks intent; this marks paint.
-    private func markFirstFrame() {
-        let hub = telemetry
-        CATransaction.begin()
-        CATransaction.setCompletionBlock {
-            hub.record(TelemetryName.readerFirstFrame)
-        }
-        CATransaction.commit()
     }
 
     /// Reports wash visibility once per change. The wash resume control reads this, not the

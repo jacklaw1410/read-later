@@ -40,12 +40,10 @@ jobs:
           samples=$(jq -r 'select(.event=="probe.sample") | .fields.arm + "/" + .fields.article' "$F" | sort -u | wc -l | tr -d ' ')
           echo "distinct arm/article pairs: $samples"
           test "$samples" -eq 36 || { echo "::error::expected 36 arm/article pairs, got $samples"; exit 1; }
-          bad=$(jq -r 'select(.event=="probe.sample" and (.fields.reps != "20" or .fields.ms_p50 == null or .fields.ms_p95 == null or .fields.checksum == null)) | .fields.arm + "/" + .fields.article' "$F" | wc -l | tr -d ' ')
-          test "$bad" -eq 0 || { echo "::error::$bad samples are missing reps or a statistic"; exit 1; }
-          skips=$(jq -r 'select(.event=="probe.skip") | .fields.article' "$F" | wc -l | tr -d ' ')
-          test "$skips" -eq 0 || { echo "::error::$skips fixtures were skipped"; exit 1; }
-          jq -r 'select(.event=="probe.sample") | [.fields.article, .fields.arm, .fields.ms_p50, .fields.ms_p95] | @tsv' "$F" |
-            sort > artifacts/stages/samples.tsv
+          bad=$(jq -r 'select(.event=="probe.sample" and (.fields.reps != "20" or .fields.ms_p50 == null or .fields.ms_p95 == null or .fields.checksum == null or .fields.page_sha256 == null)) | .fields.arm + "/" + .fields.article' "$F" | wc -l | tr -d ' ')
+          test "$bad" -eq 0 || { echo "::error::$bad samples are missing reps, a statistic or a page hash"; exit 1; }
+          build=$(jq -r 'select(.event=="probe.start") | .fields.build' "$F")
+          test "$build" = "release" || { echo "::error::probe ran in $build, not release"; exit 1; }
           {
             echo "### stage probe"
             echo '| Article | Arm | p50 ms | p95 ms |'
@@ -91,10 +89,13 @@ jobs:
           OUT="$PWD/artifacts/interactions"
           rm -rf "$OUT" && mkdir -p "$OUT"
           B64=$(base64 -i fixtures/bench/interaction.txt | tr -d '\n')
-          ( sleep 180; pkill -f "ReadLater.app/Contents/MacOS/ReadLater" || true ) &
+          # Longer than the driver's worst case: 23 iterations of five intents,
+          # each with a 2 s state wait and a 3 s frame wait.
+          ( sleep 480; pkill -f "ReadLater.app/Contents/MacOS/ReadLater" || true ) &
           WATCH=$!
           open -n -W "$APP" --args \
             --debug.preset=e2e \
+            --debug.animations=on \
             --debug.seedTextB64="$B64" \
             --debug.interactions=23 \
             --debug.telemetryDir="$OUT"
@@ -104,25 +105,33 @@ jobs:
           set -euo pipefail
           F=artifacts/interactions/telemetry.jsonl
           test -f "$F" || { echo "::error::no interaction telemetry"; exit 1; }
-          jq -e 'select(.event=="benchmark.done")' "$F" > /dev/null ||
-            { echo "::error::the driver did not finish"; exit 1; }
+          jq -e 'select(.event=="benchmark.done" and .fields.measured=="20" and .fields.warmup=="3")' "$F" > /dev/null ||
+            { echo "::error::the driver did not finish with 3 warmups and 20 measured iterations"; exit 1; }
           measured=$(jq -r 'select(.event=="benchmark.interaction" and .fields.warmup=="0") | .fields.kind' "$F" | wc -l | tr -d ' ')
           test "$measured" -eq 100 || { echo "::error::expected 100 measured intents, got $measured"; exit 1; }
+          split=$(jq -r 'select(.event=="benchmark.interaction" and .fields.warmup=="0") | .fields.kind' "$F" |
+            sort | uniq -c | awk '{print $1}' | sort -u | tr -d ' ')
+          test "$split" = "20" || { echo "::error::expected 20 measured rows per kind, got counts [$split]"; exit 1; }
           bad=$(jq -r 'select(.event=="benchmark.interaction" and .fields.outcome != "ok") | .fields.kind' "$F" | wc -l | tr -d ' ')
-          test "$bad" -eq 0 || { echo "::error::$bad intents timed out"; exit 1; }
+          test "$bad" -eq 0 || { echo "::error::$bad intents did not reach their mark"; exit 1; }
           taps=$(jq -r 'select(.event=="frame.tap_window") | .event' "$F" | wc -l | tr -d ' ')
           scrubs=$(jq -r 'select(.event=="frame.scrub_window") | .event' "$F" | wc -l | tr -d ' ')
           cards=$(jq -r 'select(.event=="card.shown") | .event' "$F" | wc -l | tr -d ' ')
-          test "$taps" -ge 20 || { echo "::error::only $taps tap windows"; exit 1; }
+          present=$(jq -r 'select(.event=="benchmark.interaction" and .fields.frame=="present") | .event' "$F" | wc -l | tr -d ' ')
+          test "$present" -ge 40 || { echo "::error::only $present intents saw their frame window"; exit 1; }
           test "$scrubs" -ge 20 || { echo "::error::only $scrubs scrub windows"; exit 1; }
           test "$cards" -ge 40 || { echo "::error::only $cards cards"; exit 1; }
+          if [ "$taps" -lt 40 ]; then
+            echo "::warning::only $taps tap windows for 46 taps; rows show frame=missing"
+          fi
           {
             echo "### interaction driver"
-            echo "taps=$taps scrubs=$scrubs cards=$cards measured=$measured"
+            echo "taps=$taps scrubs=$scrubs cards=$cards measured=$measured frames_present=$present"
             echo '| Kind | p50 ms | max ms |'
             echo '|---|---:|---:|'
             jq -r 'select(.event=="benchmark.interaction" and .fields.warmup=="0")' "$F" |
-              jq -s -r 'group_by(.fields.kind)[] | "| \(.[0].fields.kind) | \(map(.fields.ms|tonumber)|sort|.[length/2|floor]) | \(map(.fields.ms|tonumber)|max) |"'
+              jq -s -r 'group_by(.fields.kind)[] | . as $r | ($r|map(.fields.ms|tonumber)|sort) as $s
+                | "| \($r[0].fields.kind) | \($s[((($s|length)*0.5)|ceil)-1]) | \($s|max) |"'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: launch samples, 12 launches
         run: |

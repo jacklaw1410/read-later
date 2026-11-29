@@ -93,8 +93,9 @@ public enum TelemetryName {
     public static let frameSecond = "frame.second"
     public static let frameTapWindow = "frame.tap_window"
     public static let frameScrubWindow = "frame.scrub_window"
-    /// First committed Reader frame, recorded one display transaction after
-    /// `reader.entered`. Reader open time is report-only, not gated.
+    /// First presented Reader frame: the first display-link tick after
+    /// `reader.entered`, so it marks paint and cannot precede the intent mark.
+    /// Reader open time is report-only, not gated.
     public static let readerFirstFrame = "reader.first_frame"
     /// Scripted interaction driver, Debug only: one row per intent, plus the
     /// run's start and end marks.

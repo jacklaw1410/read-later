@@ -54,9 +54,6 @@ final class EntryStageBenchmarkTests: XCTestCase {
             "arms": String(Self.arms.count),
         ])
 
-        let storeURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("entry-probe-\(UUID().uuidString).sqlite")
-        let store = try Store(databaseURL: storeURL, device: "probe", telemetry: quiet)
         let extractor = SwiftSoupExtractor()
 
         let fixtures = try XCTUnwrap(
@@ -76,6 +73,12 @@ final class EntryStageBenchmarkTests: XCTestCase {
         XCTAssertFalse(inputs.isEmpty, "no fixtures selected")
 
         for input in inputs {
+            // A store per fixture: the save arm appends an oplog row per call,
+            // so a shared database would make later fixtures pay for earlier
+            // ones.
+            let storeURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("entry-probe-\(UUID().uuidString).sqlite")
+            let store = try Store(databaseURL: storeURL, device: "probe", telemetry: quiet)
             let page = FetchedPage(
                 html: input.html, status: 200,
                 url: URL(string: "https://probe.invalid/\(input.label)")!
@@ -161,16 +164,19 @@ final class EntryStageBenchmarkTests: XCTestCase {
         let check: Int
     }
 
-    /// One untimed warm-up, then `samplesPerArm` timed calls. The record keeps
-    /// nearest-rank p50 and p95 plus min and max, so the gate compares the same
-    /// statistics the CI tool reports.
+    /// Two untimed calls, a priming call and a warm-up, then `samplesPerArm`
+    /// timed calls. Each timed call has its own pool: SwiftSoup builds a fresh
+    /// tree per call, and without it allocation pressure from earlier samples
+    /// leaks into later ones. The record keeps nearest-rank p50 and p95 plus
+    /// min and max, so the gate compares the same statistics the CI tool
+    /// reports.
     private static func timed(_ body: () -> Int) -> Timing {
         var check = body()
         _ = seconds { check = body() }
         var samples: [Double] = []
         samples.reserveCapacity(samplesPerArm)
         for _ in 0 ..< samplesPerArm {
-            let elapsed = seconds { check = body() }
+            let elapsed = seconds { autoreleasepool { check = body() } }
             samples.append(elapsed * 1000)
         }
         samples.sort()
@@ -228,6 +234,7 @@ final class EntryStageBenchmarkTests: XCTestCase {
             "ms_max": String(format: "%.6f", timing.maxMs),
             "reps": String(timing.reps),
             "nodes": String(tagCount(input.html)),
+            "page_sha256": ArticleIngress.sha256(input.html),
             "checksum": String(timing.check),
         ]
         oplog.record("probe.sample", fields: fields)
