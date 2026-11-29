@@ -8,8 +8,6 @@ name: benchmark-probes
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/benchmark-probes]
 
 permissions:
   contents: read
