@@ -79,24 +79,10 @@ jobs:
           python3 tools/contracts/validate.py
 
   unit:
-    name: unit (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    name: unit
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
-      - name: Linux build libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev zlib1g-dev
-      - name: install Swift on Linux
-        if: runner.os == 'Linux'
-        uses: swift-actions/setup-swift@7591e4f04c00624cb043783da51a7fd6ee0a6bf6 # v2.4.0
-        with:
-          swift-version: "6.4.2"
       - name: swift version
         id: swift
         run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
@@ -105,6 +91,36 @@ jobs:
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
+            ~/.swiftpm
+            packages/*/.build
+          key: swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-${{ hashFiles('packages/*/Package.resolved', 'packages/*/Package.swift') }}
+          restore-keys: |
+            swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-
+      - name: swift test, every package, warnings as errors
+        run: |
+          for pkg in packages/*/; do
+            if [ -f "$pkg/Package.swift" ]; then
+              swift test --package-path "$pkg" -Xswiftc -warnings-as-errors
+            fi
+          done
+
+  unit-linux:
+    name: unit-linux
+    runs-on: ubuntu-24.04
+    container: swift:6.4.2-noble
+    steps:
+      - uses: actions/checkout@v5
+      - name: Linux build libraries
+        run: |
+          apt-get update
+          apt-get install -y pkg-config libsqlite3-dev zlib1g-dev
+      - name: swift version
+        id: swift
+        run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
+      - name: cache SwiftPM and package builds
+        uses: actions/cache@v4
+        with:
+          path: |
             ~/.cache/org.swift.swiftpm
             ~/.swiftpm
             packages/*/.build
