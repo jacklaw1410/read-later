@@ -1,18 +1,7 @@
+#if canImport(SwiftUI)
+
 import ReadLaterCore
 import SwiftUI
-
-/// Attachment for a footnote marker that follows this block in reading order.
-public struct FootnoteAttachment: Sendable, Hashable {
-    /// Marker text from the `footnoteMarker` block (for example "¹").
-    public var marker: String
-    /// Index into `Document.noteBlocks` for the paired note body.
-    public var noteIndex: Int
-
-    public init(marker: String, noteIndex: Int) {
-        self.marker = marker
-        self.noteIndex = noteIndex
-    }
-}
 
 /// Renders one block. Spoken prose-family blocks wash; every other kind
 /// renders the skip shell. Words in skipped text stay tappable for lookup
@@ -327,3 +316,5 @@ struct SkipChip: View {
             .overlay(Capsule().stroke(Theme.chipBorder, lineWidth: 1))
     }
 }
+
+#endif

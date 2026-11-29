@@ -1,3 +1,5 @@
+#if canImport(SwiftUI)
+
 import ReadLaterCore
 import SwiftUI
 
@@ -31,7 +33,7 @@ struct SpeedStepper: View, Equatable {
             .accessibilityIdentifier(AccessibilityID.railSpeed)
             .onLongPressGesture(minimumDuration: 0.5) { ladderOpen.wrappedValue = true }
             .contextMenu {
-                ForEach(RailView.ladder, id: \.self) { value in
+                ForEach(PlayerProgress.speedLadder, id: \.self) { value in
                     Button(Pace.speedLabel(value)) {
                         onSpeed(value)
                         ladderOpen.wrappedValue = false
@@ -65,9 +67,6 @@ public struct RailView: View {
     /// tick-live `progress` (M7: a fresh capture per tick rewrites the
     /// KeyPress environment and re-evaluates the rail buttons).
     private let arrowHandler: (KeyPress) -> KeyPress.Result
-
-    /// The 4-value speed ladder. Full 0.1-step range stays on +/-.
-    public nonisolated static let ladder: [Float] = [0.5, 1.0, 1.2, 1.5]
 
     /// Right margin. Keeps the play button off the window border.
     public static let trailingGutter: CGFloat = Theme.stackGap
@@ -128,7 +127,7 @@ public struct RailView: View {
 
     private var ladderOverlay: some View {
         VStack(spacing: 2) {
-            ForEach(Self.ladder, id: \.self) { value in
+            ForEach(PlayerProgress.speedLadder, id: \.self) { value in
                 Button {
                     onSpeed(value)
                     ladderOpen = false
@@ -257,3 +256,5 @@ public struct RailView: View {
         onPreviewScrub(fraction)
     }
 }
+
+#endif

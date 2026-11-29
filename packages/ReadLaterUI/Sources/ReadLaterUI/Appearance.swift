@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// The reader's appearance choice. The tokens already carry a light and a dark
 /// value for every colour, so this only decides which pair SwiftUI resolves.
@@ -18,15 +18,6 @@ public enum Appearance: String, CaseIterable, Sendable {
         case .system: return "System"
         case .light: return "Light"
         case .dark: return "Dark"
-        }
-    }
-
-    /// What the root hands to `preferredColorScheme`. `nil` follows the OS.
-    public var colorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
         }
     }
 

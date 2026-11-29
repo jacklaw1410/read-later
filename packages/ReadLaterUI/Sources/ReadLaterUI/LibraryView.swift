@@ -1,3 +1,5 @@
+#if canImport(SwiftUI)
+
 import ReadLaterCore
 import SwiftUI
 
@@ -171,3 +173,5 @@ public struct LibraryView: View {
         .contentShape(Rectangle())
     }
 }
+
+#endif

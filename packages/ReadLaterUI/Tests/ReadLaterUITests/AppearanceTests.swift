@@ -1,10 +1,13 @@
 import ReadLaterUI
+#if canImport(SwiftUI)
 import SwiftUI
+#endif
 import XCTest
 
 /// The appearance choice is a stored string, so the mapping and the fallback
 /// are the whole behaviour and both are testable without a view.
 final class AppearanceTests: XCTestCase {
+    #if canImport(SwiftUI)
     func testSystemFollowsTheOS() {
         XCTAssertNil(Appearance.system.colorScheme)
     }
@@ -13,6 +16,7 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(Appearance.light.colorScheme, .light)
         XCTAssertEqual(Appearance.dark.colorScheme, .dark)
     }
+    #endif
 
     func testEveryCaseHasATitle() {
         for option in Appearance.allCases {

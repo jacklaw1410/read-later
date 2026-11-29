@@ -1,3 +1,5 @@
+#if canImport(SwiftUI)
+
 import SwiftUI
 
 /// Calm Editorial design tokens.
@@ -112,4 +114,6 @@ private extension NSColor {
         )
     }
 }
+#endif
+
 #endif

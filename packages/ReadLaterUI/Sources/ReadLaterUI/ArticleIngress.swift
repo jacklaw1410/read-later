@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import ReadLaterCore
 
 /// Where an Entry request came from. The raw value is the `source` field on

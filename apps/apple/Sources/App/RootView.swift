@@ -990,7 +990,7 @@ struct ReaderScreen: View {
                             onClose: { session.lookup.closeCard() }
                         )
                     case let .miss(word, kind, wordIndex, wasPlaying):
-                        MissCard(
+                        MissCardView(
                             telemetry: telemetry,
                             word: word,
                             kind: kind,

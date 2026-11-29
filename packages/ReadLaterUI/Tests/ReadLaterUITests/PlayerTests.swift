@@ -64,7 +64,7 @@ final class PlayerTests: XCTestCase {
     // MARK: - Rail ladder + ID aliases
 
     func testRailLadderHoldsFourValues() {
-        XCTAssertEqual(RailView.ladder, [0.5, 1.0, 1.2, 1.5])
+        XCTAssertEqual(PlayerProgress.speedLadder, [0.5, 1.0, 1.2, 1.5])
     }
 
     func testLegacyIDsAliasRailIDs() {

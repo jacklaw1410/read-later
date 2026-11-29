@@ -1,3 +1,5 @@
+#if canImport(SwiftUI)
+
 import ReadLaterCore
 import SwiftUI
 
@@ -293,3 +295,5 @@ private extension View {
         }
     }
 }
+
+#endif

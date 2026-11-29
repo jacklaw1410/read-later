@@ -46,12 +46,9 @@ public final class PositionRecorder: Sendable {
             // failure-only, so the zlib cost never touches the happy path.
             // Falls back to the uncompressed length if compression itself
             // threw — the join then misses, but the hash still identifies.
-            let bytes: String
-            if let compressed = try? (Data(page.html.utf8) as NSData).compressed(using: .zlib) as Data {
-                bytes = String(compressed.count)
-            } else {
-                bytes = String(page.html.utf8.count)
-            }
+            let bytes = String(
+                compressedByteCount(Data(page.html.utf8)) ?? page.html.utf8.count
+            )
             return ["contentHash": Store.resumeKey(for: document), "bytes": bytes]
         }) { store in
             try store.saveRawPage(page, for: document)

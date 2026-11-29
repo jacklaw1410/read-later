@@ -21,13 +21,103 @@ public enum EntryPaste {
     /// Strict RTF decode: plain text on success, nil on parse failure or
     /// empty content. Never the raw markup.
     private static func rtfText(_ data: Data) -> String? {
+        #if canImport(AppKit) || canImport(UIKit)
         guard let rich = try? NSAttributedString(
             data: data,
             options: [.documentType: NSAttributedString.DocumentType.rtf],
             documentAttributes: nil
         ), !rich.string.isEmpty else { return nil }
         return rich.string
+        #else
+        return rtfPlainText(data)
+        #endif
     }
+
+    #if !canImport(AppKit) && !canImport(UIKit)
+    /// Foundation on Linux has no RTF importer. This reads the small subset a
+    /// clipboard produces: visible text, control symbols, hex escapes, and
+    /// balanced groups. Font, colour and style groups are skipped. Nil on an
+    /// unbalanced group, so truncated RTF never becomes raw markup.
+    private static func rtfPlainText(_ data: Data) -> String? {
+        var output = ""
+        var depth = 0
+        var skipping = false
+        var skipStack: [Bool] = []
+        var index = data.startIndex
+        let bytes = [UInt8](data)
+        let destinations: Set<String> = [
+            "fonttbl", "colortbl", "stylesheet", "info", "pict", "object",
+            "header", "footer", "footnote", "field", "listtable", "listoverridetable",
+        ]
+        func isLetter(_ byte: UInt8) -> Bool {
+            (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+        }
+        while index < bytes.count {
+            let byte = bytes[index]
+            switch byte {
+            case UInt8(ascii: "{"):
+                depth += 1
+                skipStack.append(skipping)
+            case UInt8(ascii: "}"):
+                depth -= 1
+                guard depth >= 0, let previous = skipStack.popLast() else { return nil }
+                skipping = previous
+            case UInt8(ascii: "\\"):
+                index += 1
+                guard index < bytes.count else { return nil }
+                let escaped = bytes[index]
+                if isLetter(escaped) {
+                    var name = ""
+                    while index < bytes.count, isLetter(bytes[index]) {
+                        name.append(Character(UnicodeScalar(bytes[index])))
+                        index += 1
+                    }
+                    if destinations.contains(name) { skipping = true }
+                    if name == "par" || name == "line" {
+                        if !skipping { output.append("\n") }
+                    }
+                    // Skip an optional numeric parameter and one delimiter.
+                    while index < bytes.count, bytes[index] == UInt8(ascii: "-")
+                        || (bytes[index] >= 48 && bytes[index] <= 57)
+                    {
+                        index += 1
+                    }
+                    if index < bytes.count, bytes[index] == UInt8(ascii: " ") {
+                        index += 1
+                    }
+                    // The loop's own advance lands on the next content byte.
+                    index -= 1
+                } else if escaped == UInt8(ascii: "'") {
+                    guard index + 2 < bytes.count else { return nil }
+                    let hex = String(bytes[index + 1 ... index + 2].map { Character(UnicodeScalar($0)) })
+                    if let value = UInt8(hex, radix: 16), !skipping {
+                        output.append(Character(UnicodeScalar(value)))
+                    }
+                    index += 2
+                } else if escaped == UInt8(ascii: "*") {
+                    skipping = true
+                } else if !skipping {
+                    switch escaped {
+                    case UInt8(ascii: "\\"), UInt8(ascii: "{"), UInt8(ascii: "}"):
+                        output.append(Character(UnicodeScalar(escaped)))
+                    case UInt8(ascii: "n"):
+                        output.append("\n")
+                    default:
+                        break
+                    }
+                }
+            default:
+                if !skipping {
+                    output.append(Character(UnicodeScalar(byte)))
+                }
+            }
+            index += 1
+        }
+        guard depth == 0 else { return nil }
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+    #endif
 
     public static func openableLink(from text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,7 +186,7 @@ public enum EntryPaste {
         telemetry.record(name, fields: fields)
     }
 
-    #if !os(macOS)
+    #if canImport(UIKit)
     /// How long a missed read polls while the native paste prompt may be up.
     /// Reads may return nil until the user answers. An answer after this
     /// wait may land on the next tap.

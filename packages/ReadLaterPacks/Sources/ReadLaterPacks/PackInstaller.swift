@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Typed download failure so the installer maps each transport outcome to
 /// its state instead of collapsing everything to one failure.

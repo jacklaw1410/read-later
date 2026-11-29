@@ -1,3 +1,5 @@
+#if canImport(SwiftUI)
+
 import ReadLaterCore
 import SwiftUI
 
@@ -199,4 +201,6 @@ struct ActivitySheet: UIViewControllerRepresentable {
 
     func updateUIViewController(_: UIActivityViewController, context _: Context) {}
 }
+#endif
+
 #endif

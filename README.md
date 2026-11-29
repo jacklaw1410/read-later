@@ -158,6 +158,12 @@ cd ../ReadLaterUI && swift test
 The package suites above are unit tests. They do not launch the app. The
 end-to-end journeys live in `apps/apple/E2ETests`; see below.
 
+The four package suites run on Linux. Install Swift 6.4.2, `libsqlite3-dev` and
+`zlib1g-dev`, then run the `swift test` commands above. On Linux the packages
+resolve `swift-crypto` through a platform condition, use the system zlib for raw
+pages, and compile SwiftUI views only where SwiftUI exists. Tests that need a
+view kit stay Apple-only; the pure view logic runs everywhere.
+
 ### UI journeys
 
 `apps/apple/E2ETests` holds the end-to-end journeys, grouped by feature. One

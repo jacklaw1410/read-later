@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Production transport for the pack installer. Streams the archive to a file
 /// with `URLSession.bytes`, so a 15 MB pack never sits in memory, and resumes
@@ -45,13 +48,22 @@ public enum PackDownloader {
         if resumeOffset > 0 {
             request.setValue("bytes=\(resumeOffset)-", forHTTPHeaderField: "Range")
         }
-        let bytes: URLSession.AsyncBytes
         let response: URLResponse
+        #if canImport(Darwin)
+        let bytes: URLSession.AsyncBytes
         do {
             (bytes, response) = try await session.bytes(for: request)
         } catch {
             throw PackDownloadError.network(reason: error.localizedDescription)
         }
+        #else
+        let body: Data
+        do {
+            (body, response) = try await session.data(for: request)
+        } catch {
+            throw PackDownloadError.network(reason: error.localizedDescription)
+        }
+        #endif
         guard let http = response as? HTTPURLResponse else {
             throw PackDownloadError.network(reason: "no HTTP response")
         }
@@ -67,7 +79,7 @@ public enum PackDownloader {
             throw PackDownloadError.network(reason: "HTTP \(http.statusCode)")
         }
         if !FileManager.default.fileExists(atPath: destination.path) {
-            FileManager.default.createFile(atPath: destination.path, contents: nil)
+            _ = FileManager.default.createFile(atPath: destination.path, contents: nil)
         }
         let handle: FileHandle
         do {
@@ -89,6 +101,7 @@ public enum PackDownloader {
         let total = expectedTotal(from: http, resumeOffset: resumeOffset, appending: appending)
         var buffer = Data()
         buffer.reserveCapacity(1 << 16)
+        #if canImport(Darwin)
         do {
             for try await byte in bytes {
                 try Task.checkCancellation()
@@ -100,12 +113,6 @@ public enum PackDownloader {
                     progress(received, total)
                 }
             }
-            if !buffer.isEmpty {
-                try write(buffer, to: handle)
-                received += buffer.count
-                buffer.removeAll(keepingCapacity: true)
-            }
-            progress(received, total)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as PackDownloadError {
@@ -113,6 +120,29 @@ public enum PackDownloader {
         } catch {
             throw PackDownloadError.network(reason: error.localizedDescription)
         }
+        #else
+        do {
+            try Task.checkCancellation()
+            for chunk in chunks(of: body, size: 1 << 16) {
+                try Task.checkCancellation()
+                try write(chunk, to: handle)
+                received += chunk.count
+                progress(received, total)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as PackDownloadError {
+            throw error
+        } catch {
+            throw PackDownloadError.network(reason: error.localizedDescription)
+        }
+        #endif
+        if !buffer.isEmpty {
+            try write(buffer, to: handle)
+            received += buffer.count
+            buffer.removeAll(keepingCapacity: true)
+        }
+        progress(received, total)
     }
 
     /// Free bytes on the volume holding `url`, or nil when it cannot be read.
@@ -130,6 +160,18 @@ public enum PackDownloader {
             throw PackDownloadError.disk
         }
     }
+
+    #if !canImport(Darwin)
+    /// Linux FoundationNetworking has no `URLSession.AsyncBytes`, so the
+    /// fallback body arrives at once and is written in the same 64 KiB
+    /// chunks the streaming path uses.
+    private static func chunks(of data: Data, size: Int) -> [Data] {
+        stride(from: 0, to: data.count, by: size).map { start in
+            let end = min(start + size, data.count)
+            return data.subdata(in: start..<end)
+        }
+    }
+    #endif
 
     static func expectedTotal(from http: HTTPURLResponse, resumeOffset: Int, appending: Bool) -> Int {
         if let range = http.value(forHTTPHeaderField: "Content-Range"),
