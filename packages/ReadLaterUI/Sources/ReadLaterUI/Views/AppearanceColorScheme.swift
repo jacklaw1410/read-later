@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import SwiftUI
 
 extension Appearance {
@@ -12,5 +10,3 @@ extension Appearance {
         }
     }
 }
-
-#endif

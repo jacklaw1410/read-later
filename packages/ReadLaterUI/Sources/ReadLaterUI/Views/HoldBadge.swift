@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import SwiftUI
 
 /// Strip above the player while auto-scroll is held. One pill, one button.
@@ -102,5 +100,3 @@ public struct ReturnToWashPill: View, Equatable {
         }
     }
 }
-
-#endif

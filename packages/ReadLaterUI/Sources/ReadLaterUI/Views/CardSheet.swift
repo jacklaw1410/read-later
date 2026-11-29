@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -40,5 +38,3 @@ public struct CardSheet<Content: View>: View {
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
 }
-
-#endif

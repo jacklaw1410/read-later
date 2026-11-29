@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -230,5 +228,3 @@ public struct PlayerBar: View {
         Binding(get: { progress.speed }, set: { onSpeed($0) })
     }
 }
-
-#endif

@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import SwiftUI
 
 /// Play and sentence chevrons for the bottom bar. The chevrons point left and
@@ -53,5 +51,3 @@ public struct BottomTransport: View, Equatable {
         return isPlaying ? "Pause" : "Play"
     }
 }
-
-#endif

@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import SwiftUI
 
 /// The three icon button looks. Each one is a design decision, not a size.
@@ -120,5 +118,3 @@ struct IconButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? variant.pressedOpacity : 1)
     }
 }
-
-#endif

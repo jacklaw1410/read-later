@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import SwiftUI
 
 /// The primary action: a slate fill with white text, full width, 44 pt tall.
@@ -63,5 +61,3 @@ public struct SecondaryActionButtonStyle: ButtonStyle {
             .contentShape(RoundedRectangle(cornerRadius: 10))
     }
 }
-
-#endif

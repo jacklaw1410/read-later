@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import SwiftUI
 
 /// Sentence stepping with block jumps on swipe. A tap moves one sentence;
@@ -64,5 +62,3 @@ public struct SentenceStepper: View {
             }
     }
 }
-
-#endif

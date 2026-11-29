@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -129,5 +127,3 @@ public struct LookupCard: View {
         }
     }
 }
-
-#endif

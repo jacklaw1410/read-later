@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -53,5 +51,3 @@ public struct FootnoteOverlay: View {
         .accessibilityIdentifier(AccessibilityID.readerFootnote)
     }
 }
-
-#endif

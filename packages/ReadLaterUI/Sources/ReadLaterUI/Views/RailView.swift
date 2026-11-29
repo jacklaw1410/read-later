@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -256,5 +254,3 @@ public struct RailView: View {
         onPreviewScrub(fraction)
     }
 }
-
-#endif

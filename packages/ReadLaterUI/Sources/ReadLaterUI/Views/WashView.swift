@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import Foundation
 import ReadLaterCore
 import SwiftUI
@@ -1016,6 +1014,4 @@ struct _WashableTextView: UIViewRepresentable {
         }
     }
 }
-#endif
-
 #endif

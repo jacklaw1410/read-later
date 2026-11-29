@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -316,5 +314,3 @@ struct SkipChip: View {
             .overlay(Capsule().stroke(Theme.chipBorder, lineWidth: 1))
     }
 }
-
-#endif

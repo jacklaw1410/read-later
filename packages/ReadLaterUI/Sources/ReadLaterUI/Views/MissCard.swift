@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 
@@ -170,5 +168,3 @@ public struct MissCardView: View {
         }
     }
 }
-
-#endif

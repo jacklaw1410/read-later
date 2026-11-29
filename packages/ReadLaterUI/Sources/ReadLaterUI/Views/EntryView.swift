@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import ReadLaterCore
 import SwiftUI
 #if os(macOS)
@@ -591,5 +589,3 @@ public struct EntryView: View {
         setLoading(stage)
     }
 }
-
-#endif

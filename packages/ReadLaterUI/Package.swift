@@ -1,6 +1,15 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// The SwiftUI views live in Views/ and the generated colour tokens import
+// SwiftUI. Leave both out where SwiftUI does not exist, so the pure logic and
+// its tests still compile. One manifest gate; no per-file canImport wrappers.
+#if canImport(SwiftUI)
+let uiExcludedSources: [String] = []
+#else
+let uiExcludedSources = ["Generated", "Views"]
+#endif
+
 let package = Package(
     name: "ReadLaterUI",
     platforms: [.iOS(.v17), .macOS(.v14)],
@@ -22,15 +31,7 @@ let package = Package(
                     condition: .when(platforms: [.linux])
                 ),
             ],
-            // Generated token colours are SwiftUI values. Do not edit them;
-            // leave the directory out on platforms without SwiftUI.
-            exclude: {
-                #if os(Linux)
-                return ["Generated"]
-                #else
-                return []
-                #endif
-            }()
+            exclude: uiExcludedSources
         ),
         .testTarget(
             name: "ReadLaterUITests",

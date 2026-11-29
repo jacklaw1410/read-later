@@ -1,5 +1,12 @@
 import Foundation
 
+/// Scroll rules that are pure enough for every platform.
+public enum HoldRules {
+    /// Auto-scroll stops following once the wash is this far from centre.
+    /// The same value the reader surface reports as a metric.
+    public static let autoScrollTolerance: CGFloat = 140
+}
+
 /// When the return-to-wash pill shows. The wash is off-screen and the
 /// reader is not following it: paused, or held after a deliberate scroll.
 /// Pure so tests cover the rule without a scroll view.
@@ -24,7 +31,7 @@ public struct HoldDetector: Sendable {
     ) -> Bool {
         if isScrubbing { return false }
         guard isFollowing else { return false }
-        if abs(distanceFromWash) > ReaderMetrics.autoScrollTolerance {
+        if abs(distanceFromWash) > HoldRules.autoScrollTolerance {
             farCount += 1
             return farCount >= 2
         }

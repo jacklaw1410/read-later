@@ -1,5 +1,3 @@
-#if canImport(SwiftUI)
-
 import Foundation
 import ReadLaterCore
 import SwiftUI
@@ -94,5 +92,3 @@ public struct DictionariesSettings: View {
         .padding(.top, 4)
     }
 }
-
-#endif
