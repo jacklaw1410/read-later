@@ -157,14 +157,14 @@ compile out of Release and require launch arguments
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
 | `launch.process_start` | `TelemetryLog.swift:28` | `apps/apple/Sources/App/ReadLaterApp.swift:32` | App `init`, after `configure()` | none |
-| `launch.entry_ready` (signpost) | `TelemetryLog.swift:29` | `TelemetryHub.swift:256`; called `packages/ReadLaterUI/Sources/ReadLaterUI/EntryView.swift:274` | Entry view `.onAppear` | none |
+| `launch.entry_ready` (signpost) | `TelemetryLog.swift:29` | `TelemetryHub.swift:256`; called `packages/ReadLaterUI/Sources/ReadLaterUI/Views/EntryView.swift:274` | Entry view `.onAppear` | none |
 | `launch.first_frame` (signpost) | `TelemetryLog.swift:30` | `TelemetryHub.swift:258` | One main-loop turn after `entryReady` | none |
-| `entry.tap` (signpost) | `TelemetryLog.swift:31` | `EntryView.swift:632`, `apps/apple/Sources/App/RootView.swift:395` | Entry submit; DEBUG autoplay path | none |
+| `entry.tap` (signpost) | `TelemetryLog.swift:31` | `Views/EntryView.swift:514`, `apps/apple/Sources/App/RootView.swift:714` | Entry submit; DEBUG autoplay path | none |
 | `fetch.start` (signpost) | `TelemetryLog.swift:32` | `packages/ReadLaterUI/Sources/ReadLaterUI/PageFetching.swift:67` | Just before the page request | `host` |
 | `fetch.headers` (signpost) | `TelemetryLog.swift:33` | `PageFetching.swift:167-170` | URLSession delegate receives response headers | `status`, `host` |
 | `fetch.body_done` (signpost) | `TelemetryLog.swift:34` | `PageFetching.swift:76-79` | Body accumulated; before size/type checks | `status`, `bytes` |
-| `extract.parsed` (signpost) | `TelemetryLog.swift:35` | `packages/ReadLaterUI/Sources/ReadLaterUI/ArticleIngress.swift:133` | Extractor returns blocks | `blocks` |
-| `plan.ready` (signpost) | `TelemetryLog.swift:36` | `ArticleIngress.swift:140-143`, `:175-178`, `EntryView.swift:671-674` | Spoken plan built (fetch, paste, or sample) | `sentences`, `words` (fetch); `source`, `words` (paste/sample) |
+| `extract.parsed` (signpost) | `TelemetryLog.swift:35` | `packages/ReadLaterUI/Sources/ReadLaterUI/Ingest.swift:54` | Extractor returns blocks | `blocks`, `thread` |
+| `plan.ready` (signpost) | `TelemetryLog.swift:36` | `Ingest.swift:64`, `ArticleIngress.swift:193`, `Views/EntryView.swift:561` | Spoken plan built (fetch, paste, or sample) | `sentences`, `words`, `thread` (fetch); `source`, `words`, `thread` (paste); `source`, `words` (sample) |
 | `speech.enqueued` (signpost) | `TelemetryLog.swift:37` | `apps/apple/Sources/Platform/AVSpeechController.swift:174-176` | First `speak`, only when a run is active | `sentences` |
 | `speech.first_word` (signpost) | `TelemetryLog.swift:38` | `AVSpeechController.swift:409-413` | First word boundary, only when a run is active; ends the run | none |
 | `run.end` | `TelemetryLog.swift:39` | `TelemetryHub.swift:229`, `:249`; triggered `RootView.swift:115` | Superseded tap, reader close, or `endRunIfActive` | `outcome`: `superseded`, `closed`, or caller value (`stopped` in tests, `TelemetryLogTests.swift:185`) |
@@ -175,12 +175,12 @@ compile out of Release and require launch arguments
 
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
-| `fetch.skipped` | `TelemetryLog.swift:40` | `EntryView.swift:670` | Bundled sample link, no network | `reason=sample-link` |
+| `fetch.skipped` | `TelemetryLog.swift:40` | `EntryView.swift:687` | Bundled sample link, no network | `reason=sample-link` |
 | `fetch.failed` | `TelemetryLog.swift:41` | `ArticleIngress.swift:108`, `:111`, `:114`, `:118` | PageFetchError or catch-all | `kind=tooLarge` + `bytes`; `kind=notText`; `kind=offline` |
-| `extract.start` | `TelemetryLog.swift:42` | `ArticleIngress.swift:130` | Before extraction | `bytes` |
-| `extract.failed` | `TelemetryLog.swift:43` | `ArticleIngress.swift:152`, `:155`, `:158`, `:161`, `:165` | ExtractionError or catch-all | `kind`: `walled`, `unrendered`, `notAnArticle`, `failed` |
+| `extract.start` | `TelemetryLog.swift:42` | `Ingest.swift:44` | Before extraction | `bytes`, `thread` |
+| `extract.failed` | `TelemetryLog.swift:43` | `Ingest.swift:78`, `:81`, `:84`, `:87`, `:91` | ExtractionError or catch-all | `kind`: `walled`, `unrendered`, `notAnArticle`, `failed` |
 | `article.ready` | `TelemetryLog.swift:44` | `apps/apple/Sources/App/RootView.swift:104-107` | `LibraryModel.open` builds the reader session | `title`, `words` |
-| `reader.open` | `TelemetryLog.swift:55` | `EntryView.swift:657`, `:675`, `:692` | Entry path opens a document | `source`: `pasted`, `sample`, `link` |
+| `reader.open` | `TelemetryLog.swift:55` | `Views/EntryView.swift:547`, `:565`, `:591` | Entry path opens a document | `source`: `pasted`, `sample`, `link` |
 
 ### Speech and playback
 

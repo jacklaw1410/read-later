@@ -537,8 +537,12 @@ public struct EntryView: View {
         switch request.mode {
         case .text:
             setLoading(.stripping)
-            switch await ArticleIngress.pasted(request.raw, telemetry: telemetry) {
+            let pasted = await ArticleIngress.pasted(request.raw, telemetry: telemetry)
+            guard !Task.isCancelled else { return }
+            switch pasted {
             case .success(let document):
+                // Ready only after the work lands. The old path revealed it
+                // before the paste ran and left it up after a refusal.
                 reveal(.ready)
                 telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])
                 onOpen(document, request.source, nil)
@@ -565,6 +569,7 @@ public struct EntryView: View {
 
         setLoading(.fetching)
         let fetched = await ArticleIngress.fetch(request.link, telemetry: telemetry)
+        guard !Task.isCancelled else { return }
         guard case .success(let page) = fetched else {
             if case .failure(let error) = fetched {
                 state = .refused(error.message)
@@ -574,11 +579,13 @@ public struct EntryView: View {
         setLoading(.stripping)
         // The page read runs off the main actor, so this stage paints while
         // the extractor works and the Loadline keeps moving.
-        switch await Ingest.document(
+        let read = await Ingest.document(
             from: page,
             original: URL(string: request.link),
             telemetry: telemetry
-        ) {
+        )
+        guard !Task.isCancelled else { return }
+        switch read {
         case .success(let document):
             reveal(.ready)
             telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])

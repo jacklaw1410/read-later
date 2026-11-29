@@ -134,8 +134,20 @@ private final class ThreadProbeExtractor: Extractor, @unchecked Sendable {
         telemetry: hub
     )
     _ = try result.get()
-    let names = hub.telemetryLog.tail(3).map(\.event)
-    #expect(names == [TelemetryName.extractStart, TelemetryName.extractParsed, TelemetryName.planReady])
+    let events = hub.telemetryLog.tail(3)
+    #expect(events.map(\.event) == [TelemetryName.extractStart, TelemetryName.extractParsed, TelemetryName.planReady])
+    #expect(events.allSatisfy { $0.fields["thread"] == "background" })
+}
+
+@Test @MainActor func pastedPlanRunsOffTheMainThread() async throws {
+    let hub = TelemetryHub()
+    _ = try await ArticleIngress.pasted(
+        "First paragraph.\n\nSecond paragraph.",
+        telemetry: hub
+    ).get()
+    let event = try #require(hub.telemetryLog.tail(1).first)
+    #expect(event.event == TelemetryName.planReady)
+    #expect(event.fields["thread"] == "background")
 }
 
 @Test func aTransportFailureIsNamedAsOffline() async {

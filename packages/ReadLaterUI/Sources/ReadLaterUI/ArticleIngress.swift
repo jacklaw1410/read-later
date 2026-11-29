@@ -176,6 +176,7 @@ public enum ArticleIngress {
         }
         return parts
     }
+
     /// Pasted text needs no page, but its plan build, invariant and hash take
     /// the same trip off the caller's executor as a fetched page.
     public static func pasted(_ text: String, telemetry: TelemetryHub) async -> Result<Document, IngressError> {

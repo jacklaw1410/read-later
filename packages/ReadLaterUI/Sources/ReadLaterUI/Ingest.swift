@@ -21,9 +21,16 @@ public enum Ingest {
         telemetry: TelemetryHub,
         extractor: Extractor = SwiftSoupExtractor()
     ) async -> Result<Document, IngressError> {
-        await Task.detached(priority: .userInitiated) {
+        await offCaller {
             read(page, original: original, telemetry: telemetry, extractor: extractor)
-        }.value
+        }
+    }
+
+    /// The one place an ingest body leaves the caller's executor. Shared by
+    /// the page seam and the paste path, so priority and detachment cannot
+    /// drift apart.
+    static func offCaller<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await Task.detached(priority: .userInitiated, operation: work).value
     }
 
     /// One page, read on the current executor. Only `document(from:)` calls
