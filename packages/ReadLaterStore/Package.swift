@@ -16,7 +16,6 @@ let package = Package(
         .systemLibrary(
             name: "CZlib",
             path: "Sources/CZlib",
-            pkgConfig: "zlib",
             providers: [.apt(["zlib1g-dev"]), .brew(["zlib"])]
         ),
         .target(
