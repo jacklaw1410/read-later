@@ -35,7 +35,7 @@ jobs:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: swift-format lint
         run: |
           if command -v swift-format >/dev/null 2>&1; then
@@ -69,8 +69,8 @@ jobs:
     name: contracts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: validate contracts and fixtures
@@ -82,12 +82,12 @@ jobs:
     name: unit
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: swift version
         id: swift
         run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
       - name: cache SwiftPM and package builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -109,7 +109,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: swift:6.4.2-noble
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Linux build libraries
         run: |
           apt-get update
@@ -118,7 +118,7 @@ jobs:
         id: swift
         run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
       - name: cache SwiftPM and package builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/org.swift.swiftpm
@@ -139,7 +139,7 @@ jobs:
     name: build-macos
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: install xcodegen
         run: brew install xcodegen
       - name: xcode version
@@ -154,7 +154,7 @@ jobs:
             cp Config/Device.xcconfig.example Config/Device.xcconfig
           fi
       - name: cache Debug build intermediates
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             apps/apple/build/macos/Build/Intermediates.noindex
@@ -177,7 +177,7 @@ jobs:
     name: build-ios
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: install xcodegen
         run: brew install xcodegen
       - name: xcode version
@@ -192,7 +192,7 @@ jobs:
             cp Config/Device.xcconfig.example Config/Device.xcconfig
           fi
       - name: cache Debug build intermediates
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             apps/apple/build/ios/Build/Intermediates.noindex
@@ -235,7 +235,7 @@ jobs:
       SUITE: core
       MIN_TESTS: "1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
@@ -329,7 +329,7 @@ jobs:
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
       - name: upload failure artefacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.platform }}
           path: |
@@ -361,7 +361,7 @@ jobs:
       SUITE: full
       MIN_TESTS: "3"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
@@ -466,7 +466,7 @@ jobs:
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
       - name: upload artefacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.platform }}
           path: |
@@ -476,7 +476,7 @@ jobs:
           retention-days: 30
       - name: upload simulator video
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.platform }}-video
           path: apps/apple/artifacts/e2e-${{ matrix.platform }}.mp4
@@ -497,7 +497,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
@@ -513,7 +513,7 @@ jobs:
       # ref on a pull request, so the first run primes them and a rerun reuses
       # them; `main` primes them for every later pull request.
       - name: cache SwiftPM
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -525,7 +525,7 @@ jobs:
       # modules and unchanged object files. The products are not cached, so
       # the guard always inspects a binary linked in this run.
       - name: cache Release build intermediates
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             apps/apple/build/release/Build/Intermediates.noindex
