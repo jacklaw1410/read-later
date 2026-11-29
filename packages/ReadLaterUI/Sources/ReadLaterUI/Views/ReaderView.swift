@@ -212,6 +212,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             firstFrameProbe = probe
             probe.start()
         }
+        .onDisappear {
+            // Closing before the first tick must not report a paint.
+            firstFrameProbe?.stop()
+        }
     }
 
     /// Reports wash visibility once per change. The wash resume control reads this, not the

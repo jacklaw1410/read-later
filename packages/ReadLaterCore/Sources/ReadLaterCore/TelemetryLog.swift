@@ -195,6 +195,15 @@ public final class TelemetryLog: @unchecked Sendable {
         lock.withLock { directory }
     }
 
+    /// True when the ring holds an event with this name at or after `t`.
+    /// Scans under the lock without copying, for pollers that run once per
+    /// main-loop turn.
+    public func contains(event name: String, atOrAfter t: TimeInterval = 0) -> Bool {
+        lock.withLock {
+            ring.contains { $0.event == name && $0.t >= t }
+        }
+    }
+
     /// Records one event. Never throws, never blocks.
     public func record(_ name: String, fields: [String: String] = [:]) {
         let event = TelemetryEvent(

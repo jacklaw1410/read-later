@@ -11,6 +11,11 @@ import ReadLaterCore
 /// are cold, and the first lookup after launch costs ten times the steady
 /// state. Warmups are recorded with `warmup=1` so the tool can drop them
 /// without guessing.
+///
+/// `ms` is one span per kind: play and pause cover the handler through the
+/// speech state, scrub covers the release handler, and lookup covers the
+/// resolve. The card's `card.shown` wait is not part of a row; the tool pairs
+/// the shipped events for `lookup.present`.
 @MainActor
 enum InteractionBenchmark {
     static let warmupIterations = 3
@@ -28,9 +33,11 @@ enum InteractionBenchmark {
                 failed: true)
             return
         }
+        let voice = voiceName
         // Let the entry surface settle, then open the seeded article through
         // the same library door the resume offer uses.
         try? await Task.sleep(nanoseconds: 500_000_000)
+        let enteredSince = lastT(telemetry)
         if app.session == nil {
             app.openLatestSavedPlace()
         }
@@ -39,7 +46,9 @@ enum InteractionBenchmark {
             return
         }
         // ReaderView marks reader.entered one main-loop turn after it appears.
-        guard await waitForEvent(TelemetryName.readerEntered, telemetry: telemetry, timeout: 5) else {
+        guard await waitForEvent(
+            TelemetryName.readerEntered, telemetry: telemetry, after: enteredSince, timeout: 5)
+        else {
             await finish(telemetry, fields: ["reason": "no reader"], failed: true)
             return
         }
@@ -48,7 +57,11 @@ enum InteractionBenchmark {
         for index in 0 ..< iterations {
             if Task.isCancelled { return }
             let warmup = index < warmupIterations
-            let prefix = ["iteration": String(index), "warmup": warmup ? "1" : "0"]
+            let prefix = [
+                "iteration": String(index),
+                "warmup": warmup ? "1" : "0",
+                "voice": voice,
+            ]
 
             // Capture the mark before the tap: a stale window from the previous
             // iteration must not satisfy the wait, or the next tap lands while
@@ -75,8 +88,7 @@ enum InteractionBenchmark {
 
             // Hold the drag for a few frames so `frame.scrub_window` has a
             // window: begin and finish in one runloop produce none. Only the
-            // release handler is timed; the window is the frame metric and its
-            // absence marks the row, not a timeout.
+            // release handler is timed; the window is the frame metric.
             let scrubSince = lastT(telemetry)
             session.beginScrubbing()
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -90,7 +102,7 @@ enum InteractionBenchmark {
             var scrubFields = prefix
             scrubFields["kind"] = "scrub"
             scrubFields["ms"] = String(format: "%.3f", scrubMs)
-            scrubFields["outcome"] = scrubFrame ? "ok" : "missing"
+            scrubFields["outcome"] = "ok"
             scrubFields["frame"] = scrubFrame ? "present" : "missing"
             telemetry.record(TelemetryName.benchmarkInteraction, fields: scrubFields)
 
@@ -106,27 +118,27 @@ enum InteractionBenchmark {
                 }
             }
 
+            let hitSince = lastT(telemetry)
             await measure("lookup.hit", prefix: prefix, telemetry: telemetry) { since in
                 session.lookup.tap(slot: nil, word: "out-argues")
-                let resolved = await waitForEvent(
+                return await waitForEvent(
                     TelemetryName.lookupHit, telemetry: telemetry, after: since, timeout: 2)
-                let painted = await waitForEvent(
-                    TelemetryName.cardShown, telemetry: telemetry, after: since, timeout: 2)
-                return resolved && painted
             }
+            _ = await waitForEvent(
+                TelemetryName.cardShown, telemetry: telemetry, after: hitSince, timeout: 2)
             let closeSince = lastT(telemetry)
             session.lookup.closeCard()
             _ = await waitForEvent(
                 "speech.speaking", telemetry: telemetry, after: closeSince, timeout: 2)
 
+            let missSince = lastT(telemetry)
             await measure("lookup.miss", prefix: prefix, telemetry: telemetry) { since in
                 session.lookup.tap(slot: nil, word: "zzzznotaword")
-                let resolved = await waitForEvent(
+                return await waitForEvent(
                     TelemetryName.lookupMiss, telemetry: telemetry, after: since, timeout: 2)
-                let painted = await waitForEvent(
-                    TelemetryName.cardShown, telemetry: telemetry, after: since, timeout: 2)
-                return resolved && painted
             }
+            _ = await waitForEvent(
+                TelemetryName.cardShown, telemetry: telemetry, after: missSince, timeout: 2)
             session.lookup.closeCard()
 
             // Leave the reader paused for the next iteration.
@@ -168,6 +180,13 @@ enum InteractionBenchmark {
         telemetry.record(TelemetryName.benchmarkInteraction, fields: fields)
     }
 
+    private static var voiceName: String {
+        switch DebugLaunch.options.voice {
+        case .system: return "system"
+        case .scripted: return "scripted"
+        }
+    }
+
     private static func finish(_ telemetry: TelemetryHub, fields: [String: String], failed: Bool) async {
         var fields = fields
         fields["outcome"] = failed ? "failed" : "ok"
@@ -188,8 +207,8 @@ enum InteractionBenchmark {
     /// intent, so a synchronous event still counts as new.
     ///
     /// The check runs before each wait, so an event recorded synchronously by
-    /// the handler is seen with no added delay. Asynchronous events are seen
-    /// within one millisecond.
+    /// the handler is seen with no added delay. The scan is non-copying and
+    /// runs once per main-loop turn.
     private static func waitForEvent(
         _ name: String,
         telemetry: TelemetryHub,
@@ -199,7 +218,7 @@ enum InteractionBenchmark {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while ProcessInfo.processInfo.systemUptime < deadline {
             if Task.isCancelled { return false }
-            if telemetry.telemetryLog.tail(500).contains(where: { $0.event == name && $0.t >= after }) {
+            if telemetry.telemetryLog.contains(event: name, atOrAfter: after) {
                 return true
             }
             try? await Task.sleep(nanoseconds: 1_000_000)

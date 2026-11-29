@@ -7,16 +7,19 @@ import UIKit
 #endif
 
 /// Records `reader.first_frame` on the first display-link tick after the
-/// Reader appears.
+/// Reader's layout commits.
 ///
-/// A transaction completion only proves the layout committed in the same turn;
-/// a tick proves a frame was presented. The tick also always lands after
-/// `reader.entered`, which is deferred one main-loop turn, so the two marks
-/// cannot invert.
+/// The commit flag is set by a nested `CATransaction` completion, so the
+/// enclosing SwiftUI transaction keeps its own completion block. Waiting for a
+/// tick after that flag means the marked frame contains the Reader, not just
+/// that a runloop turn passed. Two ticks is the fallback for a path that never
+/// receives a completion, and still guarantees one full frame.
 @MainActor
 final class ReaderFirstFrameProbe: NSObject {
     private let telemetry: TelemetryHub
     private var link: CADisplayLink?
+    private var committed = false
+    private var ticks = 0
     private var fired = false
 
     init(telemetry: TelemetryHub) {
@@ -26,20 +29,33 @@ final class ReaderFirstFrameProbe: NSObject {
     func start() {
         guard link == nil, !fired else { return }
         #if os(macOS)
-        // No window server means no frame to mark; record rather than hang.
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
-            finish()
-            return
-        }
+        // No window server means no frame to mark. An invented mark would be
+        // indistinguishable from a real one.
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
         #else
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         #endif
         link.add(to: .main, forMode: .common)
         self.link = link
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            self?.committed = true
+        }
+        CATransaction.commit()
+    }
+
+    /// The Reader closed before a frame landed. Do not record a paint that
+    /// never happened.
+    func stop() {
+        fired = true
+        link?.invalidate()
+        link = nil
     }
 
     @objc private func tick(_ link: CADisplayLink) {
+        ticks += 1
+        guard committed || ticks >= 2 else { return }
         finish()
     }
 

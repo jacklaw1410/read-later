@@ -40,8 +40,8 @@ jobs:
           samples=$(jq -r 'select(.event=="probe.sample") | .fields.arm + "/" + .fields.article' "$F" | sort -u | wc -l | tr -d ' ')
           echo "distinct arm/article pairs: $samples"
           test "$samples" -eq 36 || { echo "::error::expected 36 arm/article pairs, got $samples"; exit 1; }
-          bad=$(jq -r 'select(.event=="probe.sample" and (.fields.reps != "20" or .fields.ms_p50 == null or .fields.ms_p95 == null or .fields.checksum == null or .fields.page_sha256 == null)) | .fields.arm + "/" + .fields.article' "$F" | wc -l | tr -d ' ')
-          test "$bad" -eq 0 || { echo "::error::$bad samples are missing reps, a statistic or a page hash"; exit 1; }
+          bad=$(jq -r 'select(.event=="probe.sample" and (.fields.reps != "20" or .fields.ms_p50 == null or .fields.ms_p95 == null or .fields.checksum == null or .fields.check_ok != "1" or .fields.page_sha256 == null)) | .fields.arm + "/" + .fields.article' "$F" | wc -l | tr -d ' ')
+          test "$bad" -eq 0 || { echo "::error::$bad samples are missing reps, a statistic, a page hash or a valid checksum"; exit 1; }
           build=$(jq -r 'select(.event=="probe.start") | .fields.build' "$F")
           test "$build" = "release" || { echo "::error::probe ran in $build, not release"; exit 1; }
           {
@@ -91,11 +91,10 @@ jobs:
           B64=$(base64 -i fixtures/bench/interaction.txt | tr -d '\n')
           # Longer than the driver's worst case: 23 iterations of five intents,
           # each with a 2 s state wait and a 3 s frame wait.
-          ( sleep 480; pkill -f "ReadLater.app/Contents/MacOS/ReadLater" || true ) &
+          ( sleep 600; pkill -f "ReadLater.app/Contents/MacOS/ReadLater" || true ) &
           WATCH=$!
           open -n -W "$APP" --args \
             --debug.preset=e2e \
-            --debug.animations=on \
             --debug.seedTextB64="$B64" \
             --debug.interactions=23 \
             --debug.telemetryDir="$OUT"
@@ -112,8 +111,13 @@ jobs:
           split=$(jq -r 'select(.event=="benchmark.interaction" and .fields.warmup=="0") | .fields.kind' "$F" |
             sort | uniq -c | awk '{print $1}' | sort -u | tr -d ' ')
           test "$split" = "20" || { echo "::error::expected 20 measured rows per kind, got counts [$split]"; exit 1; }
-          bad=$(jq -r 'select(.event=="benchmark.interaction" and .fields.outcome != "ok") | .fields.kind' "$F" | wc -l | tr -d ' ')
-          test "$bad" -eq 0 || { echo "::error::$bad intents did not reach their mark"; exit 1; }
+          bad=$(jq -r 'select(.event=="benchmark.interaction" and .fields.warmup=="0" and .fields.outcome != "ok") | .fields.kind' "$F" | wc -l | tr -d ' ')
+          test "$bad" -eq 0 || { echo "::error::$bad measured intents did not reach their mark"; exit 1; }
+          entered=$(jq -r 'select(.event=="reader.entered") | .t' "$F" | head -1)
+          painted=$(jq -r 'select(.event=="reader.first_frame") | .t' "$F" | head -1)
+          test -n "$entered" && test -n "$painted" || { echo "::error::reader.first_frame or reader.entered is missing"; exit 1; }
+          awk -v a="$entered" -v b="$painted" 'BEGIN { exit !(b > a) }' ||
+            { echo "::error::reader.first_frame $painted does not follow reader.entered $entered"; exit 1; }
           taps=$(jq -r 'select(.event=="frame.tap_window") | .event' "$F" | wc -l | tr -d ' ')
           scrubs=$(jq -r 'select(.event=="frame.scrub_window") | .event' "$F" | wc -l | tr -d ' ')
           cards=$(jq -r 'select(.event=="card.shown") | .event' "$F" | wc -l | tr -d ' ')

@@ -79,6 +79,11 @@ final class EntryStageBenchmarkTests: XCTestCase {
             let storeURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("entry-probe-\(UUID().uuidString).sqlite")
             let store = try Store(databaseURL: storeURL, device: "probe", telemetry: quiet)
+            defer {
+                for suffix in ["", "-wal", "-shm"] {
+                    try? FileManager.default.removeItem(atPath: storeURL.path + suffix)
+                }
+            }
             let page = FetchedPage(
                 html: input.html, status: 200,
                 url: URL(string: "https://probe.invalid/\(input.label)")!
@@ -91,6 +96,10 @@ final class EntryStageBenchmarkTests: XCTestCase {
             }
             let blocks = (try? extractor.extract(
                 html: input.html, source: page.url.absoluteString, httpStatus: 200))?.blocks ?? []
+            // Fixture constants, computed once: nine arms rescan the page
+            // otherwise, and the scans sit between timed loops.
+            let pageSHA = ArticleIngress.sha256(input.html)
+            let nodes = Self.tagCount(input.html)
 
             for arm in Self.arms {
                 let timing = Self.timed {
@@ -99,7 +108,8 @@ final class EntryStageBenchmarkTests: XCTestCase {
                         document: document, store: store, quiet: quiet)
                 }
                 Self.record(
-                    hub.telemetryLog, input: input, document: document, arm: arm, timing: timing)
+                    hub.telemetryLog, input: input, document: document, arm: arm,
+                    pageSHA: pageSHA, nodes: nodes, timing: timing)
             }
         }
         hub.telemetryLog.flushNow()
@@ -128,15 +138,17 @@ final class EntryStageBenchmarkTests: XCTestCase {
         case "sha256":
             return ArticleIngress.sha256(input.html).count
         case "save":
-            return (try? store.save(document: document)) == nil ? 0 : 1
+            return (try? store.save(document: document)) == nil ? -1 : 1
         case "seed":
-            return ReaderSeed(document: document, savedWordIndex: nil).startWord ?? 0
+            // Numbering every spoken word proves the seed did the work; a
+            // start word alone is zero for an unsaved place.
+            return ReaderSeed(document: document, savedWordIndex: nil).spoken.totalWords
         case "library":
             // The alternate open path: read the stored row back, re-save it and
             // build the seed. `total` does not include it.
             guard let stored = try? store.document(id: document.id) else { return -1 }
             _ = try? store.save(document: stored)
-            return ReaderSeed(document: stored, savedWordIndex: nil).startWord ?? 0
+            return ReaderSeed(document: stored, savedWordIndex: nil).spoken.totalWords
         case "record":
             // One telemetry write with a small field map. This is the overhead
             // that inflates the `plan` span by about 23 %.
@@ -214,6 +226,8 @@ final class EntryStageBenchmarkTests: XCTestCase {
         input: Input,
         document: ReadLaterCore.Document,
         arm: String,
+        pageSHA: String,
+        nodes: Int,
         timing: Timing
     ) {
         let blocks = document.plan.blocks.count
@@ -233,9 +247,10 @@ final class EntryStageBenchmarkTests: XCTestCase {
             "ms_min": String(format: "%.6f", timing.minMs),
             "ms_max": String(format: "%.6f", timing.maxMs),
             "reps": String(timing.reps),
-            "nodes": String(tagCount(input.html)),
-            "page_sha256": ArticleIngress.sha256(input.html),
+            "nodes": String(nodes),
+            "page_sha256": pageSHA,
             "checksum": String(timing.check),
+            "check_ok": timing.check >= 0 ? "1" : "0",
         ]
         oplog.record("probe.sample", fields: fields)
     }

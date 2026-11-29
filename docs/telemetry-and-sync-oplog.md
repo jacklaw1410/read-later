@@ -31,7 +31,7 @@ involved. Sync replays the oplog; it never mirrors a store
 | `fields` | `[String: String]` | Flat string map. Numbers are formatted as strings at the call site. |
 
 `TelemetryName` is not an enum of cases. It is an enum namespace of static
-string constants (`TelemetryLog.swift:28-103`). Every event name is
+string constants (`TelemetryLog.swift:28-104`). Every event name is
 `<category>.<event>` with lower_snake_case segments, for example
 `launch.process_start`, `entry.tap`, `fetch.body_done` and
 `speech.first_word`. There is no camelCase, hyphen or bare event name.
@@ -170,7 +170,7 @@ compile out of Release and require launch arguments
 | `run.end` | `TelemetryLog.swift:39` | `TelemetryHub.swift:229`, `:249`; triggered `RootView.swift:115` | Superseded tap, reader close, or `endRunIfActive` | `outcome`: `superseded`, `closed`, or caller value (`stopped` in tests, `TelemetryLogTests.swift:185`) |
 | `launch.build` | `TelemetryLog.swift:72` | `ReadLaterApp.swift:33-57` | App `init`; ties the log to a build | `commit`, `configuration`, `model`, `os` |
 | `reader.entered` | `TelemetryLog.swift:47` | `TelemetryHub.swift:267`; called `packages/ReadLaterUI/Sources/ReadLaterUI/ReaderView.swift:220` | Reader view appeared; marks intent, one main-loop turn after appear | `source`: `link`, `clipboard`, `rawText`, `sample`, `library` |
-| `reader.first_frame` | `TelemetryLog.swift:98` | `packages/ReadLaterUI/Sources/ReadLaterUI/ReaderFirstFrameProbe.swift:46-52`; started `ReaderView.swift:221-224` | First presented Reader frame: the first display-link tick after `reader.entered` | none |
+| `reader.first_frame` | `TelemetryLog.swift:99` | `packages/ReadLaterUI/Sources/ReadLaterUI/ReaderFirstFrameProbe.swift:29-68`; started `ReaderView.swift:222-224` | First presented Reader frame: the first display-link tick after the layout commit, which follows `reader.entered` | none |
 
 ### Ingestion and article open
 
@@ -249,16 +249,20 @@ the tap window adds its two keys at `DebugFrameMonitor.swift:119-125`.
 The stage probe runs in the test process and writes directly. Its three names
 are string literals in the test target, not `TelemetryName` constants: the
 vocabulary guard requires a production call site, and a probe has none. The
-interaction driver runs only in a Debug macOS app. `probe.record` is the payload
-the `record` arm times; it stays in the ring and never reaches a file.
+interaction driver runs only in a Debug macOS app, with the `e2e` preset:
+scripted voice and animations off. Play and pause rows therefore time the app
+handler, and `card.shown` marks paint rather than the first frame of a sheet
+animation. Each row records `voice` so a later change cannot pass unnoticed.
+`probe.record` is the payload the `record` arm times; it stays in the ring and
+never reaches a file.
 
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
 | `probe.start` | test literal | `packages/ReadLaterUI/Tests/ReadLaterUITests/EntryStageBenchmarkTests.swift:51-55` | Stage probe begins, after the output directory is created | `build`, `os`, `arms` |
-| `probe.sample` | test literal | `EntryStageBenchmarkTests.swift:240` | One per fixture and arm, after two untimed and 20 timed calls | `source`, `article`, `arm`, `blocks`, `words`, `sentences`, `bytes`, `wpb`, `ms`, `ms_p50`, `ms_p95`, `ms_min`, `ms_max`, `reps`, `nodes`, `page_sha256`, `checksum` |
-| `benchmark.interaction` | `TelemetryLog.swift:101` | `apps/apple/Sources/App/InteractionBenchmark.swift:95`, `:168` | One per scripted intent: `play`, `pause`, `scrub`, `lookup.hit`, `lookup.miss` | `kind`, `iteration`, `warmup`, `ms`, `outcome`; `frame` (`present`/`missing`) on `play`, `pause` and `scrub` |
-| `benchmark.done` | `TelemetryLog.swift:102` | `InteractionBenchmark.swift:173-177` | Last iteration finished; followed by flush and exit | `iterations`, `warmup`, `measured`, `outcome` |
-| `benchmark.failed` | `TelemetryLog.swift:103` | `InteractionBenchmark.swift:173-177`, `apps/apple/Sources/App/DebugBenchmarkExit.swift:34` | No session, no reader, a failed resume, too few iterations, or the launch mark timed out | `reason`; `outcome` from the driver only |
+| `probe.sample` | test literal | `EntryStageBenchmarkTests.swift:255` | One per fixture and arm, after two untimed and 20 timed calls | `source`, `article`, `arm`, `blocks`, `words`, `sentences`, `bytes`, `wpb`, `ms`, `ms_p50`, `ms_p95`, `ms_min`, `ms_max`, `reps`, `nodes`, `page_sha256`, `checksum`, `check_ok` |
+| `benchmark.interaction` | `TelemetryLog.swift:102` | `apps/apple/Sources/App/InteractionBenchmark.swift:107`, `:180` | One per scripted intent: `play`, `pause`, `scrub`, `lookup.hit`, `lookup.miss` | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, and `frame` (`present`/`missing`) on `play`, `pause` and `scrub`. `ms` is handler-to-speech-state for play and pause, release handler for scrub, and resolve for lookup; the card wait is outside the row |
+| `benchmark.done` | `TelemetryLog.swift:103` | `InteractionBenchmark.swift:192-196` | Last iteration finished; followed by flush and exit | `iterations`, `warmup`, `measured`, `outcome` |
+| `benchmark.failed` | `TelemetryLog.swift:104` | `InteractionBenchmark.swift:192-196`, `apps/apple/Sources/App/DebugBenchmarkExit.swift:34` | No session, no reader, a failed resume, too few iterations, or the launch mark timed out | `reason`; `outcome` from the driver only |
 
 ### Dynamic names (not in `TelemetryName`)
 

@@ -156,7 +156,7 @@ final class LaunchOptionsTests: XCTestCase {
         XCTAssertNil(options.telemetryDirectory)
         XCTAssertNil(options.benchmarkExit)
         XCTAssertEqual(options.warnings, [
-            "ignored interactions=many: expected count 0...10000",
+            "ignored interactions=many: expected count 4...10000",
             "ignored telemetryDir: the value is empty",
             "ignored benchmarkExit=lastFrame: expected firstFrame",
         ])

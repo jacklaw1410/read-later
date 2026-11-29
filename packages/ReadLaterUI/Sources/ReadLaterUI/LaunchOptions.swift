@@ -175,10 +175,10 @@ public struct LaunchOptions: Equatable, Sendable {
         }
 
         if let raw = values["interactions"] {
-            if let count = Int(raw), (0 ... 10_000).contains(count) {
+            if let count = Int(raw), (4 ... 10_000).contains(count) {
                 interactionIterations = count
             } else {
-                warnings.append("ignored interactions=\(raw): expected count 0...10000")
+                warnings.append("ignored interactions=\(raw): expected count 4...10000")
             }
         }
 
