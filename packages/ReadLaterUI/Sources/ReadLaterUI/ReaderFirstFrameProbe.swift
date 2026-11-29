@@ -17,13 +17,17 @@ import UIKit
 @MainActor
 final class ReaderFirstFrameProbe: NSObject {
     private let telemetry: TelemetryHub
+    /// Last event stamp before this open. `reader.entered` for this open is
+    /// newer than it, so an older mark cannot satisfy the ordering guard.
+    private let since: Double
     private var link: CADisplayLink?
     private var committed = false
     private var ticks = 0
     private var fired = false
 
-    init(telemetry: TelemetryHub) {
+    init(telemetry: TelemetryHub, since: Double) {
         self.telemetry = telemetry
+        self.since = since
     }
 
     func start() {
@@ -56,6 +60,10 @@ final class ReaderFirstFrameProbe: NSObject {
     @objc private func tick(_ link: CADisplayLink) {
         ticks += 1
         guard committed || ticks >= 2 else { return }
+        // Ordering guard: a paint cannot be recorded before the intent mark
+        // for this open.
+        guard telemetry.telemetryLog.contains(
+            event: TelemetryName.readerEntered, atOrAfter: since) else { return }
         finish()
     }
 

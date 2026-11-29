@@ -170,7 +170,7 @@ compile out of Release and require launch arguments
 | `run.end` | `TelemetryLog.swift:39` | `TelemetryHub.swift:229`, `:249`; triggered `RootView.swift:115` | Superseded tap, reader close, or `endRunIfActive` | `outcome`: `superseded`, `closed`, or caller value (`stopped` in tests, `TelemetryLogTests.swift:185`) |
 | `launch.build` | `TelemetryLog.swift:72` | `ReadLaterApp.swift:33-57` | App `init`; ties the log to a build | `commit`, `configuration`, `model`, `os` |
 | `reader.entered` | `TelemetryLog.swift:47` | `TelemetryHub.swift:267`; called `packages/ReadLaterUI/Sources/ReadLaterUI/ReaderView.swift:220` | Reader view appeared; marks intent, one main-loop turn after appear | `source`: `link`, `clipboard`, `rawText`, `sample`, `library` |
-| `reader.first_frame` | `TelemetryLog.swift:99` | `packages/ReadLaterUI/Sources/ReadLaterUI/ReaderFirstFrameProbe.swift:29-68`; started `ReaderView.swift:222-224` | First presented Reader frame: the first display-link tick after the layout commit, which follows `reader.entered` | none |
+| `reader.first_frame` | `TelemetryLog.swift:99` | `packages/ReadLaterUI/Sources/ReadLaterUI/ReaderFirstFrameProbe.swift:33-76`; started `ReaderView.swift:221-225` | First presented Reader frame: the first display-link tick after the layout commit. The tick also requires a newer `reader.entered`, so the two cannot invert | none |
 
 ### Ingestion and article open
 

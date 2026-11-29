@@ -207,8 +207,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         .onAppear {
             guard !didMarkEntered else { return }
             didMarkEntered = true
+            let since = telemetry.telemetryLog.tail(1).last?.t ?? 0
             telemetry.markReaderEntered(source: source.rawValue)
-            let probe = ReaderFirstFrameProbe(telemetry: telemetry)
+            let probe = ReaderFirstFrameProbe(telemetry: telemetry, since: since)
             firstFrameProbe = probe
             probe.start()
         }
