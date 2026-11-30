@@ -59,7 +59,8 @@ enum DebugBenchmark {
         try? await Task.sleep(nanoseconds: 500_000_000)
         let enteredSince = lastT(telemetry)
         if app.session == nil {
-            app.openLatestSavedPlace()
+            // The off-main ingest refactor made the open async.
+            await app.openLatestSavedPlace()
         }
         guard let session = app.session else {
             await finishRun(telemetry, fields: ["reason": "no session"], failed: true)
