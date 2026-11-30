@@ -18,7 +18,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: run the Release stage probe
         run: |
           set -euo pipefail
@@ -48,7 +48,7 @@ jobs:
             echo '|---|---|---:|---:|'
             jq -r 'select(.event=="probe.sample") | "| \(.fields.article) | \(.fields.arm) | \(.fields.ms_p50) | \(.fields.ms_p95) |"' "$F"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: probe-stages
@@ -61,7 +61,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
@@ -167,7 +167,7 @@ jobs:
               printf '| %s | %s | %s | %s |\n' "$(basename "$(dirname "$f")")" "$t" "$ff" "$er"
             done
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: probe-app
