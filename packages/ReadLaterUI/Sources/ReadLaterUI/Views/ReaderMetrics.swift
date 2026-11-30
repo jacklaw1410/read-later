@@ -18,7 +18,8 @@ public enum ReaderMetrics {
     public static let quoteInset: CGFloat = 14
     public static let quoteBorder: CGFloat = 3
     public static let paragraphGap: CGFloat = 14
-    /// Auto-scroll stops following once the wash is this far from centre.
+    /// Auto-scroll stops following once the reader's gesture has moved the
+    /// page this far from where the gesture began.
     public static let autoScrollTolerance: CGFloat = HoldRules.autoScrollTolerance
     /// The wash is drawn half a word ahead of the audio clock so the eye lands
     /// on the word as it is spoken, not after it.

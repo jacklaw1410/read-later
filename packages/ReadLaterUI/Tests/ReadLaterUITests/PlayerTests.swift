@@ -165,49 +165,73 @@ final class PlayerTests: XCTestCase {
 
     // MARK: - HoldDetector
 
-    func testHoldDetectorNeedsTwoFarEvents() {
+    func testHoldDetectorSetsBaselineOnFirstEvent() {
         var detector = HoldDetector()
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: false))
-        XCTAssertTrue(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: false))
+        XCTAssertFalse(
+            detector.scrollEvent(offset: 500, isDriving: true, isFollowing: true)
+        )
+        XCTAssertFalse(
+            detector.scrollEvent(offset: 600, isDriving: true, isFollowing: true),
+            "100 pt from the baseline is inside the tolerance"
+        )
     }
 
-    func testHoldDetectorIgnoresScrubbing() {
+    func testHoldDetectorHoldsPastToleranceInEitherDirection() {
+        var down = HoldDetector()
+        _ = down.scrollEvent(offset: 0, isDriving: true, isFollowing: true)
+        XCTAssertFalse(down.scrollEvent(offset: 140, isDriving: true, isFollowing: true))
+        _ = down.scrollEvent(offset: 0, isDriving: true, isFollowing: true)
+        XCTAssertTrue(down.scrollEvent(offset: 141, isDriving: true, isFollowing: true))
+
+        var up = HoldDetector()
+        _ = up.scrollEvent(offset: 0, isDriving: true, isFollowing: true)
+        XCTAssertTrue(up.scrollEvent(offset: -141, isDriving: true, isFollowing: true))
+    }
+
+    func testHoldDetectorIgnoresProgrammaticOffsets() {
         var detector = HoldDetector()
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: true))
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: true))
+        _ = detector.scrollEvent(offset: 0, isDriving: true, isFollowing: true)
+        XCTAssertFalse(
+            detector.scrollEvent(offset: 500, isDriving: false, isFollowing: true),
+            "a programmatic offset is not a gesture"
+        )
     }
 
-    func testHoldDetectorNearEventResets() {
+    func testHoldDetectorClearsBaselineWhenNotFollowing() {
         var detector = HoldDetector()
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: false))
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 10, isFollowing: true, isScrubbing: false))
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: false))
-        XCTAssertTrue(detector.scrollEvent(distanceFromWash: 200, isFollowing: true, isScrubbing: false))
+        _ = detector.scrollEvent(offset: 0, isDriving: true, isFollowing: true)
+        XCTAssertFalse(
+            detector.scrollEvent(offset: 500, isDriving: true, isFollowing: false)
+        )
+        XCTAssertFalse(
+            detector.scrollEvent(offset: 500, isDriving: true, isFollowing: true),
+            "the baseline was cleared while not following"
+        )
     }
 
-    func testHoldDetectorIgnoresWhenNotFollowing() {
+    func testHoldDetectorEndGestureResetsBaseline() {
         var detector = HoldDetector()
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: false, isScrubbing: false))
-        XCTAssertFalse(detector.scrollEvent(distanceFromWash: 200, isFollowing: false, isScrubbing: false))
+        _ = detector.scrollEvent(offset: 0, isDriving: true, isFollowing: true)
+        detector.endGesture()
+        XCTAssertFalse(
+            detector.scrollEvent(offset: 500, isDriving: true, isFollowing: true),
+            "a new gesture sets a new baseline"
+        )
     }
 
-    // MARK: - Return pill
+    // MARK: - Wash resume control
 
-    func testReturnPillShowsWhenWashOffScreenAndHeld() {
-        XCTAssertTrue(shouldShowReturnPill(washVisible: false, isHeld: true, isPlaying: true))
+    func testWashResumeControlShowsWhenWashOffScreenAndPaused() {
+        XCTAssertTrue(shouldShowWashResumeControl(washVisible: false, isPlaying: false))
     }
 
-    func testReturnPillShowsWhenWashOffScreenAndPaused() {
-        XCTAssertTrue(shouldShowReturnPill(washVisible: false, isHeld: false, isPlaying: false))
+    func testWashResumeControlHidesWhenWashVisible() {
+        XCTAssertFalse(shouldShowWashResumeControl(washVisible: true, isPlaying: false))
+        XCTAssertFalse(shouldShowWashResumeControl(washVisible: true, isPlaying: true))
     }
 
-    func testReturnPillHidesWhenWashVisible() {
-        XCTAssertFalse(shouldShowReturnPill(washVisible: true, isHeld: true, isPlaying: true))
-        XCTAssertFalse(shouldShowReturnPill(washVisible: true, isHeld: false, isPlaying: false))
-    }
-
-    func testReturnPillHidesWhileFollowingOnScreen() {
-        XCTAssertFalse(shouldShowReturnPill(washVisible: false, isHeld: false, isPlaying: true))
+    func testWashResumeControlHidesWhilePlaying() {
+        XCTAssertFalse(shouldShowWashResumeControl(washVisible: false, isPlaying: true))
     }
 
     // MARK: - Unit navigation
