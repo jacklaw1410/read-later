@@ -120,6 +120,21 @@ final class LookupController {
         closeSession()
     }
 
+    /// Closes the open overlay, card first. Returns false when none is open, so
+    /// a key handler can return `.ignored` without reading `state` itself.
+    @discardableResult
+    func dismissOverlay() -> Bool {
+        if state.card != nil {
+            closeCard()
+            return true
+        }
+        if state.note != nil {
+            closeNote()
+            return true
+        }
+        return false
+    }
+
     /// Ends any open session without restoring playback. The caller stops the voice.
     func cancel() {
         task?.cancel()

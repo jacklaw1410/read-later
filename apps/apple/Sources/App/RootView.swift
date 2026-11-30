@@ -44,22 +44,15 @@ struct RootView: View {
                     .id(model.openToken)
                     .transition(.opacity)
                     // Escape closes card/note from any focus inside the
-                    // reader. Hoisted here because RootView.body runs once per
-                    // document while ReaderScreen.body rebuilds per wash tick;
-                    // recreating the handler each tick rewrites the KeyPress
-                    // environment and re-evaluates the rail buttons (M7).
-                    // Same focus scope as before: every path out of the reader
-                    // passes through here. No behavior change.
+                    // reader. Kept on the root branch: ReaderScreen.body no
+                    // longer ticks per wash word, but the handler moves into
+                    // the KeyPress environment each time that body does run.
+                    // A/B device trace: moving it there added 225 writes over
+                    // the 3 screen-body evaluations in 70 s. RootView runs
+                    // once per document, so input stays clear of the reader
+                    // body. Same focus scope as before.
                     .onKeyPress(.escape) {
-                        if session.lookup.state.card != nil {
-                            session.lookup.closeCard()
-                            return .handled
-                        }
-                        if session.lookup.state.note != nil {
-                            session.lookup.closeNote()
-                            return .handled
-                        }
-                        return .ignored
+                        session.lookup.dismissOverlay() ? .handled : .ignored
                     }
             } else {
                 EntryView(
