@@ -1,0 +1,17 @@
+[package]
+name = "telemetrybench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Turn read-later telemetry into a benchmark record, compare it with a rolling baseline and verify untrusted artefacts."
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+strip = true
+lto = true

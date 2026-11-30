@@ -1,0 +1,560 @@
+//! Validate an artefact that came from a privileged workflow.
+//!
+//! The artefact is untrusted. This module checks the size cap, the schema, the
+//! exact key set, the head SHA, known arms and event kinds, and numeric ranges
+//! before the accept job writes anything to the bucket.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::result::{INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS, SUITE};
+
+/// A record is a few KB. The cap leaves room for a long history and no more.
+pub const MAX_BYTES: u64 = 1_048_576;
+
+/// Interaction series that the result derives from the driver rows and frame
+/// windows, in addition to the five raw kinds.
+pub const DERIVED_INTERACTIONS: [&str; 13] = [
+    "play.tapToState",
+    "pause.tapToState",
+    "tap.tapToState",
+    "tap.longestGap",
+    "scrub.commit",
+    "scrub.longestGap",
+    "lookup.resolveHit",
+    "lookup.resolveMiss",
+    "lookup.present",
+    "lookup.resume",
+    "speed.apply",
+    "step.utterance",
+    "step.block",
+];
+
+const TOP_LEVEL: [&str; 16] = [
+    "schema",
+    "suite",
+    "head_sha",
+    "recorded_at",
+    "run",
+    "runner",
+    "config",
+    "fingerprints",
+    "metrics",
+    "interactions",
+    "launch",
+    "baseline",
+    "history",
+    "status",
+    "sets",
+    "frames",
+];
+
+const STATUSES: [&str; 9] = [
+    "measured",
+    "pass",
+    "warn",
+    "bootstrap",
+    "regression",
+    "rebaseline",
+    "unstable",
+    "insufficient",
+    "accepted",
+];
+
+pub fn verify(
+    result_path: &Path,
+    latest_path: Option<&Path>,
+    head_sha: &str,
+    allow_accept: bool,
+) -> Result<(), String> {
+    let metadata = fs::metadata(result_path)
+        .map_err(|error| format!("read {}: {error}", result_path.display()))?;
+    if metadata.len() > MAX_BYTES {
+        return Err(format!(
+            "{} is {} bytes; the maximum is {MAX_BYTES}",
+            result_path.display(),
+            metadata.len()
+        ));
+    }
+    let text = fs::read_to_string(result_path)
+        .map_err(|error| format!("read {}: {error}", result_path.display()))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("parse {}: {error}", result_path.display()))?;
+    check_keys(&value)?;
+    let record: Record = serde_json::from_value(value)
+        .map_err(|error| format!("{}: {error}", result_path.display()))?;
+    check_record(&record, head_sha)?;
+
+    if let Some(latest) = latest_path.filter(|path| path.exists()) {
+        {
+            let metadata = fs::metadata(latest)
+                .map_err(|error| format!("read {}: {error}", latest.display()))?;
+            if metadata.len() > MAX_BYTES {
+                return Err(format!(
+                    "{} is {} bytes; the maximum is {MAX_BYTES}",
+                    latest.display(),
+                    metadata.len()
+                ));
+            }
+            let text = fs::read_to_string(latest)
+                .map_err(|error| format!("read {}: {error}", latest.display()))?;
+            let value: Value = serde_json::from_str(&text)
+                .map_err(|error| format!("parse {}: {error}", latest.display()))?;
+            check_keys(&value)?;
+            let baseline: Record = serde_json::from_value(value)
+                .map_err(|error| format!("{}: {error}", latest.display()))?;
+            if baseline.schema != SCHEMA || baseline.suite != SUITE {
+                return Err(format!(
+                    "{} is not a {SCHEMA} {SUITE} record",
+                    latest.display()
+                ));
+            }
+            check_baseline(&baseline)?;
+        }
+    }
+
+    if allow_accept && !matches!(record.status.as_str(), "regression" | "rebaseline") {
+        return Err(format!(
+            "--allow-accept only accepts a regression or rebaseline record, got {}",
+            record.status
+        ));
+    }
+    Ok(())
+}
+
+fn check_keys(value: &Value) -> Result<(), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "record is not a JSON object".to_string())?;
+    for key in object.keys() {
+        if !TOP_LEVEL.contains(&key.as_str()) {
+            return Err(format!("unknown top-level key {key}"));
+        }
+    }
+    for key in ["schema", "suite", "head_sha", "recorded_at", "status"] {
+        if !object.get(key).is_some_and(Value::is_string) {
+            return Err(format!("{key} must be a string"));
+        }
+    }
+    Ok(())
+}
+
+fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
+    if record.schema != SCHEMA {
+        return Err(format!("schema is {}, expected {SCHEMA}", record.schema));
+    }
+    if record.suite != SUITE {
+        return Err(format!("suite is {}, expected {SUITE}", record.suite));
+    }
+    if record.head_sha != head_sha {
+        return Err(format!(
+            "head_sha {} does not match {head_sha}",
+            record.head_sha
+        ));
+    }
+    if !STATUSES.contains(&record.status.as_str()) {
+        return Err(format!("unknown status {}", record.status));
+    }
+    check_fingerprints(&record.fingerprints.suite, "fingerprints.suite")?;
+    check_fingerprints(&record.fingerprints.events, "fingerprints.events")?;
+
+    if record.metrics.is_empty() && record.interactions.is_empty() && record.launch.is_empty() {
+        return Err("record has no metrics, interactions or launch samples".to_string());
+    }
+    if record.runner.image.is_empty() || record.runner.image == "unknown" {
+        return Err("runner image is empty".to_string());
+    }
+    if !record.metrics.is_empty() && !record.config.corpus.is_empty() {
+        let expected: BTreeSet<&str> = record.config.corpus.iter().map(String::as_str).collect();
+        let actual: BTreeSet<&str> = record.metrics.keys().map(String::as_str).collect();
+        if expected != actual {
+            return Err("metrics do not match config.corpus".to_string());
+        }
+    }
+    if !matches!(
+        record.frames.as_str(),
+        "present" | "missing" | "partial" | "unknown"
+    ) {
+        return Err(format!("unknown frames value {}", record.frames));
+    }
+
+    let known_arms: BTreeSet<&str> = STAGE_ARMS.iter().copied().chain(["total"]).collect();
+    for (article, entry) in &record.metrics {
+        if entry.arms.is_empty() {
+            return Err(format!("{article} has no arms"));
+        }
+        if !entry.arms.contains_key("total") {
+            return Err(format!("{article} has no derived total arm"));
+        }
+        for (arm, stat) in &entry.arms {
+            if !known_arms.contains(arm.as_str()) {
+                return Err(format!("unknown arm {arm} in {article}"));
+            }
+            check_stat(stat, &format!("{article}/{arm}"))?;
+        }
+        if entry.bytes == 0 && entry.words == 0 {
+            return Err(format!("{article} has no size fields"));
+        }
+    }
+
+    let known_interactions: BTreeSet<&str> = INTERACTION_KINDS
+        .iter()
+        .copied()
+        .chain(DERIVED_INTERACTIONS)
+        .collect();
+    for (kind, stat) in &record.interactions {
+        if !known_interactions.contains(kind.as_str()) {
+            return Err(format!("unknown interaction {kind}"));
+        }
+        check_stat(stat, kind)?;
+    }
+
+    for (key, stat) in &record.launch {
+        if key != "first_frame" {
+            return Err(format!("unknown launch metric {key}"));
+        }
+        check_stat(stat, key)?;
+    }
+
+    check_sets(record)?;
+    check_frames(record)?;
+    check_baseline(record)?;
+    Ok(())
+}
+
+fn check_sets(record: &Record) -> Result<(), String> {
+    if record.sets.events.is_empty() {
+        return Err("sets.events is empty".to_string());
+    }
+    let arms: BTreeSet<String> = record
+        .metrics
+        .values()
+        .flat_map(|article| article.arms.keys().cloned())
+        .collect();
+    let declared: BTreeSet<&str> = record.sets.arms.iter().map(String::as_str).collect();
+    let actual: BTreeSet<&str> = arms.iter().map(String::as_str).collect();
+    if declared != actual {
+        return Err("sets.arms does not match the metric arms".to_string());
+    }
+    let interactions: BTreeSet<&str> = record.interactions.keys().map(String::as_str).collect();
+    let declared: BTreeSet<&str> = record
+        .sets
+        .interactions
+        .iter()
+        .map(String::as_str)
+        .collect();
+    if declared != interactions {
+        return Err("sets.interactions does not match the interaction series".to_string());
+    }
+    let launch: BTreeSet<&str> = record.launch.keys().map(String::as_str).collect();
+    let declared: BTreeSet<&str> = record.sets.launch.iter().map(String::as_str).collect();
+    if declared != launch {
+        return Err("sets.launch does not match the launch series".to_string());
+    }
+    for event in &record.sets.events {
+        if !valid_event_name(event) {
+            return Err(format!("invalid event name {event}"));
+        }
+        if crate::result::ENVIRONMENT_EVENTS.contains(&event.as_str()) {
+            return Err(format!("environment event {event} must not be in the set"));
+        }
+    }
+    Ok(())
+}
+
+fn check_frames(record: &Record) -> Result<(), String> {
+    let optional = ["tap.tapToState", "tap.longestGap", "scrub.longestGap"];
+    let present = optional
+        .iter()
+        .filter(|key| record.interactions.contains_key(**key))
+        .count();
+    match record.frames.as_str() {
+        "missing" if present != 0 => {
+            Err("frames is missing but frame series are present".to_string())
+        }
+        "present" if present != optional.len() => {
+            Err("frames is present but a frame series is missing".to_string())
+        }
+        "partial" if present == 0 || present == optional.len() => {
+            Err("frames is partial but the frame series are all present or all absent".to_string())
+        }
+        "unknown" if present != 0 => {
+            Err("frames is unknown but frame series are present".to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn valid_event_name(name: &str) -> bool {
+    let mut parts = name.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if parts.clone().next().is_none() {
+        return false;
+    }
+    std::iter::once(first).chain(parts).all(|part| {
+        let mut chars = part.chars();
+        matches!(chars.next(), Some(first) if first.is_ascii_lowercase())
+            && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+    })
+}
+
+fn check_baseline(record: &Record) -> Result<(), String> {
+    for (scope, series) in &record.baseline {
+        for (name, entry) in series {
+            if !entry.p50.is_finite()
+                || !entry.p95.is_finite()
+                || entry.p50 < 0.0
+                || entry.p95 < 0.0
+            {
+                return Err(format!("baseline {scope}/{name} has a bad statistic"));
+            }
+            if entry.runs == 0 {
+                return Err(format!("baseline {scope}/{name} has no runs"));
+            }
+            if !entry.mad_p50.is_finite() || entry.mad_p50 < 0.0 {
+                return Err(format!("baseline {scope}/{name} has a bad MAD"));
+            }
+        }
+    }
+    for row in &record.history {
+        if row.arm.is_empty() {
+            return Err("history row has no arm".to_string());
+        }
+        let known = match row.scope.as_str() {
+            "stage" => {
+                row.article.is_some()
+                    && STAGE_ARMS
+                        .iter()
+                        .copied()
+                        .chain(["total"])
+                        .any(|arm| arm == row.arm)
+            }
+            "interactions" => {
+                row.article.is_none()
+                    && INTERACTION_KINDS
+                        .iter()
+                        .copied()
+                        .chain(DERIVED_INTERACTIONS)
+                        .any(|arm| arm == row.arm)
+            }
+            "launch" => row.article.is_none() && row.arm == "first_frame",
+            _ => false,
+        };
+        if !known {
+            return Err("history row has an unknown scope or arm".to_string());
+        }
+        if !row.p50.is_finite() || !row.p95.is_finite() || row.p50 < 0.0 || row.p95 < 0.0 {
+            return Err("history row has a bad statistic".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn check_stat(stat: &crate::stats::StatBlock, label: &str) -> Result<(), String> {
+    if stat.unit != "ms" {
+        return Err(format!("{label} unit is {}, expected ms", stat.unit));
+    }
+    if stat.n == 0 {
+        return Err(format!("{label} has no samples"));
+    }
+    for (name, value) in [
+        ("p50", stat.p50),
+        ("p95", stat.p95),
+        ("min", stat.min),
+        ("max", stat.max),
+        ("mad_p50", stat.mad_p50),
+    ] {
+        if !value.is_finite() || value < 0.0 {
+            return Err(format!("{label} {name} is not a non-negative number"));
+        }
+    }
+    if !(stat.min <= stat.p50 && stat.p50 <= stat.p95 && stat.p95 <= stat.max) {
+        return Err(format!(
+            "{label} statistics are not ordered min <= p50 <= p95 <= max"
+        ));
+    }
+    if stat.drops > 2 && !stat.unstable {
+        return Err(format!("{label} has too many drops but is not unstable"));
+    }
+    if stat.drops > stat.n {
+        return Err(format!("{label} dropped more samples than it kept"));
+    }
+    if stat.n + stat.drops > 1_000_000 {
+        return Err(format!("{label} has an implausible sample count"));
+    }
+    Ok(())
+}
+
+fn check_fingerprints(value: &str, label: &str) -> Result<(), String> {
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return Err(format!("{label} must start with sha256:"));
+    };
+    if hex.len() != 64 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(format!("{label} is not a SHA-256 hex digest"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_BYTES, verify};
+    use crate::result::{
+        ArticleMetrics, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA, SUITE,
+    };
+    use crate::stats::StatBlock;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    fn stat() -> StatBlock {
+        StatBlock {
+            unit: "ms".to_string(),
+            n: 20,
+            p50: 1.0,
+            p95: 1.0,
+            min: 1.0,
+            max: 1.0,
+            mad_p50: 0.0,
+            drops: 0,
+            unstable: false,
+        }
+    }
+
+    fn record(status: &str) -> Record {
+        let mut arms = BTreeMap::new();
+        for arm in super::STAGE_ARMS {
+            arms.insert(arm.to_string(), stat());
+        }
+        arms.insert("total".to_string(), stat());
+        let mut metrics = BTreeMap::new();
+        metrics.insert(
+            "004-averages".to_string(),
+            ArticleMetrics {
+                words: 1,
+                blocks: 1,
+                bytes: 1,
+                nodes: 1,
+                sentences: 1,
+                wpb: 1.0,
+                arms,
+            },
+        );
+        Record {
+            schema: SCHEMA.to_string(),
+            suite: SUITE.to_string(),
+            head_sha: "abc1234".to_string(),
+            recorded_at: "2026-01-01T00:00:00Z".to_string(),
+            run: RunInfo::default(),
+            runner: Runner {
+                image: "img".to_string(),
+                ..Runner::default()
+            },
+            config: Config {
+                corpus: vec!["004-averages".to_string()],
+                ..Config::default()
+            },
+            fingerprints: Fingerprints {
+                suite: format!("sha256:{}", "a".repeat(64)),
+                events: format!("sha256:{}", "b".repeat(64)),
+            },
+            metrics,
+            interactions: BTreeMap::new(),
+            launch: BTreeMap::new(),
+            baseline: BTreeMap::new(),
+            history: Vec::new(),
+            status: status.to_string(),
+            frames: "unknown".to_string(),
+            sets: crate::result::Sets {
+                arms: super::STAGE_ARMS
+                    .iter()
+                    .copied()
+                    .chain(["total"])
+                    .map(str::to_string)
+                    .collect(),
+                events: vec!["probe.sample".to_string()],
+                interactions: Vec::new(),
+                launch: Vec::new(),
+            },
+        }
+    }
+
+    fn write(name: &str, text: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "telemetrybench-verify-{name}-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_valid_record_passes() {
+        let path = write("valid", &serde_json::to_string(&record("pass")).unwrap());
+        verify(&path, None, "abc1234", false).unwrap();
+    }
+
+    #[test]
+    fn a_record_without_sets_is_rejected() {
+        let mut value = serde_json::to_value(record("pass")).unwrap();
+        value.as_object_mut().unwrap().remove("sets");
+        let path = write("nosets", &serde_json::to_string(&value).unwrap());
+        assert!(verify(&path, None, "abc1234", false).is_err());
+    }
+
+    #[test]
+    fn a_malformed_record_is_rejected() {
+        let path = write("malformed", "{ not json");
+        assert!(verify(&path, None, "abc1234", false).is_err());
+    }
+
+    #[test]
+    fn a_mismatched_head_sha_is_rejected() {
+        let path = write("sha", &serde_json::to_string(&record("pass")).unwrap());
+        assert!(verify(&path, None, "def5678", false).is_err());
+    }
+
+    #[test]
+    fn an_unknown_arm_is_rejected() {
+        let mut value = serde_json::to_value(record("pass")).unwrap();
+        value["metrics"]["004-averages"]["invented"] = serde_json::to_value(stat()).unwrap();
+        let path = write("arm", &serde_json::to_string(&value).unwrap());
+        assert!(verify(&path, None, "abc1234", false).is_err());
+    }
+
+    #[test]
+    fn an_invalid_event_name_is_rejected() {
+        let mut value = serde_json::to_value(record("pass")).unwrap();
+        value["sets"]["events"] = serde_json::json!(["Bad-Name"]);
+        let path = write("event", &serde_json::to_string(&value).unwrap());
+        assert!(verify(&path, None, "abc1234", false).is_err());
+    }
+
+    #[test]
+    fn an_oversized_record_is_rejected() {
+        let path = write("large", &"x".repeat(MAX_BYTES as usize + 1));
+        let error = verify(&path, None, "abc1234", false).unwrap_err();
+        assert!(error.contains("maximum"));
+    }
+
+    #[test]
+    fn allow_accept_rejects_a_passing_record() {
+        let path = write(
+            "allow-pass",
+            &serde_json::to_string(&record("pass")).unwrap(),
+        );
+        assert!(verify(&path, None, "abc1234", true).is_err());
+    }
+
+    #[test]
+    fn allow_accept_accepts_a_regression() {
+        let path = write(
+            "allow-regression",
+            &serde_json::to_string(&record("regression")).unwrap(),
+        );
+        verify(&path, None, "abc1234", true).unwrap();
+    }
+}
