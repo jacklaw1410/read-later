@@ -97,8 +97,15 @@ public extension Document {
     }
 
     func skippedRegionCount(policy: PullQuotePolicy) -> Int {
-        effectiveBlocks(readingOrder, policy: policy).filter {
-            $0.kind != .footnoteMarker && $0.kind != .footnoteBody && $0.spoken.isEmpty
+        // Count top-level body blocks only: a table's row and cell children
+        // are one visual region, not one skipped region each. A caption
+        // table still counts as skipped by audio even though its caption
+        // speaks (`spec/inline-content-rules.md` §4: M counts tables).
+        let audioSkipped: Set<BlockKind> = [.code, .table, .image, .figure, .math, .embed, .nav]
+        return effectiveBlocks(plan.blocks, policy: policy).filter { block in
+            guard block.kind != .footnoteMarker, block.kind != .footnoteBody else { return false }
+            if audioSkipped.contains(block.kind) { return true }
+            return block.spoken.isEmpty
         }.count
     }
 }

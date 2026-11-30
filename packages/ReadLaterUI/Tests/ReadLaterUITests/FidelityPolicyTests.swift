@@ -53,7 +53,7 @@ final class FidelityPolicyTests: XCTestCase {
         let perBlock = [index.byBlock[1]?.count ?? 0, index.byBlock[2]?.count ?? 0]
         XCTAssertEqual(perBlock, [4, 4])
         XCTAssertEqual(index.words.map(\.blockID), [1, 1, 1, 1, 2, 2, 2, 2])
-        // Document order preserved end to end through the session's path.
+        // Document order preserved through the helper the session hands to the voice.
         let sentences = effectiveSpokenSentences(document: doc, policy: .readTwice)
         XCTAssertEqual(sentences.map(\.blockID), [1, 2])
     }
@@ -179,5 +179,88 @@ final class FidelityPolicyTests: XCTestCase {
             URL(string: "https://example.com/v")
         )
         XCTAssertNil(Block(id: 1, kind: .embed, confidence: 0.9, reason: "test", text: "clip").embedTargetURL)
+        XCTAssertNil(Block(id: 1, kind: .embed, confidence: 0.9, reason: "test", text: "clip", embedURL: "javascript:alert(1)").embedTargetURL)
+    }
+
+    func testRelativeLinkResolvesAgainstTheDocumentURL() {
+        let block = Block(
+            id: 1, kind: .prose, confidence: 0.95, reason: "test", text: "go here",
+            marks: [InlineMark(kind: .link, offset: 3, length: 4, href: "/next")]
+        )
+        let base = URL(string: "https://example.com/article/one")
+        XCTAssertEqual(block.linkURL(atUTF16Index: 3, baseURL: base), URL(string: "https://example.com/next"))
+    }
+
+    func testFragmentLinkResolvesToTheDocumentURL() {
+        let block = Block(
+            id: 1, kind: .prose, confidence: 0.95, reason: "test", text: "go here",
+            marks: [InlineMark(kind: .link, offset: 3, length: 4, href: "#section")]
+        )
+        let base = URL(string: "https://example.com/article/one")
+        XCTAssertEqual(
+            block.linkURL(atUTF16Index: 3, baseURL: base),
+            URL(string: "https://example.com/article/one#section")
+        )
+    }
+
+    func testUnsafeSchemeNeverResolves() {
+        let block = Block(
+            id: 1, kind: .prose, confidence: 0.95, reason: "test", text: "go here",
+            marks: [InlineMark(kind: .link, offset: 3, length: 4, href: "javascript:alert(1)")]
+        )
+        XCTAssertNil(block.linkURL(atUTF16Index: 3, baseURL: URL(string: "https://example.com/a")))
+    }
+
+    func testRelativeLinkWithoutBaseNeverResolves() {
+        let block = Block(
+            id: 1, kind: .prose, confidence: 0.95, reason: "test", text: "go here",
+            marks: [InlineMark(kind: .link, offset: 3, length: 4, href: "/next")]
+        )
+        XCTAssertNil(block.linkURL(atUTF16Index: 3))
+    }
+
+    // MARK: - Table caption slots and skip count
+
+    func testCaptionSlotsShiftToCaptionCoordinates() {
+        let caption = "Sales by quarter"
+        let block = Block(
+            id: 1, kind: .table, confidence: 0.9, reason: "test",
+            text: caption + "\nQ1\t10",
+            caption: caption
+        )
+        let filled = plan(blocks: [block])
+        let slots = SpokenWordNumbering(plan: filled).byBlock[1] ?? []
+        XCTAssertEqual(slots.count, 3, "the caption alone speaks")
+        let shifted = captionSlots(slots, caption: caption, blockText: block.text)
+        XCTAssertEqual(shifted.count, 3)
+        XCTAssertEqual(shifted.first?.range.location, 0)
+        XCTAssertEqual(shifted.last.map { $0.range.location + $0.range.length }, caption.utf16.count)
+        XCTAssertEqual(shifted.map(\.index), slots.map(\.index), "global word indices survive the shift")
+    }
+
+    func testCaptionSlotsDropSlotsOutsideTheCaption() {
+        let block = Block(id: 1, kind: .prose, confidence: 0.9, reason: "test", text: "alpha beta")
+        let slots = [
+            WordSlot(index: 0, blockID: 1, utteranceIndex: 0, range: NSRange(location: 0, length: 5), text: "alpha"),
+            WordSlot(index: 1, blockID: 1, utteranceIndex: 0, range: NSRange(location: 6, length: 4), text: "beta"),
+        ]
+        let shifted = captionSlots(slots, caption: "beta", blockText: block.text)
+        XCTAssertEqual(shifted.map(\.index), [1])
+        XCTAssertEqual(shifted.first?.range, NSRange(location: 0, length: 4))
+    }
+
+    func testCaptionTableCountsAsOneSkippedRegion() {
+        let caption = "Sales by quarter"
+        let table = Block(
+            id: 1, kind: .table, confidence: 0.9, reason: "test",
+            text: caption + "\nQ1\t10",
+            children: [
+                Block(id: 2, kind: .table, confidence: 0.9, reason: "tr", text: "Q1, 10"),
+            ],
+            caption: caption
+        )
+        let doc = Document(url: nil, title: "Test", plan: plan(blocks: [table]))
+        XCTAssertEqual(doc.spokenWordCount, 3)
+        XCTAssertEqual(doc.skippedRegionCount, 1, "one visual region, not one per row")
     }
 }

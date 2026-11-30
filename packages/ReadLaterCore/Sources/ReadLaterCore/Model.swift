@@ -294,7 +294,7 @@ public struct FootnoteCounts: Sendable, Hashable {
         self.ambiguous = ambiguous
     }
 
-    var diagnostics: [String: Int] {
+    public var diagnostics: [String: Int] {
         [
             "footnote-orphan-marker": orphanMarkers,
             "footnote-orphan-body": orphanBodies,

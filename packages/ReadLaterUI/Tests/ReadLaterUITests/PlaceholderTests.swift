@@ -37,3 +37,43 @@ import Foundation
     // names — a plain photo URL must still fetch.
     #expect(ArticleImageFilter.shouldFetch(url: "https://example.com/photos/sunset.jpg", alt: nil) == true)
 }
+
+@Test func oneByOnePixelHintNeverFetches() {
+    #expect(
+        ArticleImageFilter.shouldFetch(
+            url: "https://example.com/photo.jpg",
+            alt: nil,
+            pixelHint: PixelHint(width: 1, height: 1)
+        ) == false
+    )
+}
+
+@Test func ariaHiddenPixelHintNeverFetches() {
+    #expect(
+        ArticleImageFilter.shouldFetch(
+            url: "https://example.com/photo.jpg",
+            alt: nil,
+            pixelHint: PixelHint(ariaHidden: true)
+        ) == false
+    )
+}
+
+@Test func hiddenPixelHintNeverFetches() {
+    #expect(
+        ArticleImageFilter.shouldFetch(
+            url: "https://example.com/photo.jpg",
+            alt: nil,
+            pixelHint: PixelHint(hidden: true)
+        ) == false
+    )
+}
+
+@Test func ordinaryPixelHintStillFetches() {
+    #expect(
+        ArticleImageFilter.shouldFetch(
+            url: "https://example.com/photo.jpg",
+            alt: nil,
+            pixelHint: PixelHint(width: 640, height: 480)
+        ) == true
+    )
+}

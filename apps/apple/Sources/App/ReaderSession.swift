@@ -96,8 +96,9 @@ final class ReaderSession {
         // Lookup-first: a tap inside a link run still opens the card first.
         // The card's chip carries the run's URL; nil shows no chip.
         self.lookup.linkURLProvider = { [weak self] blockID, utf16Index in
-            self?.document.readingOrder.first { $0.id == blockID }?
-                .linkURL(atUTF16Index: utf16Index)
+            guard let self else { return nil }
+            return self.document.readingOrder.first { $0.id == blockID }?
+                .linkURL(atUTF16Index: utf16Index, baseURL: self.document.url)
         }
         speech.onWord = { [weak self] range in self?.advance(to: range) }
         speech.onStateChange = { [weak self] state in self?.speechStateChanged(state) }
@@ -208,12 +209,12 @@ final class ReaderSession {
             // Rebuild from the sentences, then seek. The restart bumps the
             // epoch, so the speak's deferred fill is stale and only the seek
             // fill runs.
-            speech.speak(sentences: document.spokenSentences)
+            speech.speak(sentences: effectiveSpokenSentences(document: document, policy: pullQuotePolicy))
             guard speech.restart(fromWord: wordIndex) else { return false }
             latch.clear()
             return true
         }
-        speech.speak(sentences: document.spokenSentences)
+        speech.speak(sentences: effectiveSpokenSentences(document: document, policy: pullQuotePolicy))
         latch.clear()
         return true
     }

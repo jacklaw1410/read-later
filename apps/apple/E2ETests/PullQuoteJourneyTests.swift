@@ -1,7 +1,7 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Fidelity — pull quote reads twice, taps never (Q21 scope, spec §11)
+/// Feature: Fidelity — pull quote reads twice (Q21 scope, spec §11)
 ///
 /// The active path is read-twice: the body position and the pull-quote
 /// position are both spoken and washed, in document order, exactly once
@@ -17,11 +17,19 @@ final class PullQuoteJourneyTests: XCTestCase {
     // MARK: - Read-twice gate (active path)
 
     func test_readTwiceSpeaksPullQuoteExactlyOnce() {
-        let resolved = ArticleLibrary.demo.plan.blocks
-            .first(where: { $0.kind == .pullQuote })
-            .map { $0.resolvedSpokenSentences(policy: .readTwice) }
-        XCTAssertNotNil(resolved, "demo article carries no pull-quote block")
-        XCTAssertFalse(resolved?.isEmpty ?? true, "read-twice leaves the pull quote silent")
+        let doc = ArticleLibrary.demo
+        guard let quote = doc.plan.blocks.first(where: { $0.kind == .pullQuote }) else {
+            return XCTFail("demo article carries no pull-quote block")
+        }
+        let resolved = quote.resolvedSpokenSentences(policy: .readTwice)
+        XCTAssertFalse(resolved.isEmpty, "read-twice leaves the pull quote silent")
+        let queued = effectiveSpokenSentences(document: doc, policy: .readTwice)
+            .filter { $0.blockID == quote.id }
+        XCTAssertEqual(
+            queued.map(\.sentence.text),
+            resolved.map(\.text),
+            "the quote enters the queue once, at its own position"
+        )
     }
 
     func test_readTwiceWashVisitsBothPositionsInOrder() {

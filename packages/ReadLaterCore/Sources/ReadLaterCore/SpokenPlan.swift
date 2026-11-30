@@ -146,7 +146,8 @@ enum SpokenPlanEngine {
     /// must stay exact slices of `Block.text` (karaoke invariant); the
     /// speech adapter prepends this to the first utterance's TTS string.
     /// Wash ranges are unaffected, but the adapter must offset reported
-    /// word ranges past the prefix. Unwired adapter: open question.
+    /// word ranges past the prefix (`AVSpeechController.ordinalPrefixForBlock`
+    /// plus `OrdinalWash`).
     static func ordinalPrefix(for block: Block) -> String? {
         guard let ordinal = block.ordinal, block.kind == .list else { return nil }
         return "\(ordinal). "

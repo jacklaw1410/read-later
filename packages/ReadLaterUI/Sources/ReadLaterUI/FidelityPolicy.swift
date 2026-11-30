@@ -38,7 +38,12 @@ public extension Block {
     /// The tapped word's link target, or nil when the tap is not inside a
     /// link run. Marks count Characters; the tap index counts UTF-16, so
     /// the conversion happens here, once, instead of in each caller.
-    func linkURL(atUTF16Index utf16Index: Int) -> URL? {
+    ///
+    /// `baseURL` is the document's URL. A relative href resolves against it;
+    /// a fragment becomes the same page plus the anchor. Only `http` and
+    /// `https` survive: a `javascript:` or `file:` mark never reaches the
+    /// chip, because the system opener cannot be trusted with it.
+    func linkURL(atUTF16Index utf16Index: Int, baseURL: URL? = nil) -> URL? {
         guard let marks, !marks.isEmpty else { return nil }
         guard utf16Index >= 0, utf16Index <= (text as NSString).length else { return nil }
         let stringIndex: String.Index
@@ -55,16 +60,34 @@ public extension Block {
         for mark in marks where mark.kind == .link {
             guard let href = mark.href, !href.isEmpty else { continue }
             guard charOffset >= mark.offset, charOffset < mark.offset + mark.length else { continue }
-            if let url = URL(string: href) { return url }
+            if let url = Self.resolvedLinkURL(href, baseURL: baseURL) { return url }
         }
         return nil
     }
 
+    /// Resolves one href and filters the scheme. Shared by the link chip and
+    /// the embed action so both refuse the same schemes.
+    static func resolvedLinkURL(_ href: String, baseURL: URL?) -> URL? {
+        let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let url: URL?
+        if let baseURL, let resolved = URL(string: trimmed, relativeTo: baseURL) {
+            url = resolved.absoluteURL
+        } else {
+            url = URL(string: trimmed)
+        }
+        guard let url, let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else { return nil }
+        return url
+    }
+
     /// Embed target for the open-original action. Nil when the extractor
-    /// stored none; the shell then stays inert (no button, no tap).
+    /// stored none, or the scheme is not openable; the shell then stays
+    /// inert (no button, no tap).
     var embedTargetURL: URL? {
-        guard let raw = embedURL, !raw.isEmpty else { return nil }
-        return URL(string: raw)
+        guard let raw = embedURL else { return nil }
+        return Self.resolvedLinkURL(raw, baseURL: nil)
     }
 }
 
@@ -145,6 +168,28 @@ public struct TableDisplay: Sendable, Hashable {
 /// Splits one table block into its caption and its body rows. Prefers the
 /// `caption` field and drops the duplicate: single-cell rows that equal the
 /// caption, and a caption prefix baked into a lone fallback line.
+/// Caption-local slots for a table whose caption renders below the grid.
+///
+/// The plan maps caption sentences into `Block.text` offsets, because the
+/// caption ships inside the table text. The caption view shows only the
+/// caption, so its slots must shift back to caption coordinates. Slots
+/// outside the caption drop: the grid rows are silent and never wash.
+public func captionSlots(_ slots: [WordSlot], caption: String, blockText: String) -> [WordSlot] {
+    guard !slots.isEmpty,
+          let range = blockText.range(of: caption)
+    else { return [] }
+    let base = blockText[..<range.lowerBound].utf16.count
+    let end = base + caption.utf16.count
+    return slots.compactMap { slot in
+        let start = slot.range.location
+        let slotEnd = start + slot.range.length
+        guard start >= base, slotEnd <= end else { return nil }
+        var shifted = slot
+        shifted.range = NSRange(location: start - base, length: slot.range.length)
+        return shifted
+    }
+}
+
 public func tableDisplay(caption: String?, rows: [[String]]) -> TableDisplay {
     guard let raw = caption?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
         return TableDisplay(caption: nil, rows: rows)

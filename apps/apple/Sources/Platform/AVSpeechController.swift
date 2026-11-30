@@ -457,10 +457,10 @@ extension AVSpeechController {
         else { return }
         let utterance = current.utterances[entry.utteranceIndex]
         // A truncated head utterance speaks from a slice, but the queue maps
-        // full utterance coordinates, so shift the reported range back. The
-        // ordered prefix ("3. ") is spoken ahead of a sentence-start
-        // utterance, so shift back past it too; a range inside the prefix
-        // names the item number, not a word, and pins the first word.
+        // full utterance coordinates, so shift the reported range forward by
+        // the slice start. The ordered prefix ("3. ") is spoken ahead of a
+        // sentence-start utterance, so shift back past it too; a range inside
+        // the prefix names the item number, not a word, and pins the first word.
         let headShift: Int? = {
             guard let head = headTruncation, head.position == entry.utteranceIndex else { return nil }
             return head.shift
@@ -503,8 +503,8 @@ extension AVSpeechController {
     private func noteFirstWordDelivered() {
         guard !ttfwWordDelivered else { return }
         ttfwWordDelivered = true
-        if TelemetryHub.shared.hasActiveRun {
-            TelemetryHub.shared.record(TelemetryName.firstWord)
+        if telemetry.hasActiveRun {
+            telemetry.record(TelemetryName.firstWord)
         }
     }
 

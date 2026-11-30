@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import ReadLaterCore
 
 #if canImport(CryptoKit)
 import CryptoKit
@@ -7,12 +8,12 @@ import CryptoKit
 
 /// Fetch-on-view image support for figure/image blocks (§4).
 ///
-/// Extract keeps `imageURL`+alt only. This file fetches once when the block
-/// scrolls into view and the network is up, into a 7-day disk cache that
-/// lives OUTSIDE the offline-safe assets (Application Support). Offline
-/// serves the cache; a miss renders the calm placeholder, never a spinner
-/// that blocks the wash. No prefetch, no srcset sweep beyond the first
-/// candidate (the extractor keeps one URL).
+/// Extract keeps `imageURL`, alt and a pixel hint. This file fetches once
+/// when the block scrolls into view and the network is up, into a 7-day disk
+/// cache that lives OUTSIDE the offline-safe assets (Caches). Offline serves
+/// the cache; a miss renders the calm placeholder, never a spinner that
+/// blocks the wash. No prefetch, no srcset sweep beyond the first candidate
+/// (the extractor keeps one URL).
 public enum ArticleImageFilter {
     /// 7-day cache TTL, §4.
     public static let cacheTTL: TimeInterval = 7 * 24 * 60 * 60
@@ -21,15 +22,17 @@ public enum ArticleImageFilter {
     /// URL plus the alt text, lowercased.
     static let pixelTokens = ["trans_1x1", "trans1x1", "spacer", "pixel", "beacon", "1x1"]
 
-    /// True when the block should attempt a fetch. False for a missing URL
-    /// and for pixel/beacon names. Width/height (`width==1 && height==1`),
-    /// `aria-hidden` and hidden CSS are NOT in `Block`, so the extractor
-    /// cannot pass them yet — Q21 session input: add pixel hints to the
-    /// image seam or confirm URL+alt matching is the whole filter.
-    public static func shouldFetch(url urlString: String?, alt: String?) -> Bool {
+    /// True when the block should attempt a fetch. False for a missing URL,
+    /// for pixel/beacon names, and for the three structural hints the
+    /// extractor records: a 1x1 size, `aria-hidden`, or hidden CSS.
+    public static func shouldFetch(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) -> Bool {
         guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty
         else { return false }
+        if let hint = pixelHint {
+            if hint.hidden == true || hint.ariaHidden == true { return false }
+            if hint.width == 1 && hint.height == 1 { return false }
+        }
         let haystack = (raw + " " + (alt ?? "")).lowercased()
         return !pixelTokens.contains(where: { haystack.contains($0) })
     }
@@ -114,28 +117,41 @@ public final class ArticleImageLoader: ObservableObject {
     }
 
     /// Fetch once for this URL. Repeat calls with the same URL are no-ops;
-    /// a pixel/missing URL never attempts. Offline (`notConnected` and
-    /// friends) serves the cache, else the placeholder stays.
-    public func load(url urlString: String?, alt: String?) {
-        guard ArticleImageFilter.shouldFetch(url: urlString, alt: alt),
+    /// a pixel/missing URL never attempts. Offline serves the cache, else
+    /// the placeholder stays. A failed attempt clears the dedup mark, so a
+    /// later view appearance retries once the network returns.
+    ///
+    /// The disk read and write run off the main actor. A large cached image
+    /// must never hold the wash or the reader's first frame.
+    public func load(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) {
+        guard ArticleImageFilter.shouldFetch(url: urlString, alt: alt, pixelHint: pixelHint),
               let urlString, let url = URL(string: urlString)
         else { return }
         guard attemptedURL != urlString else { return }
         attemptedURL = urlString
-        if let cached = cache.data(for: urlString) {
-            imageData = cached
-            return
-        }
         isLoading = true
         Task {
+            let cache = self.cache
+            let cached = await Task.detached(priority: .utility) {
+                cache.data(for: urlString)
+            }.value
+            if let cached {
+                self.imageData = cached
+                self.isLoading = false
+                return
+            }
             do {
                 let (data, _) = try await URLSession.shared.data(from: url)
-                try? cache.store(data, for: urlString)
+                try? await Task.detached(priority: .utility) {
+                    try cache.store(data, for: urlString)
+                }.value
                 self.imageData = data
             } catch {
                 // Offline or dead src: the cache had its chance above.
                 // The placeholder stays; alt names it for accessibility.
+                // Clear the mark so a later appearance can retry.
                 self.imageData = nil
+                self.attemptedURL = nil
             }
             self.isLoading = false
         }

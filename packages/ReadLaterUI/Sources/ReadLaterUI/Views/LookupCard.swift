@@ -11,9 +11,8 @@ public struct LookupCard: View {
     private let isCurrentWashWord: Bool
     private let onPronounce: () -> Void
     /// The link run's URL when the tapped word sits inside one. Nil shows
-    /// no chip (plain-word tap). Needs the extractor's `href` seam plus the
-    /// session carrying it through the tap — both land later; the chip path
-    /// is ready here and hidden until then.
+    /// no chip (plain-word tap). The extractor's `href` mark and the
+    /// session's tap path both supply it.
     private let linkURL: URL?
     private let onOpenLink: (() -> Void)?
     private let onClose: () -> Void

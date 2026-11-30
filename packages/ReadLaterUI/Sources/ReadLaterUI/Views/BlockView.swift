@@ -202,9 +202,13 @@ public struct BlockView: View {
                 gridBody(rows: display.rows)
             }
             if let caption = display.caption {
+                // The plan maps caption sentences into block-text offsets.
+                // This view shows the caption alone, so the slots shift to
+                // caption coordinates; the wash and the tap stay correct.
+                let slots = captionSlots(spokenSlots, caption: caption, blockText: block.text)
                 WashableText(
                     text: caption,
-                    slots: spokenSlots,
+                    slots: slots,
                     wash: wash,
                     playback: playback,
                     style: .small,
@@ -299,7 +303,8 @@ public struct BlockView: View {
         FigureImageView(
             imageURL: block.imageURL,
             alt: block.alt,
-            caption: block.text
+            caption: block.text,
+            pixelHint: block.pixelHint
         ) { word in
             tap(nil, word)
         }

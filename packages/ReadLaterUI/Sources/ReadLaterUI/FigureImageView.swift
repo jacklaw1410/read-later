@@ -1,3 +1,4 @@
+import ReadLaterCore
 import SwiftUI
 
 #if canImport(UIKit)
@@ -20,6 +21,7 @@ public struct FigureImageView: View {
     private let imageURL: String?
     private let alt: String?
     private let caption: String
+    private let pixelHint: PixelHint?
     private let onTapCaptionWord: (String) -> Void
 
     @StateObject private var loader: ArticleImageLoader
@@ -36,12 +38,14 @@ public struct FigureImageView: View {
         imageURL: String?,
         alt: String?,
         caption: String,
+        pixelHint: PixelHint? = nil,
         cache: ArticleImageCache = .shared,
         onTapCaptionWord: @escaping (String) -> Void
     ) {
         self.imageURL = imageURL
         self.alt = alt
         self.caption = caption
+        self.pixelHint = pixelHint
         self.onTapCaptionWord = onTapCaptionWord
         self._loader = StateObject(wrappedValue: ArticleImageLoader(cache: cache))
     }
@@ -56,7 +60,7 @@ public struct FigureImageView: View {
         .onAppear {
             // Fetch once when the block scrolls into view (§4). No
             // prefetch anywhere else; the loader dedups repeats.
-            loader.load(url: imageURL, alt: alt)
+            loader.load(url: imageURL, alt: alt, pixelHint: pixelHint)
         }
         .sheet(isPresented: $enlarged) {
             enlargedDialog
@@ -66,7 +70,7 @@ public struct FigureImageView: View {
     /// True when the URL names a real image worth fetching and enlarging.
     /// Pixel/beacon URLs render the inert placeholder instead.
     private var isEnlargeable: Bool {
-        ArticleImageFilter.shouldFetch(url: imageURL, alt: alt)
+        ArticleImageFilter.shouldFetch(url: imageURL, alt: alt, pixelHint: pixelHint)
     }
 
     private var enlargeLabel: String {
