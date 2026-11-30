@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import ReadLaterCore
 import ReadLaterStore
@@ -171,9 +172,9 @@ final class LookupController {
         }
 
         // The lookup card becomes the answer in place. The reader does not tap again.
-        if case let .miss(word, _, wordIndex, wasPlaying) = state.card {
+        if case let .miss(word, _, wordIndex, wasPlaying, linkURL) = state.card {
             if case let .hit(result) = await lookupProvider.lookup(word) {
-                state.card = .hit(result, wordIndex: wordIndex, wasPlaying: wasPlaying)
+                state.card = .hit(result, wordIndex: wordIndex, wasPlaying: wasPlaying, linkURL: linkURL)
             }
         }
     }

@@ -118,7 +118,7 @@ final class FidelityPolicyTests: XCTestCase {
             let reported = NSRange(location: slot.range.location + prefix, length: slot.range.length)
             let adjusted = OrdinalWash.sentenceRange(forReportedRange: reported, prefixLength: prefix)
             XCTAssertNotNil(adjusted)
-            XCTAssertEqual(index.wordIndex(sentenceIndex: slot.sentenceIndex, blockRange: adjusted!), slot.index)
+            XCTAssertEqual(index.wordIndex(utteranceIndex: slot.utteranceIndex, blockRange: adjusted!), slot.index)
         }
     }
 

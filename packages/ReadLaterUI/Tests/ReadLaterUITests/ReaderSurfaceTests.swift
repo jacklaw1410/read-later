@@ -234,7 +234,8 @@ final class ReaderSurfaceTests: XCTestCase {
         let plan = BlockPlan(source: "test", sourceSHA256: "00", blocks: [block])
         return BlockView(
             block: block,
-            wash: .idle,
+            wash: WashState(),
+            playback: PlaybackState(),
             spoken: SpokenWordNumbering(plan: plan),
             onTapWord: { _, _, _ in },
             onTapNote: { _ in }

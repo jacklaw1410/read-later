@@ -206,6 +206,7 @@ public struct BlockView: View {
                     text: caption,
                     slots: spokenSlots,
                     wash: wash,
+                    playback: playback,
                     style: .small,
                     tone: .meta
                 ) { slot, word in
@@ -354,6 +355,7 @@ public struct BlockView: View {
                 text: block.text,
                 slots: spokenSlots,
                 wash: wash,
+                playback: playback,
                 marker: footnote?.marker
             ) { slot, word in
                 tap(slot, word)

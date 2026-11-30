@@ -37,6 +37,11 @@ final class AppModel {
             packs: packs, connectivity: connectivity, telemetry: telemetry,
             speedStore: speedStore, speech: Self.makeSpeech(telemetry: telemetry), store: store)
         refreshLibrary()
+        #if DEBUG
+        if Q21Fixture.isRequested {
+            open(Q21Fixture.makeDocument(), source: .library)
+        }
+        #endif
     }
 
     /// The one place the voice is chosen. Production always gets the system

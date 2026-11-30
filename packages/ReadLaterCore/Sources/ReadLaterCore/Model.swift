@@ -430,6 +430,7 @@ public struct BlockPlan: Codable, Sendable, Hashable {
         try container.encode(validationFailures, forKey: .validationFailures)
         try container.encode(blocks, forKey: .blocks)
         try container.encode(skipped, forKey: .skipped)
+        try container.encodeIfPresent(diagnostics, forKey: .diagnostics)
     }
 }
 

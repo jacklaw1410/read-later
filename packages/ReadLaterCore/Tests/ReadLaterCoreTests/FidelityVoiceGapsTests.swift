@@ -113,7 +113,7 @@ private func gapLong(_ subject: String) -> String {
     let decoded = try JSONDecoder().decode(BlockPlan.self, from: data)
     #expect(decoded.blocks.first { $0.kind == .figure }?.pixelHint?.width == 1)
     #expect(decoded.blocks.first { $0.kind == .embed }?.embedURL == "https://example.com/clip.mp4")
-    #expect(decoded.version == 1)
+    #expect(decoded.schemaVersion == 1)
     let oldJSON = """
     {"version": 1, "source": "a.html", "source_sha256": "abc", "sentence_count": 0,
      "spoken_words": 0, "validation_failures": 0,
