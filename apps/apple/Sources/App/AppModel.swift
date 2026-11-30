@@ -68,10 +68,14 @@ final class AppModel {
         apply(library)
     }
 
-    func openLatestSavedPlace() {
+    func openLatestSavedPlace() async {
+        guard session == nil else { return }
         // A read failure before any open is named unconditionally; every
         // other path keeps the first failure of the attempt.
-        apply(controller.openLatestSavedPlace(current: session), forceError: true)
+        let outcome = await controller.openLatestSavedPlace(current: session)
+        // A different open may have landed while the saved page was re-planned.
+        guard session == nil else { return }
+        apply(outcome, forceError: true)
     }
 
     func refreshLibrary() {
