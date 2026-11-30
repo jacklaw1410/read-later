@@ -137,11 +137,9 @@ write and always emits `store.write`, adding `write`, `ms`, `copyMs`,
 one `store.write` event
 (`packages/ReadLaterStore/Tests/ReadLaterStoreTests/StoreTimingTests.swift:6-48`).
 
-Reading positions are local-only. `record.position`, `position.dismiss`, and
-`position.saved` emit `store.write` telemetry but append no `syncoplog` row
-(`Store.swift:32-35`, `:193-238`, `:275-281`, `:306-314`). The class comment
-at `Store.swift:71` says every write appends a syncoplog row; the specific
-comments and code above are the precise rule.
+Reading positions are local-only. `record.position`, `position.dismiss`,
+`position.forget`, and `position.saved` emit `store.write` telemetry but append
+no `syncoplog` row (the entry tombstone stays local until sync owns entries).
 
 ## Telemetry events — exhaustive catalogue
 
@@ -229,7 +227,8 @@ compile out of Release and require launch arguments
 The `write` values seen on `store.write` are asserted in
 `packages/ReadLaterStore/Tests/ReadLaterStoreTests/StoreTimingTests.swift:33-37`:
 `save.document`, `record.position`, `position.saved`, `phrase.save`,
-`occurrence.record`, `oplog.append`, `position.dismiss`, `document.delete`.
+`occurrence.record`, `oplog.append`, `position.dismiss`, `position.forget`,
+`document.delete`.
 
 ### DEBUG device probes
 
