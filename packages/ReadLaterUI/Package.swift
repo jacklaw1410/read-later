@@ -19,6 +19,9 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
         .package(path: "../ReadLaterCore"),
+        // The stage probe times a stored document, so the test target needs
+        // the store. The UI target itself does not depend on it.
+        .package(path: "../ReadLaterStore"),
     ],
     targets: [
         .target(
@@ -35,7 +38,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ReadLaterUITests",
-            dependencies: ["ReadLaterUI", "ReadLaterCore"]
+            dependencies: ["ReadLaterUI", "ReadLaterCore", "ReadLaterStore"]
         )
     ]
 )

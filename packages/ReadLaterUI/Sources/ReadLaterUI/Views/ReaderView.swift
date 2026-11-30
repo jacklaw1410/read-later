@@ -36,6 +36,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     @State private var viewportHeight: CGFloat = 0
     @State private var lastReportedVisible = true
     @State private var didMarkEntered = false
+    /// One per open: records `reader.first_frame` on the first presented frame.
+    @State private var firstFrameProbe: ReaderFirstFrameProbe?
 
     public init(
         document: ReadLaterCore.Document,
@@ -205,7 +207,15 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         .onAppear {
             guard !didMarkEntered else { return }
             didMarkEntered = true
+            let since = telemetry.telemetryLog.tail(1).last?.t ?? 0
             telemetry.markReaderEntered(source: source.rawValue)
+            let probe = ReaderFirstFrameProbe(telemetry: telemetry, since: since)
+            firstFrameProbe = probe
+            probe.start()
+        }
+        .onDisappear {
+            // Closing before the first tick must not report a paint.
+            firstFrameProbe?.stop()
         }
     }
 

@@ -1,3 +1,4 @@
+import Foundation
 import ReadLaterCore
 import ReadLaterUI
 import SwiftUI
@@ -27,8 +28,10 @@ struct ReadLaterApp: App {
         #if DEBUG
         DebugLaunch.prepare()
         DebugProbes.start()
-        #endif
+        DebugBenchmark.prepare(telemetry: telemetry)
+        #else
         telemetry.configure()
+        #endif
         telemetry.record(TelemetryName.processStart, fields: [
             "uptime": String(format: "%.6f", ProcessInfo.processInfo.systemUptime),
         ])

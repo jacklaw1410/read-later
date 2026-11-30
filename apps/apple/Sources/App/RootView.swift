@@ -171,6 +171,11 @@ struct RootView: View {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
             }
         }
+        #if DEBUG
+        .task {
+            await DebugBenchmark.runIfRequested(app: model, telemetry: telemetry)
+        }
+        #endif
         #endif
     }
 
