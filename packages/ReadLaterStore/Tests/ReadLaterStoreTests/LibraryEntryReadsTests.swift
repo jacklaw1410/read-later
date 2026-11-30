@@ -88,8 +88,10 @@ struct LibraryEntryReadsTests {
         #expect(try store.recentPositions().isEmpty)
         #expect(try store.savedPositions().isEmpty)
 
-        // A later save resurrects the same entry with a fresh version.
+        // A later save resurrects the same entry with a fresh version at the
+        // top; the forgotten place never comes back.
         try store.save(document: document)
+        #expect(try store.position(contentHash: Store.resumeKey(for: document))?.wordIndex == 0)
         try store.recordPosition(of: document, wordIndex: 1)
         #expect(try store.recentPositions().map(\.entryKey) == [key])
     }

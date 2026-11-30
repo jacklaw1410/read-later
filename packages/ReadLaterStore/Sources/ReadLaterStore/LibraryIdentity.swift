@@ -482,6 +482,12 @@ enum LibraryIdentity {
                 SELECT 1 FROM document WHERE source_sha256 = raw_page.content_hash
             )
             """, arguments: [entryKey])
+        // Remove drops the place too. The entry tombstone covers every
+        // version, so the local rows go; a later save starts a fresh version
+        // at word zero instead of resurrecting forgotten progress.
+        try db.execute(
+            sql: "DELETE FROM library_version WHERE entry_key = ?",
+            arguments: [entryKey])
     }
 
     // MARK: - Row writers
