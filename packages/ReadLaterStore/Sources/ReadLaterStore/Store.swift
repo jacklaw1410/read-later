@@ -51,10 +51,17 @@ public struct RawPage: Sendable, Equatable {
 
 /// Where the reader stopped in one started article.
 ///
-/// Keyed by content hash, not document id, so a re-pasted article resumes at
-/// the same word. Local-only: position writes append no sync oplog row, so a
-/// throttled write during reading never enters sync.
+/// One entry (canonical URL for a link, `paste:<content_hash>` for pasted
+/// text) owns the identity; `contentHash` names the version inside it. The
+/// library lists entries, so a re-pasted link resumes at the same word while
+/// identical pasted text stays a separate entry. Local-only: place writes
+/// append no sync oplog row, so a throttled write during reading never enters
+/// sync.
 public struct ReadingPosition: Sendable, Hashable, Equatable {
+    /// The entry this place belongs to: canonical URL for a link, or
+    /// `paste:<content_hash>` for pasted text. The library list shows one row
+    /// per entry; `contentHash` names the version under it.
+    public var entryKey: String
     public var contentHash: String
     public var documentID: UUID
     public var title: String
@@ -80,9 +87,8 @@ public struct ReadingPosition: Sendable, Hashable, Equatable {
     /// `spec/library-identity.md` §5).
     public var furthest: Int
     /// Human done signal (tap Done). Placeholder now; learnings read this,
-    /// never the mechanical flag. Version-level today: one row per content
-    /// hash, so a changed article starts unmarked. Moves to the entry when
-    /// the Entry split lands.
+    /// never the mechanical flag. Entry-level: a changed article keeps the
+    /// mark.
     public var markedDone: Bool
     /// Parser build that produced the plan. Same hash plus a new parser is a
     /// new version (research `spec/library-identity.md` §3).
@@ -96,7 +102,7 @@ public struct ReadingPosition: Sendable, Hashable, Equatable {
     public var updatedAt: Date
 
     public init(
-        contentHash: String, documentID: UUID, title: String,
+        entryKey: String = "", contentHash: String, documentID: UUID, title: String,
         wordIndex: Int, saved: Bool = false,
         url: URL? = nil, originalURL: URL? = nil, totalWords: Int = 0, furthest: Int? = nil,
         markedDone: Bool = false, extractorVersion: Int = 0,
@@ -110,6 +116,7 @@ public struct ReadingPosition: Sendable, Hashable, Equatable {
         // total heals first: a negative renders "word 0 of -1" otherwise.
         let healedTotal = max(0, totalWords)
         let clampedWord = min(max(wordIndex, 0), max(healedTotal - 1, 0))
+        self.entryKey = entryKey
         self.contentHash = contentHash
         self.documentID = documentID
         self.title = title
@@ -226,7 +233,7 @@ public final class Store: Sendable {
             throw StoreError.payloadEncodingFailed
         }
         // Op name is legacy `verb.noun` while every other write is
-        // `noun.verb`; kept because the M8 net pins the 14-op set. New
+        // `noun.verb`; kept because the M8 net pins the write-kind set. New
         // writes use the `document.*` form.
         try timedWrite("save.document") { db in
             try db.execute(sql: """
@@ -394,20 +401,14 @@ public final class Store: Sendable {
 
     // MARK: - Reading position
 
-    /// Records where reading stands. Upserts on the resume key, so one article
-    /// keeps one row no matter how often it is re-pasted.
+    /// Records where reading stands. Upserts the version under its entry, so
+    /// one article keeps one place no matter how often it is re-pasted.
     ///
-    /// Changed bytes hash differently and seed a second row: the refetch path
-    /// retires the old one via `supersedeOnRefetch`, so the library still
-    /// shows one row per article.
-    ///
-    /// Paste/link separation (research `spec/library-identity.md` §3: even
-    /// byte-identical text makes two independent entries) is NOT yet enforced
-    /// here: the resume key is the content hash, so a re-paste of identical
-    /// text still upserts one shared row and shares progress. True separation
-    /// needs the Entry table keyed by canonical URL plus paste identity, and
-    /// is deferred with the Entry/Version table split. No hash-sharing change
-    /// is made here; this comment records the gap.
+    /// Changed bytes hash differently and add a version under the same entry:
+    /// the refetch path retires the old version via `supersedeOnRefetch`, so
+    /// the library still shows one row per article. Link and paste never
+    /// dedup: identical text still makes two entries with their own places
+    /// (research `spec/library-identity.md` §3).
     ///
     /// Finish rule: the wash reached the last spoken word. Speech `.finished`
     /// lands on that same word, so the pause path and the finish path agree
@@ -428,7 +429,6 @@ public final class Store: Sendable {
         let index = SpokenWordNumbering(plan: document.plan)
         let total = index.totalWords
         let clamped = min(max(wordIndex, 0), max(total - 1, 0))
-        let finished = total > 0 && clamped >= total - 1
         let hash = Self.resumeKey(for: document)
         let anchor = AnchorResolver.anchor(wordIndex: clamped, index: index, plan: document.plan)
         let encodeMs = (CFAbsoluteTimeGetCurrent() - encodeStart) * 1000
@@ -438,56 +438,16 @@ public final class Store: Sendable {
             "word": String(clamped),
             "encodeMs": String(format: "%.2f", encodeMs),
         ]) { db in
-            try db.execute(sql: """
-                INSERT INTO reading_position(
-                    content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words,
-                    extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, ?, ?)
-                ON CONFLICT(content_hash) DO UPDATE SET
-                    document_id = excluded.document_id,
-                    title = excluded.title,
-                    word_index = excluded.word_index,
-                    finished = excluded.finished,
-                    -- Last non-nil wins for both URLs: pasted ticks carry no
-                    -- URL, and must never wipe the link an earlier open set.
-                    url = COALESCE(excluded.url, reading_position.url),
-                    original_url = COALESCE(excluded.original_url, reading_position.original_url),
-                    total_words = excluded.total_words,
-                    extractor_version = excluded.extractor_version,
-                    -- `furthest` merges clamped like the supersede seed: a
-                    -- same-hash shrink (parser rebuild, fewer words) must not
-                    -- leave `furthest` past the new end, or `reachedEnd`
-                    -- derives true from an overshoot.
-                    furthest = min(max(reading_position.furthest, excluded.word_index), max(excluded.total_words - 1, 0)),
-                    anchor_hash = excluded.anchor_hash,
-                    anchor_head = excluded.anchor_head,
-                    updated_at = excluded.updated_at
-                """, arguments: [
-                    hash,
-                    document.id.uuidString,
-                    document.title,
-                    clamped,
-                    finished,
-                    document.url?.absoluteString,
-                    document.originalURL?.absoluteString,
-                    total,
-                    document.plan.extractorVersion,
-                    clamped,
-                    anchor.hash,
-                    anchor.head,
-                    date.timeIntervalSinceReferenceDate,
-                ])
-            try LibraryIdentity.upsertFromPosition(db, contentHash: hash)
+            try LibraryIdentity.recordPosition(
+                db, document: document, contentHash: hash, totalWords: total,
+                wordIndex: clamped, extractorVersion: document.plan.extractorVersion,
+                anchor: anchor, at: date)
         }
     }
 
     public func position(contentHash: String) throws -> ReadingPosition? {
         try dbQueue.read { db in
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at
-                FROM reading_position WHERE content_hash = ?
-                """, arguments: [contentHash]) else { return nil }
-            return try Self.decodePosition(row: row)
+            try LibraryIdentity.position(db, contentHash: contentHash)
         }
     }
 
@@ -572,80 +532,21 @@ public final class Store: Sendable {
     /// updatedAt`), which may be the sibling's row.
     public func position(documentID: UUID) throws -> ReadingPosition? {
         try dbQueue.read { db in
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at
-                FROM reading_position WHERE document_id = ?
-                ORDER BY updated_at DESC LIMIT 1
-                """, arguments: [documentID.uuidString]) else { return nil }
-            return try Self.decodePosition(row: row)
+            try LibraryIdentity.position(db, documentID: documentID)
         }
     }
 
-    /// Rows filed under the same canonical URL but a different hash:
-    /// leftovers from a retire that threw halfway, or a release the user
-    /// re-added fresh. The newest open absorbs the ones whose bytes are
-    /// gone (their only value is the carried flags); the caller skips rows
-    /// whose document still exists, so live entries are never touched and
-    /// this filter only selects candidates. Matches the exact URL, its
-    /// canonical form, and either column holding the pasted link, so
-    /// pre-canonical rows and tracking-param drift still meet — then keeps
-    /// only rows whose own URL canonicalizes the same, falling back to the
-    /// pasted link when the row has no URL at all. That fallback heals
-    /// released-then-re-added rows (release keeps the position row with
-    /// its pasted link but no URL). The fallback is release-only,
-    /// enforced twice: the filter itself returns a URL-less row only when
-    /// its document is gone, and the caller skips live documents too.
-    /// Live rows with a URL never take the fallback, so the
-    /// re-pointed-short-link guard still holds for them: a re-pointed link
-    /// shares only provenance with a different article, and absorbing on
-    /// the pasted link alone would merge two unrelated entries and delete
-    /// one from the shelf.
+    /// Other versions under the same entry whose bytes are gone: leftovers
+    /// from a retire that threw halfway, or a release the user re-added
+    /// fresh. The newest open absorbs them, carrying the entry's flags; the
+    /// caller skips versions whose document still exists, so live versions
+    /// are never touched. A released version has no document URL, so its
+    /// entry key is the identity. A live version with no URL of its own
+    /// shares only provenance and is dropped: a re-pointed short link must
+    /// never merge two articles.
     public func siblingRows(url: String, excluding contentHash: String) throws -> [ReadingPosition] {
         try dbQueue.read { db in
-            let canonical = CanonicalURL.canonicalize(url)
-            // The last OR-branch fetches URL-less candidates the exact
-            // matches miss (a drifted pasted link never equals the lookup
-            // at SQL level); the Swift filter below decides, including a
-            // release-only check the SQL cannot express alone. Most
-            // libraries have no NULL-url rows left (the migration backfilled
-            // every row with a live document), so the COUNT gate keeps the widened
-            // branch — a full scan plus one doc lookup per candidate — off
-            // the common path without changing the result. The gate counts
-            // a superset the filter then narrows (live URL-less rows fire
-            // the gate but are filtered out); released rows without any
-            // link keep NULL forever and correctly never trigger it.
-            let nullCount = try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM reading_position WHERE (url IS NULL OR url = '') AND original_url IS NOT NULL
-                """) ?? 0
-            let wide = nullCount > 0 ? " OR ((url IS NULL OR url = '') AND original_url IS NOT NULL)" : ""
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at
-                FROM reading_position
-                WHERE content_hash != ?
-                AND (url = ? OR url = ? OR original_url = ? OR original_url = ?\(wide))
-                """, arguments: [contentHash, url, canonical, url, canonical])
-            return try rows.map(Self.decodePosition(row:)).filter { row in
-                if let rowURL = row.url?.absoluteString,
-                   CanonicalURL.canonicalize(rowURL) == canonical {
-                    return true
-                }
-                // URL-less fallback: the pasted link is the only identity
-                // left, so it must also be release-only — a live nil-url
-                // row shares only provenance, never identity. `save` and
-                // `recordPosition` write nil URLs straight to NULL, so the
-                // filter checks the document is gone itself instead of
-                // garbage that parses as a relative URL (no spaces, no host)
-                // skips this branch with a non-nil URL, then fails the
-                // canonical compare above instead — same exclusion, other
-                // path. A stored URL that will not parse decodes to nil
-                // and takes this branch too: live garbage heals nothing (only hand edits can write it —
-                // ingest canonicalizes), released garbage still heals via
-                // the pasted link when that parses.
-                guard row.url == nil, let pasted = row.originalURL?.absoluteString,
-                      CanonicalURL.canonicalize(pasted) == canonical else { return false }
-                return try Row.fetchOne(db, sql: "SELECT 1 FROM document WHERE id = ?",
-                                        arguments: [row.documentID.uuidString]) == nil
-            }
+            try LibraryIdentity.siblings(db, url: url, excluding: contentHash)
         }
     }
 
@@ -654,9 +555,7 @@ public final class Store: Sendable {
     /// twice. The canonical URL stays: refetch falls back to it directly.
     public func clearOriginalURL(contentHash: String) throws {
         try timedWrite("position.original_url.clear", fields: ["contentHash": contentHash]) { db in
-            try db.execute(
-                sql: "UPDATE reading_position SET original_url = NULL WHERE content_hash = ?",
-                arguments: [contentHash])
+            try LibraryIdentity.updateOriginalURL(db, contentHash: contentHash, entryKey: nil)
         }
     }
 
@@ -684,9 +583,7 @@ public final class Store: Sendable {
         try timedWrite("rescued_link.clear", fields: [
             "contentHash": contentHash, "documentID": documentID.uuidString,
         ]) { db in
-            try db.execute(
-                sql: "UPDATE reading_position SET original_url = NULL WHERE content_hash = ?",
-                arguments: [contentHash])
+            try LibraryIdentity.updateOriginalURL(db, contentHash: contentHash, entryKey: nil)
             try db.execute(
                 sql: "UPDATE document SET original_url = NULL WHERE id = ?",
                 arguments: [documentID.uuidString])
@@ -715,13 +612,22 @@ public final class Store: Sendable {
         let index = SpokenWordNumbering(plan: newDocument.plan)
         let total = index.totalWords
         let clamped = min(max(startWord, 0), max(total - 1, 0))
-        let finished = total > 0 && clamped >= total - 1
         let anchor = AnchorResolver.anchor(wordIndex: clamped, index: index, plan: newDocument.plan)
         let deletePayload = encodedJSON(["id": oldRow.documentID.uuidString]) ?? "{}"
+        let newKey = LibraryIdentity.entryKey(for: newDocument)
+        let newKind = LibraryIdentity.kind(for: newDocument)
+        let createdAt = newDocument.addedAt.timeIntervalSinceReferenceDate
+        let originalURL = newDocument.originalURL?.absoluteString ?? oldRow.originalURL?.absoluteString
         try timedWrite("position.supersede") { db in
-            try db.execute(
-                sql: "DELETE FROM reading_position WHERE content_hash = ?",
-                arguments: [oldRow.contentHash])
+            let oldKey: String?
+            if oldRow.entryKey.isEmpty {
+                oldKey = try LibraryIdentity.entryKey(db, forContentHash: oldRow.contentHash)
+            } else {
+                oldKey = oldRow.entryKey
+            }
+            try LibraryIdentity.deleteVersion(
+                db, entryKey: oldKey, contentHash: oldRow.contentHash,
+                extractorVersion: oldRow.extractorVersion)
             // Id-filed pages read before any delete: a raw page saved with a
             // mutated plan under the old id keys a different hash than the
             // stored row, and only the id filing finds it — the same orphan
@@ -765,54 +671,19 @@ public final class Store: Sendable {
                     AND NOT EXISTS (SELECT 1 FROM document WHERE source_sha256 = ?)
                     """, arguments: [orphan, orphan])
             }
-            try db.execute(sql: """
-                INSERT INTO reading_position(
-                    content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words,
-                    extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(content_hash) DO UPDATE SET
-                    saved = max(reading_position.saved, excluded.saved),
-                    marked_done = max(reading_position.marked_done, excluded.marked_done),
-                    -- A raced seed (absorb vs tick, two stale siblings) must
-                    -- not wipe the live row: links merge, flags merge,
-                    -- metadata follows the newer seed, but the live word
-                    -- stays with the first seed, clamped to the new length
-                    -- so it can never point past the end, with `finished`
-                    -- recomputed from the clamped word and the newest
-                    -- timestamp ordering the list.
-                    url = COALESCE(excluded.url, reading_position.url),
-                    original_url = COALESCE(excluded.original_url, reading_position.original_url),
-                    title = excluded.title,
-                    word_index = min(max(reading_position.word_index, 0), max(excluded.total_words - 1, 0)),
-                    finished = CASE WHEN excluded.total_words > 0
-                        AND min(max(reading_position.word_index, 0), max(excluded.total_words - 1, 0)) >= excluded.total_words - 1
-                        THEN 1 ELSE 0 END,
-                    total_words = excluded.total_words,
-                    extractor_version = excluded.extractor_version,
-                    -- `furthest` merges like the word: it can never point
-                    -- past the new length, or `reachedEnd` derives true from
-                    -- an overshoot instead of a real finish.
-                    furthest = min(max(reading_position.furthest, excluded.furthest), max(excluded.total_words - 1, 0)),
-                    anchor_hash = excluded.anchor_hash,
-                    anchor_head = excluded.anchor_head,
-                    updated_at = excluded.updated_at
-                """, arguments: [
-                    newHash,
-                    newDocument.id.uuidString,
-                    newDocument.title,
-                    clamped,
-                    finished,
-                    oldRow.saved ? 1 : 0,
-                    newDocument.url?.absoluteString,
-                    newDocument.originalURL?.absoluteString ?? oldRow.originalURL?.absoluteString,
-                    total,
-                    newDocument.plan.extractorVersion,
-                    clamped,
-                    oldRow.markedDone ? 1 : 0,
-                    anchor.hash,
-                    anchor.head,
-                    date.timeIntervalSinceReferenceDate,
-                ])
+            // The new version carries the human flags forward. A first tick
+            // would reset them, so the seed writes them on the entry now.
+            // `furthest` restarts from the resolved start: the old furthest
+            // measured old bytes and could falsely mark the new bytes reached.
+            try LibraryIdentity.seedVersion(
+                db, entryKey: newKey, kind: newKind, title: newDocument.title,
+                contentHash: newHash,
+                extractorVersion: newDocument.plan.extractorVersion,
+                documentID: newDocument.id.uuidString,
+                totalWords: total, wordIndex: clamped, furthest: clamped,
+                anchorHash: anchor.hash, anchorHead: anchor.head,
+                saved: oldRow.saved, markedDone: oldRow.markedDone,
+                originalURL: originalURL, createdAt: createdAt, at: date)
         }
     }
 
@@ -828,12 +699,7 @@ public final class Store: Sendable {
     /// an unreached row the derived value would offer.
     public func latestUnfinishedPosition() throws -> ReadingPosition? {
         try dbQueue.read { db in
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at
-                FROM reading_position WHERE total_words > 0 AND NOT (furthest >= total_words - 1)
-                ORDER BY updated_at DESC LIMIT 1
-                """) else { return nil }
-            return try Self.decodePosition(row: row)
+            try LibraryIdentity.latestUnfinished(db)
         }
     }
 
@@ -841,58 +707,97 @@ public final class Store: Sendable {
     /// only silences the current offer.
     public func dismissPosition(contentHash: String) throws {
         try timedWrite("position.dismiss") { db in
-            try db.execute(sql: "DELETE FROM reading_position WHERE content_hash = ?", arguments: [contentHash])
+            try LibraryIdentity.dismiss(db, contentHash: contentHash, at: .now)
         }
     }
 
-    /// The browse list: every started article, newest first. A visit row is a
+    /// The browse list: one row per entry, newest first. A visit row is a
     /// side effect of reading, so the list needs no consent and no save.
     public func recentPositions(limit: Int = 50) throws -> [ReadingPosition] {
         try dbQueue.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at
-                FROM reading_position ORDER BY updated_at DESC LIMIT ?
-                """, arguments: [limit])
-            return try rows.map(Self.decodePosition(row:))
+            try LibraryIdentity.recent(db, limit: limit)
         }
     }
 
-    /// The saved queue: rows the reader chose. The flag is a library choice;
-    /// it does not control whether a row survives a release.
+    /// The saved queue: entries the reader chose. The flag is a library
+    /// choice; it does not control whether an entry survives a release.
     public func savedPositions() throws -> [ReadingPosition] {
         try dbQueue.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at
-                FROM reading_position WHERE saved = 1 ORDER BY updated_at DESC
-                """)
-            return try rows.map(Self.decodePosition(row:))
+            try LibraryIdentity.saved(db)
         }
     }
 
-    /// Sets or clears the saved flag. The flag is local-only, like the rest of
-    /// the position row, so no sync oplog entry is appended.
+    /// Sets or clears the saved flag on the entry. The flag is local-only,
+    /// like the rest of the place, so no sync oplog entry is appended.
+    public func setSaved(entryKey: String, saved: Bool) throws {
+        try timedWrite("position.saved") { db in
+            try LibraryIdentity.updateSaved(db, entryKey: entryKey, saved: saved)
+        }
+    }
+
+    /// Compatibility lookup for callers that still hold a content hash. An
+    /// entry key is the right handle once the library lists entries.
     public func setSaved(contentHash: String, saved: Bool) throws {
         try timedWrite("position.saved") { db in
-            try db.execute(
-                sql: "UPDATE reading_position SET saved = ? WHERE content_hash = ?",
-                arguments: [saved, contentHash])
-            try LibraryIdentity.updateSaved(db, contentHash: contentHash, saved: saved, at: .now)
+            try LibraryIdentity.updateSaved(db, contentHash: contentHash, saved: saved)
         }
     }
 
-    /// Releases the derived bytes for one article and keeps its place. The
-    /// next open refetches the page; an unchanged page keeps the same resume
-    /// key. The document delete syncs (`document.delete`); the kept place
-    /// stays local-only. (Research `spec/library-identity.md` §8: save/release/forget.)
-    public func releaseCopy(documentID: UUID) throws {
-        try deleteDocument(id: documentID)
+    /// Releases the derived bytes for one entry and keeps its place. Every
+    /// version's document under the entry goes, so a later open refetches
+    /// from the kept URL; the entries and places stay. The document deletes
+    /// sync (`document.delete`); the kept place stays local-only. (Research
+    /// `spec/library-identity.md` §8: save/release/forget.)
+    public func releaseCopy(entryKey: String) throws {
+        let documentIDs = try dbQueue.read { db in
+            try LibraryIdentity.documentIDs(db, entryKey: entryKey)
+        }
+        for value in documentIDs {
+            guard let id = UUID(uuidString: value) else { continue }
+            try deleteDocument(id: id)
+        }
     }
 
-    /// Forgets one article completely: the plan and the place. Used by the
-    /// library's remove action, and safe on a missing row.
+    /// Compatibility release for a single copy. Prefer `releaseCopy(entryKey:)`
+    /// now that the library lists entries.
+    public func releaseCopy(documentID: UUID) throws {
+        let entryKey = try dbQueue.read { db in
+            try LibraryIdentity.entryKey(db, forDocumentID: documentID.uuidString)
+        }
+        if let entryKey {
+            try releaseCopy(entryKey: entryKey)
+        } else {
+            try deleteDocument(id: documentID)
+        }
+    }
+
+    /// Forgets one entry completely: every copy and the place. The entry
+    /// takes one tombstone that covers every version under it. Safe on a
+    /// missing row.
+    public func forget(entryKey: String) throws {
+        let documentIDs = try dbQueue.read { db in
+            try LibraryIdentity.documentIDs(db, entryKey: entryKey)
+        }
+        for value in documentIDs {
+            guard let id = UUID(uuidString: value) else { continue }
+            try deleteDocument(id: id)
+        }
+        try timedWrite("position.forget") { db in
+            try LibraryIdentity.tombstoneEntry(db, entryKey: entryKey, at: .now)
+        }
+    }
+
+    /// Compatibility forget for callers that still hold a content hash.
     public func forget(contentHash: String, documentID: UUID) throws {
-        try releaseCopy(documentID: documentID)
-        try dismissPosition(contentHash: contentHash)
+        let entryKey = try dbQueue.read { db in
+            try LibraryIdentity.entryKey(db, forContentHash: contentHash)
+        }
+        if let entryKey {
+            try forget(entryKey: entryKey)
+        } else {
+            try releaseCopy(documentID: documentID)
+            try dismissPosition(contentHash: contentHash)
+        }
     }
 
     public func save(phrase: Phrase) throws {
@@ -1021,43 +926,6 @@ public final class Store: Sendable {
             id: id, phraseID: phraseID, documentID: documentID,
             blockID: blockID, charOffset: charOffset,
             createdAt: Date(timeIntervalSinceReferenceDate: createdAt))
-    }
-
-    static func decodePosition(row: Row) throws -> ReadingPosition {
-        // `finished` is selected for schema-compat but never read: the flag
-        // derives in `init` from the clamped word, so a corrupt stored value
-        // cannot leak into memory (spec §6: completion derives, never stored).
-        let hash: String = row["content_hash"]
-        let documentString: String = row["document_id"]
-        let title: String = row["title"]
-        let wordIndex: Int = row["word_index"]
-        let saved: Bool = row["saved"]
-        let urlString: String? = row["url"]
-        let originalURLString: String? = row["original_url"]
-        let totalWords: Int = row["total_words"]
-        let extractorVersion: Int = row["extractor_version"]
-        let furthest: Int = row["furthest"]
-        let markedDone: Bool = row["marked_done"]
-        let anchorHash: String = row["anchor_hash"]
-        let anchorHead: String = row["anchor_head"]
-        let updatedAt: Double = row["updated_at"]
-        guard let documentID = UUID(uuidString: documentString) else {
-            throw StoreError.planDecodingFailed
-        }
-        return ReadingPosition(
-            contentHash: hash, documentID: documentID, title: title,
-            wordIndex: wordIndex, saved: saved,
-            // A stored `''` (hand edit only; ingest writes nil as NULL)
-            // normalizes to nil: empty is no identity, so the row takes the
-            // URL-less fallback below instead of stranding on a compare
-            // that can never match.
-            url: urlString.flatMap { $0.isEmpty ? nil : URL(string: $0) },
-            originalURL: originalURLString.flatMap { $0.isEmpty ? nil : URL(string: $0) },
-            totalWords: totalWords,
-            furthest: furthest, markedDone: markedDone,
-            extractorVersion: extractorVersion,
-            anchorHash: anchorHash, anchorHead: anchorHead,
-            updatedAt: Date(timeIntervalSinceReferenceDate: updatedAt))
     }
 }
 

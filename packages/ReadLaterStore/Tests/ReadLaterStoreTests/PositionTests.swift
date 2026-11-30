@@ -75,11 +75,15 @@ struct PositionTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        let old = makeSampleDocument()
+        var old = makeSampleDocument()
+        old.url = URL(string: "https://example.com/old")
+        old.addedAt = Date(timeIntervalSinceReferenceDate: 100)
         try store.save(document: old)
         try store.recordPosition(of: old, wordIndex: 1, at: Date(timeIntervalSinceReferenceDate: 100))
 
         var finished = makeSampleDocument()
+        finished.url = URL(string: "https://example.com/finished")
+        finished.addedAt = Date(timeIntervalSinceReferenceDate: 200)
         finished.plan.sourceSHA256 = "deadbeef"
         try store.save(document: finished)
         let finishedTotal = SpokenWordNumbering(plan: finished.plan).totalWords
@@ -88,6 +92,8 @@ struct PositionTests {
             at: Date(timeIntervalSinceReferenceDate: 200))
 
         var fresh = makeSampleDocument()
+        fresh.url = URL(string: "https://example.com/fresh")
+        fresh.addedAt = Date(timeIntervalSinceReferenceDate: 300)
         fresh.plan.sourceSHA256 = "cafe"
         try store.save(document: fresh)
         try store.recordPosition(of: fresh, wordIndex: 2, at: Date(timeIntervalSinceReferenceDate: 300))
@@ -148,12 +154,16 @@ struct LibraryTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        let first = makeSampleDocument()
+        var first = makeSampleDocument()
+        first.url = URL(string: "https://example.com/first")
+        first.addedAt = Date(timeIntervalSinceReferenceDate: 100)
         try store.save(document: first)
         try store.recordPosition(of: first, wordIndex: 1, at: Date(timeIntervalSinceReferenceDate: 100))
 
         var second = makeSampleDocument()
         second.id = UUID()
+        second.url = URL(string: "https://example.com/second")
+        second.addedAt = Date(timeIntervalSinceReferenceDate: 200)
         second.plan.sourceSHA256 = "second"
         second.title = "Second article"
         try store.save(document: second)

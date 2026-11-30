@@ -655,20 +655,18 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // A corrupt row: mechanical flag says done, derived progress says
-        // word 2 of 50. The launch offer derives from furthest alone, so the
-        // flag cannot hide the row; decode agrees it is unreached.
+        // A place whose version says word 2 of 50, unreached. The derived
+        // offer reads the version's furthest, not a stored end flag.
         try store.dbQueue.write { db in
-            try db.execute(sql: """
-                INSERT INTO reading_position(
-                    content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words,
-                    extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [
-                    "corrupt", UUID().uuidString, "Corrupt", 2, 1, 0,
-                    "https://example.com/article", nil, 50, 1, 2, 0, "", "",
-                    1000.0,
-                ])
+            try LibraryIdentity.upsertEntry(
+                db, entryKey: "https://example.com/article", kind: "link",
+                title: "Corrupt", saved: false, markedDone: false, originalURL: nil,
+                createdAt: 1000, updatedAt: 1000)
+            try LibraryIdentity.upsertVersion(
+                db, entryKey: "https://example.com/article", contentHash: "corrupt",
+                extractorVersion: 1, documentID: UUID().uuidString,
+                totalWords: 50, wordIndex: 2, furthest: 2,
+                anchorHash: "", anchorHead: "", fetchedAt: 1000, updatedAt: 1000)
         }
         let back = try #require(try store.position(contentHash: "corrupt"))
         #expect(back.wordIndex == 2)
@@ -947,20 +945,19 @@ struct LibraryIdentityTests {
         let databaseURL = dir.appendingPathComponent("store.sqlite")
 
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
-        // Released row: the document is gone, the URL stays NULL, and the
-        // pasted link carries case/tracking/fragment drift no exact SQL
-        // match can meet.
+        // Released entry: the document is gone, the entry keeps the
+        // canonical identity and the pasted link as provenance.
         try store.dbQueue.write { db in
-            try db.execute(sql: """
-                INSERT INTO reading_position(
-                    content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words,
-                    extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [
-                    "released-old", UUID().uuidString, "Old row", 3, 0, 1,
-                    nil, "HTTPS://EXAMPLE.COM/article?utm_source=x#frag",
-                    14, 0, 3, 0, "", "", 1000.0,
-                ])
+            try LibraryIdentity.upsertEntry(
+                db, entryKey: "https://example.com/article", kind: "link",
+                title: "Old row", saved: true, markedDone: false,
+                originalURL: "HTTPS://EXAMPLE.COM/article?utm_source=x#frag",
+                createdAt: 1000, updatedAt: 1000)
+            try LibraryIdentity.upsertVersion(
+                db, entryKey: "https://example.com/article", contentHash: "released-old",
+                extractorVersion: 0, documentID: UUID().uuidString,
+                totalWords: 14, wordIndex: 3, furthest: 3,
+                anchorHash: "", anchorHead: "", fetchedAt: 1000, updatedAt: 1000)
         }
         // The re-added fresh row still finds its released sibling by link.
         var plan2 = makeSamplePlan()
@@ -974,8 +971,8 @@ struct LibraryIdentityTests {
         #expect(try store.siblingRows(url: "https://example.com/article", excluding: key2).map(\.contentHash) == ["released-old"])
     }
 
-    @Test("Sibling fallback absorbs a released empty-string URL row")
-    func siblingFallsBackForEmptyStringURL() throws {
+    @Test("A flat-only row is no longer a library entry")
+    func flatOnlyRowIsNotRead() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ReadLaterStoreTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -983,9 +980,9 @@ struct LibraryIdentityTests {
         let databaseURL = dir.appendingPathComponent("store.sqlite")
 
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
-        // Hand-edited `''` (not NULL) on a released row: decode normalizes
-        // the empty string to nil, the widened gate fetches it, and the
-        // pasted link absorbs it — no stranded duplicate.
+        // A row written straight to the old shape after the migration: no
+        // entry, no version. Reads use the entry tables now, so the row is
+        // invisible until a migration or a real write makes identity rows.
         try store.dbQueue.write { db in
             try db.execute(sql: """
                 INSERT INTO reading_position(
@@ -993,23 +990,14 @@ struct LibraryIdentityTests {
                     extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [
-                    "released-empty", UUID().uuidString, "Old row", 3, 0, 1,
+                    "flat-only", UUID().uuidString, "Flat only", 3, 0, 1,
                     "", "HTTPS://EXAMPLE.COM/article?utm_source=x#frag",
                     14, 0, 3, 0, "", "", 1000.0,
                 ])
         }
 
-        let back = try #require(try store.position(contentHash: "released-empty"))
-        #expect(back.url == nil)
-        var plan2 = makeSamplePlan()
-        plan2.sourceSHA256 = "new-bytes"
-        let document2 = Document(
-            url: URL(string: "https://example.com/article"), title: "Sample v2",
-            plan: plan2)
-        try store.save(document: document2)
-        try store.recordPosition(of: document2, wordIndex: 0)
-        let key2 = Store.resumeKey(for: document2)
-        #expect(try store.siblingRows(url: "https://example.com/article", excluding: key2).map(\.contentHash) == ["released-empty"])
+        #expect(try store.position(contentHash: "flat-only") == nil)
+        #expect(try store.recentPositions().isEmpty)
     }
 
     @Test("Sibling fallback never selects a live URL-less row")
