@@ -28,11 +28,7 @@ struct ReadLaterApp: App {
         #if DEBUG
         DebugLaunch.prepare()
         DebugProbes.start()
-        if let dir = DebugLaunch.options.telemetryDirectory {
-            telemetry.configure(directory: URL(fileURLWithPath: dir, isDirectory: true))
-        } else {
-            telemetry.configure()
-        }
+        DebugBenchmark.prepare(telemetry: telemetry)
         #else
         telemetry.configure()
         #endif
@@ -40,9 +36,6 @@ struct ReadLaterApp: App {
             "uptime": String(format: "%.6f", ProcessInfo.processInfo.systemUptime),
         ])
         telemetry.record(TelemetryName.launchBuild, fields: Self.buildFields)
-        #if os(macOS) && DEBUG
-        DebugBenchmarkExit.armIfRequested(telemetry: telemetry)
-        #endif
     }
 
     /// Ties every run to a build: the git SHA stamped by the post-build phase,

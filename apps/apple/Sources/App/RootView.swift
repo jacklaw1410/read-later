@@ -173,11 +173,7 @@ struct RootView: View {
         }
         #if DEBUG
         .task {
-            if let count = DebugLaunch.options.interactionIterations, count > 0,
-               !SnapshotHarness.isEnabled
-            {
-                await InteractionBenchmark.run(app: model, telemetry: telemetry, iterations: count)
-            }
+            await DebugBenchmark.runIfRequested(app: model, telemetry: telemetry)
         }
         #endif
         #endif

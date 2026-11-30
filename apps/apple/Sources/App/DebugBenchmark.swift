@@ -1,23 +1,43 @@
-#if os(macOS) && DEBUG
-import AppKit
+#if DEBUG
 import Foundation
 import ReadLaterCore
+#if os(macOS)
+import AppKit
+#endif
 
-/// Drives the reader's interaction intents in a fixed order and records one
-/// `benchmark.interaction` row per intent. Debug-only; it is not shipped and
-/// it does not synthesize touches.
+/// The whole Debug-only benchmark surface. This file is the only place the
+/// app learns about `--debug.telemetryDir`, `--debug.benchmarkExit` and
+/// `--debug.interactions` beyond `LaunchOptions`, and nothing here compiles
+/// into Release.
 ///
-/// The first three iterations are warmups: the system dictionary and the pack
-/// are cold, and the first lookup after launch costs ten times the steady
-/// state. Warmups are recorded with `warmup=1` so the tool can drop them
-/// without guessing.
-///
-/// `ms` is one span per kind: play and pause cover the handler through the
-/// speech state, scrub covers the release handler, and lookup covers the
-/// resolve. The card's `card.shown` wait is not part of a row; the tool pairs
-/// the shipped events for `lookup.present`.
+/// Two call sites: `ReadLaterApp.init` arms the launch exit, and `RootView`
+/// starts the interaction driver once.
 @MainActor
-enum InteractionBenchmark {
+enum DebugBenchmark {
+    /// Applies the benchmark launch flags and arms the launch exit. Called
+    /// once from `ReadLaterApp.init`, in place of the stock `configure()`.
+    static func prepare(telemetry: TelemetryHub) {
+        if let dir = DebugLaunch.options.telemetryDirectory {
+            telemetry.configure(directory: URL(fileURLWithPath: dir, isDirectory: true))
+        } else {
+            telemetry.configure()
+        }
+        #if os(macOS)
+        armExit(telemetry: telemetry)
+        #endif
+    }
+
+    #if os(macOS)
+    /// Starts the interaction driver when the flag is set. `iterations`
+    /// counts warmups.
+    static func runIfRequested(app: AppModel, telemetry: TelemetryHub) async {
+        guard let count = DebugLaunch.options.interactionIterations, count > 0,
+              !SnapshotHarness.isEnabled
+        else { return }
+        await run(app: app, telemetry: telemetry, iterations: count)
+    }
+
+
     static let warmupIterations = 3
     /// The `FrameCounter` tap window caps at 120 frames, about 2 s at 60 Hz.
     /// Wait past that so a stuck window reports `missing` instead of racing
@@ -25,9 +45,9 @@ enum InteractionBenchmark {
     private static let frameTimeout: TimeInterval = 3
 
     /// `iterations` counts warmups: the harness passes samples + warmups.
-    static func run(app: AppModel, telemetry: TelemetryHub, iterations: Int) async {
+    private static func run(app: AppModel, telemetry: TelemetryHub, iterations: Int) async {
         guard iterations > warmupIterations else {
-            await finish(
+            await finishRun(
                 telemetry,
                 fields: ["reason": "iterations must exceed \(warmupIterations)"],
                 failed: true)
@@ -42,14 +62,14 @@ enum InteractionBenchmark {
             app.openLatestSavedPlace()
         }
         guard let session = app.session else {
-            await finish(telemetry, fields: ["reason": "no session"], failed: true)
+            await finishRun(telemetry, fields: ["reason": "no session"], failed: true)
             return
         }
         // ReaderView marks reader.entered one main-loop turn after it appears.
         guard await waitForEvent(
             TelemetryName.readerEntered, telemetry: telemetry, after: enteredSince, timeout: 5)
         else {
-            await finish(telemetry, fields: ["reason": "no reader"], failed: true)
+            await finishRun(telemetry, fields: ["reason": "no reader"], failed: true)
             return
         }
         try? await Task.sleep(nanoseconds: 200_000_000)
@@ -113,7 +133,7 @@ enum InteractionBenchmark {
                 let resumed = await waitForEvent(
                     "speech.speaking", telemetry: telemetry, after: resumeSince, timeout: 2)
                 guard resumed else {
-                    await finish(telemetry, fields: ["reason": "resume"], failed: true)
+                    await finishRun(telemetry, fields: ["reason": "resume"], failed: true)
                     return
                 }
             }
@@ -146,7 +166,7 @@ enum InteractionBenchmark {
         }
 
         let warmups = min(warmupIterations, iterations)
-        await finish(telemetry, fields: [
+        await finishRun(telemetry, fields: [
             "iterations": String(iterations),
             "warmup": String(warmups),
             "measured": String(iterations - warmups),
@@ -187,7 +207,7 @@ enum InteractionBenchmark {
         }
     }
 
-    private static func finish(_ telemetry: TelemetryHub, fields: [String: String], failed: Bool) async {
+    private static func finishRun(_ telemetry: TelemetryHub, fields: [String: String], failed: Bool) async {
         var fields = fields
         fields["outcome"] = failed ? "failed" : "ok"
         telemetry.record(
@@ -225,5 +245,36 @@ enum InteractionBenchmark {
         }
         return false
     }
+
+    // MARK: - Launch exit
+
+    /// A launch that never reaches the mark is a failed sample, not a hang.
+    private static let timeout: TimeInterval = 15
+
+    static func armExit(telemetry: TelemetryHub) {
+        guard DebugLaunch.options.benchmarkExit == .firstFrame else { return }
+        Task { @MainActor in
+            let deadline = ProcessInfo.processInfo.systemUptime + timeout
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if telemetry.telemetryLog.tail(500).contains(where: { $0.event == TelemetryName.firstFrame }) {
+                    await finishLaunch(telemetry, reason: nil)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            await finishLaunch(telemetry, reason: "first_frame timeout")
+        }
+    }
+
+    private static func finishLaunch(_ telemetry: TelemetryHub, reason: String?) async {
+        if let reason {
+            telemetry.record(TelemetryName.benchmarkFailed, fields: ["reason": reason])
+        }
+        telemetry.flush()
+        // One turn for the flush before the process goes away.
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        NSApp.terminate(nil)
+    }
+    #endif
 }
 #endif

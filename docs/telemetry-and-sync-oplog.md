@@ -260,9 +260,9 @@ never reaches a file.
 |---|---|---|---|---|
 | `probe.start` | test literal | `packages/ReadLaterUI/Tests/ReadLaterUITests/EntryStageBenchmarkTests.swift:51-55` | Stage probe begins, after the output directory is created | `build`, `os`, `arms` |
 | `probe.sample` | test literal | `EntryStageBenchmarkTests.swift:255` | One per fixture and arm, after two untimed and 20 timed calls | `source`, `article`, `arm`, `blocks`, `words`, `sentences`, `bytes`, `wpb`, `ms`, `ms_p50`, `ms_p95`, `ms_min`, `ms_max`, `reps`, `nodes`, `page_sha256`, `checksum`, `check_ok` |
-| `benchmark.interaction` | `TelemetryLog.swift:102` | `apps/apple/Sources/App/InteractionBenchmark.swift:107`, `:180` | One per scripted intent: `play`, `pause`, `scrub`, `lookup.hit`, `lookup.miss` | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, and `frame` (`present`/`missing`) on `play`, `pause` and `scrub`. `ms` is handler-to-speech-state for play and pause, release handler for scrub, and resolve for lookup; the card wait is outside the row |
-| `benchmark.done` | `TelemetryLog.swift:103` | `InteractionBenchmark.swift:192-196` | Last iteration finished; followed by flush and exit | `iterations`, `warmup`, `measured`, `outcome` |
-| `benchmark.failed` | `TelemetryLog.swift:104` | `InteractionBenchmark.swift:192-196`, `apps/apple/Sources/App/DebugBenchmarkExit.swift:34` | No session, no reader, a failed resume, too few iterations, or the launch mark timed out | `reason`; `outcome` from the driver only |
+| `benchmark.interaction` | `TelemetryLog.swift:102` | `apps/apple/Sources/App/DebugBenchmark.swift:127`, `:200` | One per scripted intent: `play`, `pause`, `scrub`, `lookup.hit`, `lookup.miss` | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, and `frame` (`present`/`missing`) on `play`, `pause` and `scrub`. `ms` is handler-to-speech-state for play and pause, release handler for scrub, and resolve for lookup; the card wait is outside the row |
+| `benchmark.done` | `TelemetryLog.swift:103` | `DebugBenchmark.swift:212-216` | Last iteration finished; followed by flush and exit | `iterations`, `warmup`, `measured`, `outcome` |
+| `benchmark.failed` | `TelemetryLog.swift:104` | `DebugBenchmark.swift:212-216`, `:271` | No session, no reader, a failed resume, too few iterations, or the launch mark timed out | `reason`; `outcome` from the driver only |
 
 ### Dynamic names (not in `TelemetryName`)
 
