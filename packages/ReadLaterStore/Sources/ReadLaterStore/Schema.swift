@@ -14,6 +14,8 @@ enum Schema {
     static let legacyChangelog = "changelog"
     static let phraseFTS = "phrase_ft"
     static let readingPosition = "reading_position"
+    static let libraryEntry = "library_entry"
+    static let libraryVersion = "library_version"
 
     /// Creates the v1 tables. The block plan is stored as JSON (`plan_json`)
     /// because it is a versioned contract, not a set of columns.
@@ -106,6 +108,52 @@ enum Schema {
         try db.execute(sql: """
             CREATE INDEX idx_reading_position_updated
             ON reading_position(updated_at DESC)
+            """)
+    }
+
+    /// Creates the Entry/Version tables (research `spec/library-identity.md`
+    /// §6). The entry owns identity and human signals; the version owns one
+    /// extraction's place. `deleted_at` is the tombstone slot: an entry
+    /// tombstone covers every version under it. No foreign key to `document`:
+    /// a release drops the plan bytes but keeps the version's place.
+    static func createLibraryTables(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE \(libraryEntry)(
+                entry_key TEXT PRIMARY KEY,
+                kind TEXT NOT NULL CHECK(kind IN ('link', 'paste')),
+                title TEXT NOT NULL,
+                saved INTEGER NOT NULL DEFAULT 0,
+                marked_done INTEGER NOT NULL DEFAULT 0,
+                marked_at REAL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                deleted_at REAL
+            )
+            """)
+        try db.execute(sql: """
+            CREATE INDEX idx_library_entry_updated
+            ON \(libraryEntry)(updated_at DESC)
+            """)
+        try db.execute(sql: """
+            CREATE TABLE \(libraryVersion)(
+                entry_key TEXT NOT NULL REFERENCES \(libraryEntry)(entry_key) ON DELETE CASCADE,
+                content_hash TEXT NOT NULL,
+                extractor_version INTEGER NOT NULL,
+                document_id TEXT NOT NULL,
+                total_words INTEGER NOT NULL DEFAULT 0,
+                word_index INTEGER NOT NULL DEFAULT 0,
+                furthest INTEGER NOT NULL DEFAULT 0,
+                anchor_hash TEXT NOT NULL DEFAULT '',
+                anchor_head TEXT NOT NULL DEFAULT '',
+                fetched_at REAL,
+                updated_at REAL NOT NULL,
+                deleted_at REAL,
+                PRIMARY KEY(entry_key, content_hash, extractor_version)
+            )
+            """)
+        try db.execute(sql: """
+            CREATE INDEX idx_library_version_document
+            ON \(libraryVersion)(document_id)
             """)
     }
 }

@@ -228,5 +228,59 @@ func makeMigrator() -> DatabaseMigrator {
             """)
     }
 
+    // v8 adds the Entry/Version tables beside the flat row and backfills
+    // every started article. The expand step: reads stay on the flat row, so
+    // nothing visible changes until the switch. Entry identity is settled
+    // (research `spec/library-identity.md` §§3, 6, `SCOPE.md` §5 2026-11-30):
+    // a link keys by canonical URL, a paste by `paste:<content_hash>`.
+    //
+    // Several flat rows can share one link entry (a refetch with changed
+    // bytes, a release then re-add). The entry upsert merges them: human
+    // flags take max, `created_at` takes min, `updated_at` takes max, and the
+    // title follows the newest version. A released row keeps its identity in
+    // `url` or `original_url`; a URL-less row is a paste.
+    migrator.registerMigration("v8_library_tables") { db in
+        try Schema.createLibraryTables(db)
+
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT content_hash, document_id, title, word_index, saved, url, original_url,
+                   total_words, extractor_version, furthest, marked_done,
+                   anchor_hash, anchor_head, updated_at
+            FROM reading_position
+            """)
+        for row in rows {
+            let hash: String = row["content_hash"]
+            let documentID: String = row["document_id"]
+            let title: String = row["title"]
+            let wordIndex: Int = row["word_index"]
+            let saved: Bool = row["saved"]
+            let urlString: String? = row["url"]
+            let originalURLString: String? = row["original_url"]
+            let totalWords: Int = row["total_words"]
+            let extractorVersion: Int = row["extractor_version"]
+            let furthest: Int = row["furthest"]
+            let markedDone: Bool = row["marked_done"]
+            let anchorHash: String = row["anchor_hash"]
+            let anchorHead: String = row["anchor_head"]
+            let updatedAt: Double = row["updated_at"]
+            // The document may be gone (released). The version still keeps
+            // its place; `addedAt` only refines `created_at`/`fetched_at`.
+            let addedAt: Double? = try Double.fetchOne(
+                db, sql: "SELECT added_at FROM document WHERE id = ?", arguments: [documentID])
+            let key = LibraryIdentity.entryKey(
+                urlString: urlString, originalURLString: originalURLString, contentHash: hash)
+            try LibraryIdentity.upsertEntry(
+                db, entryKey: key,
+                kind: LibraryIdentity.kind(urlString: urlString, originalURLString: originalURLString),
+                title: title, saved: saved, markedDone: markedDone,
+                createdAt: addedAt ?? updatedAt, updatedAt: updatedAt)
+            try LibraryIdentity.upsertVersion(
+                db, entryKey: key, contentHash: hash, extractorVersion: extractorVersion,
+                documentID: documentID, totalWords: totalWords, wordIndex: wordIndex,
+                furthest: furthest, anchorHash: anchorHash, anchorHead: anchorHead,
+                fetchedAt: addedAt ?? updatedAt, updatedAt: updatedAt)
+        }
+    }
+
     return migrator
 }

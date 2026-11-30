@@ -249,6 +249,7 @@ public final class Store: Sendable {
                     document.plan.sourceSHA256,
                 ])
             try SyncOplog.insert(in: db, device: syncOplog.device, op: "document.save", payload: payload)
+            try LibraryIdentity.upsertDocument(db, document: document)
         }
     }
 
@@ -350,6 +351,11 @@ public final class Store: Sendable {
                     page.finalURL.absoluteString,
                     page.fetchedAt.timeIntervalSinceReferenceDate,
                 ])
+            // The page belongs to a version. Ensure the identity rows exist
+            // even when no position tick ran yet (the raw page is saved
+            // before the first tick in the reader). The page's own fetch
+            // time is the version's `fetched_at`.
+            try LibraryIdentity.upsertDocument(db, document: document, fetchedAt: page.fetchedAt)
         }
     }
 
@@ -471,6 +477,7 @@ public final class Store: Sendable {
                     anchor.head,
                     date.timeIntervalSinceReferenceDate,
                 ])
+            try LibraryIdentity.upsertFromPosition(db, contentHash: hash)
         }
     }
 
@@ -869,6 +876,7 @@ public final class Store: Sendable {
             try db.execute(
                 sql: "UPDATE reading_position SET saved = ? WHERE content_hash = ?",
                 arguments: [saved, contentHash])
+            try LibraryIdentity.updateSaved(db, contentHash: contentHash, saved: saved, at: .now)
         }
     }
 
