@@ -1,3 +1,7 @@
+// The probe times the shipped Apple ingress and the store. Both are
+// macOS/iOS-only, and `autoreleasepool` is Darwin-only, so the Linux unit
+// job compiles an empty file.
+#if os(macOS)
 import Foundation
 import ReadLaterCore
 import ReadLaterStore
@@ -88,7 +92,7 @@ final class EntryStageBenchmarkTests: XCTestCase {
                 html: input.html, status: 200,
                 url: URL(string: "https://probe.invalid/\(input.label)")!
             )
-            guard case .success(let document) = ArticleIngress.read(page, telemetry: quiet) else {
+            guard case .success(let document) = Ingest.read(page, original: nil, telemetry: quiet, extractor: SwiftSoupExtractor()) else {
                 // The corpus is fixed: an unusable fixture is a probe failure,
                 // not a smaller benchmark.
                 XCTFail("fixture \(input.label) is not usable by the shipped extractor")
@@ -98,7 +102,7 @@ final class EntryStageBenchmarkTests: XCTestCase {
                 html: input.html, source: page.url.absoluteString, httpStatus: 200))?.blocks ?? []
             // Fixture constants, computed once: nine arms rescan the page
             // otherwise, and the scans sit between timed loops.
-            let pageSHA = ArticleIngress.sha256(input.html)
+            let pageSHA = Ingest.sha256(input.html)
             let nodes = Self.tagCount(input.html)
 
             for arm in Self.arms {
@@ -136,7 +140,7 @@ final class EntryStageBenchmarkTests: XCTestCase {
         case "invariant":
             return SpokenPlanInvariant.violations(in: document.plan.blocks).count
         case "sha256":
-            return ArticleIngress.sha256(input.html).count
+            return Ingest.sha256(input.html).count
         case "save":
             return (try? store.save(document: document)) == nil ? -1 : 1
         case "seed":
@@ -156,7 +160,7 @@ final class EntryStageBenchmarkTests: XCTestCase {
             return 1
         case "read":
             // A check that the probe still drives the shipped ingress path.
-            if case .success(let doc) = ArticleIngress.read(page, telemetry: quiet) {
+            if case .success(let doc) = Ingest.read(page, original: nil, telemetry: quiet, extractor: SwiftSoupExtractor()) {
                 return doc.plan.blocks.count
             }
             return -1
@@ -267,3 +271,4 @@ final class EntryStageBenchmarkTests: XCTestCase {
         }
     }
 }
+#endif
