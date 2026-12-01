@@ -6,7 +6,7 @@ import ReadLaterUI
 /// A notice the reader shows after an open that changed the stored place, or
 /// failed to keep the article. The model owns the wording; this type only names
 /// the case.
-enum OpenNotice: Equatable {
+enum OpenNotice: Equatable, Sendable {
     case noStore
     case libraryRowLost
     case articleUpdated
@@ -17,7 +17,7 @@ enum OpenNotice: Equatable {
 /// A library or document action failure. `.reported` carries a message the
 /// ingest path already wrote; every other case is named here and worded by the
 /// model.
-enum LibraryActionError {
+enum LibraryActionError: Sendable {
     case noStore
     case openFailed
     case needsLink
@@ -30,7 +30,7 @@ enum LibraryActionError {
 
 /// The result of a library read: the rows, and the first failure if the read
 /// threw.
-struct LibraryUpdate {
+struct LibraryUpdate: Sendable {
     var rows: [ReadingPosition]?
     var error: LibraryActionError?
 }
@@ -44,8 +44,26 @@ struct OpenOutcome {
     var notice: OpenNotice?
     var error: LibraryActionError?
     var library: LibraryUpdate
+    /// The row work that lands after this outcome returned: the save's
+    /// outcome, sibling absorb, the list read. Nil when the open enqueued no
+    /// save. Await it to test the late path; ignore it to let the model
+    /// observe it.
+    var late: Task<OpenRowResult, Never>?
 
     var opened: Bool { session != nil }
+}
+
+/// The result that lands after an open returned: the save's outcome and the
+/// row work behind it (absorbing released siblings, retiring a re-fetched
+/// row). The model applies it only while that document is still open, so a
+/// late attempt cannot name a newer reader.
+struct OpenRowResult: Sendable {
+    var documentID: UUID
+    var notice: OpenNotice?
+    var error: LibraryActionError?
+    /// A list read taken after the row work, so no main-thread read waits
+    /// behind the save.
+    var library: LibraryUpdate?
 }
 
 /// Owns the store, the recorder, and every path that opens or closes a
@@ -63,6 +81,9 @@ final class DocumentController {
     private let lookup: PackLookupProvider
     private let store: ReadLaterStore.Store?
     private let recorder: ReadLaterStore.PositionRecorder?
+
+    /// Bumped by every `open`; a completion from an earlier attempt drops.
+    private var openSequence = 0
 
     init(
         packs: any CapabilityPacks,
@@ -89,9 +110,16 @@ final class DocumentController {
         startWord: Int? = nil,
         source: EntrySource,
         page: FetchedPage? = nil,
+        absorb row: ReadingPosition? = nil,
         current: ReaderSession?
     ) -> OpenOutcome {
-        flushPosition(session: current)
+        openSequence += 1
+        let sequence = openSequence
+        // Ordering, not durability: the queue keeps the previous session's
+        // place behind its save, and this open's work lands after both.
+        // Draining here would wait for the previous save on main and bring
+        // back the stall #56 removes.
+        flushPosition(session: current, wait: false)
         current?.stop()
         // A successful open re-lists, so a stale sheet message from an
         // earlier action is replaced; failures below set their own.
@@ -102,22 +130,30 @@ final class DocumentController {
         // first-failure-wins still holds; across attempts the latest action
         // wins, since its list is what the sheet will show.
         var notice: OpenNotice?
-        // The save runs on main (dbQueue.write blocks the caller): accepted
-        // under the same M8 exception as the deletes — one user-initiated
-        // write per open, and the session needs the row to exist now.
+        var late: Task<OpenRowResult, Never>?
+        // The save runs on the writer queue: the plan encode and the SQLite
+        // write never block the open, so the reader opens without waiting
+        // for the row (M8). FIFO on that queue puts the session's first
+        // position tick behind this save, so the place always finds its row.
         if store == nil {
             // No library on this device: the reader still opens, but no
             // place is kept. Told in the reader, where it is seen.
             notice = .noStore
-        } else {
-            do {
-                try store?.save(document: document)
-            } catch {
-                // The reader still opens: the failure is the library row, not
-                // the article. Told in the reader, where it is seen; the
-                // library sheet is already closing.
-                notice = .libraryRowLost
+        } else if let recorder {
+            late = Task { @MainActor [weak self] in
+                let saved = await recorder.saveDocument(document)
+                guard let self else {
+                    return OpenRowResult(
+                        documentID: document.id, notice: nil, error: nil, library: nil)
+                }
+                return self.openRowWork(
+                    sequence: sequence, document: document, saved: saved,
+                    absorb: row, startWord: startWord ?? 0)
             }
+        } else {
+            // Store without a recorder is not a real configuration, but the
+            // row would vanish in silence; name it like a failed save.
+            notice = .libraryRowLost
         }
         // The bytes this plan was read from, for a future re-plan on a
         // parser change. Best-effort on the recorder's background queue:
@@ -136,14 +172,45 @@ final class DocumentController {
             self.recordPosition(session: next, index: index, source: source)
         }
         next.warmUp()
-        let library = librarySnapshot()
         telemetry.record(TelemetryName.articleReady, fields: [
             "title": document.title,
             "words": String(document.plan.spokenWords),
         ])
+        // No list read here: it would sit behind the save enqueued above.
+        // The late task sends the list after the row lands.
         return OpenOutcome(
             session: next, startWord: startWord, source: source,
-            notice: notice, error: library.error, library: library)
+            notice: notice, error: nil, library: LibraryUpdate(rows: nil, error: nil),
+            late: late)
+    }
+
+    /// Lands the open's save outcome on main, after the writer queue wrote
+    /// the row. The reader still opens when the save failed: the failure is
+    /// the library row, not the article, and it is named in the reader, not
+    /// hidden (the identity PR's semantics). A stale attempt drops on the
+    /// sequence check, so a reopened document does not inherit it. Absorb
+    /// runs here too, not on the open: it reads the store, and behind the
+    /// pending save that read would stall the transition. Absorb is skipped
+    /// when the save failed: with no document row its supersede would seed
+    /// a place against nothing, and the next open heals the siblings.
+    private func openRowWork(
+        sequence: Int, document: ReadLaterCore.Document, saved: Bool,
+        absorb row: ReadingPosition?, startWord: Int
+    ) -> OpenRowResult {
+        var result = OpenRowResult(documentID: document.id, notice: nil, error: nil, library: nil)
+        guard sequence == openSequence else { return result }
+        if saved {
+            if let row,
+               let notice = absorbReleasedSiblings(
+                   document: document, row: row, startWord: startWord) {
+                result.notice = notice
+                result.error = notice == .refreshFailed ? .refreshFailed : .readFailed
+            }
+        } else {
+            result.notice = .libraryRowLost
+        }
+        result.library = librarySnapshot()
+        return result
     }
 
     func close(current: ReaderSession?) -> LibraryUpdate {
@@ -335,92 +402,74 @@ final class DocumentController {
             start = min(max(row.wordIndex, 0), max(total - 1, 0))
         }
         var outcome = open(
-            document, startWord: start, source: .library, page: page, current: current)
+            document, startWord: start, source: .library, page: page, absorb: row, current: current)
         // Set after open: open() clears the notice, and a failed save
-        // (row loss) outranks the rewrite note.
+        // (row loss) outranks the rewrite note. Sibling absorb and its
+        // failures land in `openRowWork`, after the save wrote the row.
         if resolved?.rewrote == true, outcome.notice == nil {
             outcome.notice = .articleUpdated
         }
-        // A retire that threw leaves a missing-document sibling behind; the
-        // next tick seeds a second row and the library shows two until
-        // something retires the stale one. Absorb it now: same URL, bytes
-        // gone, so its only value is the saved flag it carries. Present
-        // siblings are live entries the user can still open — never touched.
-        // One small read per open plus rare writes, under the same M8
-        // exception as the save above. Libraries with released pre-v5 rows
-        // pay a COUNT plus the widened scan, still gated to those rows.
-        if let urlString = document.url?.absoluteString, let store {
-            let key = ReadLaterStore.Store.resumeKey(for: document)
-            // A corrupt position row (bad UUID, undecodable) throws out of
-            // the sibling lookup itself: name it like a corrupt document
-            // below instead of skipping in silence.
-            let siblings: [ReadingPosition]
+        return outcome
+    }
+
+    /// Absorbs released siblings of the article just opened: same URL, bytes
+    /// gone, so the row's only value is the saved flag it carries. Present
+    /// siblings are live entries the user can still open — never touched.
+    /// One small read per open plus rare writes. A retire that threw leaves
+    /// a missing-document sibling behind; the next tick seeds a second row
+    /// and the library shows two until something retires the stale one, so
+    /// this heals on the next open.
+    ///
+    /// Returns the first failure, so the model names it on both surfaces:
+    /// the sheet line is invisible until the sheet closes, and the failure
+    /// outranks the informational rewrite note. A nil return means every
+    /// sibling either absorbed or needed no action.
+    @discardableResult
+    private func absorbReleasedSiblings(
+        document: ReadLaterCore.Document, row: ReadingPosition, startWord: Int
+    ) -> OpenNotice? {
+        guard let urlString = document.url?.absoluteString, let store else { return nil }
+        let key = ReadLaterStore.Store.resumeKey(for: document)
+        // A corrupt position row (bad UUID, undecodable) throws out of the
+        // sibling lookup itself: name it like a corrupt document instead of
+        // skipping in silence.
+        let siblings: [ReadingPosition]
+        do {
+            siblings = try store.siblingRows(url: urlString, excluding: key)
+        } catch {
+            return .readFailed
+        }
+        var failure: OpenNotice?
+        for sibling in siblings {
+            // The refetch supersede retires `row` itself: absorbing it here
+            // too would seed the new row twice (converges via the merge, but
+            // costs a second write). The other caller of `openAtPlace`
+            // passes a row whose hash already equals the new key, so it is
+            // never a sibling and the skip never fires there.
+            guard sibling.contentHash != row.contentHash else { continue }
+            // A corrupt plan decodes to a throw, not a nil: never absorb it
+            // (its history is not known-gone), and name the failure instead
+            // of healing past it.
+            let siblingDoc: ReadLaterCore.Document?
             do {
-                siblings = try store.siblingRows(url: urlString, excluding: key)
+                siblingDoc = try store.document(id: sibling.documentID)
             } catch {
-                // The reader is open (open() already ran): the sheet line
-                // is invisible until it closes, so name it on both surfaces
-                // like the refetch supersede failure below. Failures outrank
-                // the informational rewrite note but the first one wins.
-                if outcome.error == nil {
-                    outcome.error = .readFailed
-                }
-                if outcome.notice == nil || outcome.notice == .articleUpdated {
-                    outcome.notice = .readFailed
-                }
-                return outcome
+                if failure == nil { failure = .readFailed }
+                continue
             }
-            var absorbed = false
-            for sibling in siblings {
-                // The refetch supersede below retires `row` itself: absorbing
-                // it here too would seed the new row twice (converges via the
-                // merge, but costs a second write). The only other caller of
-                // `openAtPlace` passes a row whose hash already equals the new
-                // key, so it is never a sibling and the skip never fires
-                // there.
-                guard sibling.contentHash != row.contentHash else { continue }
-                // A corrupt plan decodes to a throw, not a nil: never
-                // absorb it (its history is not known-gone), and name
-                // the failure instead of healing past it.
-                let siblingDoc: ReadLaterCore.Document?
-                do {
-                    siblingDoc = try store.document(id: sibling.documentID)
-                } catch {
-                    if outcome.error == nil {
-                        outcome.error = .readFailed
-                    }
-                    if outcome.notice == nil || outcome.notice == .articleUpdated {
-                        outcome.notice = .readFailed
-                    }
-                    continue
-                }
-                guard siblingDoc == nil else { continue }
-                do {
-                    try store.supersedeOnRefetch(
-                        oldRow: sibling, newDocument: document, startWord: start)
-                    absorbed = true
-                } catch {
-                    // A real write failure (not a missing row): the stale
-                    // duplicate stays until the next open heals it. Name it
-                    // on both surfaces; other siblings may still absorb.
-                    if outcome.error == nil {
-                        outcome.error = .refreshFailed
-                    }
-                    if outcome.notice == nil || outcome.notice == .articleUpdated {
-                        outcome.notice = .refreshFailed
-                    }
-                    continue
-                }
-            }
-            if absorbed {
-                let library = librarySnapshot()
-                outcome.library = library
-                if outcome.error == nil {
-                    outcome.error = library.error
-                }
+            guard siblingDoc == nil else { continue }
+            do {
+                try store.supersedeOnRefetch(
+                    oldRow: sibling, newDocument: document, startWord: startWord)
+            } catch {
+                // A real write failure (not a missing row): the stale
+                // duplicate stays until the next open heals it. Other
+                // siblings may still absorb.
+                if failure == nil { failure = .refreshFailed }
+                continue
             }
         }
-        return outcome
+        return failure
     }
 
     private func refetchAndOpen(
@@ -451,59 +500,52 @@ final class DocumentController {
                 return failed(.reported(error.message))
             case .success(let document):
                 var outcome = openAtPlace(document, row: row, page: page, current: current)
+                // The open bumped the sequence; the retire below names it so
+                // a newer open drops the late report.
+                let sequence = openSequence
                 // Changed bytes mint a new id and hash: retire the old row
-                // so the library keeps one row per article. Runs on main
-                // (dbQueue.write blocks the caller): accepted under the same
-                // M8 exception as the deletes — one rare user-initiated
-                // write per refetch, and the rows must retire together.
-                // The seeded row carries the old link; a rescue still in
-                // flight retargets to the new row below. Refresh after: the
-                // seed replaced the row `open()` already listed.
+                // so the library keeps one row per article. Enqueued behind
+                // the open's save on the writer queue, so the transaction
+                // sees the new row and the caller never waits for either
+                // write. The seeded row carries the old link; a rescue still
+                // in flight retargets below.
                 var clearHash = row.contentHash
                 var clearDoc = row.documentID
                 if ReadLaterStore.Store.resumeKey(for: document) != row.contentHash {
-                    guard let store else {
+                    guard let recorder else {
                         // First failure wins, like every other sheet message.
                         if outcome.error == nil {
                             outcome.error = .noStore
                         }
                         return outcome
                     }
-                    do {
-                        try store.supersedeOnRefetch(
-                            oldRow: row, newDocument: document, startWord: outcome.startWord ?? 0)
-                    } catch {
-                        // The session already holds the new bytes, but the
-                        // transaction rolled back: no row seeded, old row
-                        // intact with its bytes already gone (that is why
-                        // this refetched). The next tick seeds the new row;
-                        // the next open heals either way: the new row
-                        // absorbs its document-less sibling, the old row
-                        // refetches and retires again (see `openAtPlace`).
-                        // Name it where it is seen — the reader is open —
-                        // and list what is there. A failure outranks the
-                        // informational rewrite note; the first one wins, so
-                        // an earlier sibling-loop failure stands on both.
-                        if outcome.error == nil {
-                            outcome.error = .refreshFailed
+                    // A failed supersede rolls back: no row seeded, old row
+                    // intact with its bytes already gone (that is why this
+                    // refetched). The next tick seeds the new row; the next
+                    // open heals either way: the new row absorbs its
+                    // document-less sibling, the old row refetches and
+                    // retires again (see `openAtPlace`). Named through the
+                    // late task; the save's result keeps first place.
+                    let openLate = outcome.late
+                    let startWord = outcome.startWord ?? 0
+                    let retireLate = Task { @MainActor [weak self] in
+                        let retired = await recorder.retireOnRefetch(
+                            oldRow: row, newDocument: document, startWord: startWord)
+                        guard let self else {
+                            return OpenRowResult(
+                                documentID: document.id, notice: nil, error: nil, library: nil)
                         }
-                        if outcome.notice == nil || outcome.notice == .articleUpdated {
-                            outcome.notice = .refreshFailed
-                        }
-                        let library = librarySnapshot()
-                        outcome.library = library
-                        if outcome.error == nil {
-                            outcome.error = library.error
-                        }
-                        return outcome
+                        return self.refetchRowResult(
+                            sequence: sequence, document: document, retired: retired)
+                    }
+                    outcome.late = Task { @MainActor in
+                        let openResult = await openLate?.value
+                        let retireResult = await retireLate.value
+                        guard let openResult else { return retireResult }
+                        return Self.merge(openResult, retireResult)
                     }
                     clearHash = ReadLaterStore.Store.resumeKey(for: document)
                     clearDoc = document.id
-                    let library = librarySnapshot()
-                    outcome.library = library
-                    if outcome.error == nil {
-                        outcome.error = library.error
-                    }
                 }
                 // The canonical fallback rescued a dead pasted link: drop it
                 // from both rows so later opens fetch once, from the
@@ -524,10 +566,53 @@ final class DocumentController {
                     // open would tick it back into the position row.
                     // Retargeted above when a supersede seeded a new row.
                     recorder?.clearRescuedLink(contentHash: clearHash, documentID: clearDoc)
+                    if clearHash != row.contentHash {
+                        // The supersede above may fail and leave the old row
+                        // holding the dead link. Clearing it too costs one
+                        // no-op write on success (the row is gone) and saves
+                        // the extra fetch on failure.
+                        recorder?.clearRescuedLink(
+                            contentHash: row.contentHash, documentID: row.documentID)
+                    }
                 }
                 return outcome
             }
         }
+    }
+
+    /// The refetch retire's late result. The session already holds the new
+    /// bytes: a failed retire is the stale row, not the article. A newer
+    /// open drops the report on the sequence check; otherwise the failure
+    /// names both surfaces and the list re-reads either way.
+    private func refetchRowResult(
+        sequence: Int, document: ReadLaterCore.Document, retired: Bool
+    ) -> OpenRowResult {
+        var result = OpenRowResult(documentID: document.id, notice: nil, error: nil, library: nil)
+        guard sequence == openSequence else { return result }
+        if !retired {
+            result.notice = .refreshFailed
+            result.error = .refreshFailed
+        }
+        result.library = librarySnapshot()
+        return result
+    }
+
+    /// First failure wins across the two late steps of a re-fetch, like the
+    /// old inline loop: the save/absorb result stands, the retire fills the
+    /// gaps. The retire's list read is the later one, so it wins whole.
+    private static func merge(_ first: OpenRowResult, _ second: OpenRowResult) -> OpenRowResult {
+        var merged = first
+        if let notice = second.notice,
+           merged.notice == nil || merged.notice == .articleUpdated {
+            merged.notice = notice
+        }
+        if merged.error == nil {
+            merged.error = second.error
+        }
+        if let library = second.library {
+            merged.library = library
+        }
+        return merged
     }
 
     // MARK: - Place
@@ -535,13 +620,16 @@ final class DocumentController {
     /// Writes the current place now. Called on pause-adjacent transitions the
     /// throttle might miss: close, background, and anywhere the app can die.
     /// The drain blocks the caller (main on close/background): accepted,
-    /// because losing the place outranks the stall, and the queue holds at
-    /// most a few lightweight writes.
-    func flushPosition(session: ReaderSession?) {
+    /// because losing the place outranks the stall, and the record itself
+    /// sits behind the open's save on one queue, so the saved place always
+    /// names an existing document row. `wait: false` is for `open`, which
+    /// needs the order, not the durability: a drain there would wait for the
+    /// previous open's save on main.
+    func flushPosition(session: ReaderSession?, wait: Bool = true) {
         guard let session, let recorder, session.progress.totalWords > 0 else { return }
         recorder.record(
             document: session.document, wordIndex: session.progress.wordIndex, source: "flush")
-        recorder.wait()
+        if wait { recorder.wait() }
     }
 
     private func recordPosition(session: ReaderSession, index: Int, source: String) {
@@ -552,12 +640,14 @@ final class DocumentController {
     private func noOpen() -> OpenOutcome {
         OpenOutcome(
             session: nil, startWord: nil, source: .library,
-            notice: nil, error: nil, library: LibraryUpdate(rows: nil, error: nil))
+            notice: nil, error: nil, library: LibraryUpdate(rows: nil, error: nil),
+            late: nil)
     }
 
     private func failed(_ error: LibraryActionError) -> OpenOutcome {
         OpenOutcome(
             session: nil, startWord: nil, source: .library,
-            notice: nil, error: error, library: LibraryUpdate(rows: nil, error: nil))
+            notice: nil, error: error, library: LibraryUpdate(rows: nil, error: nil),
+            late: nil)
     }
 }

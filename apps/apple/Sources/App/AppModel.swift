@@ -110,6 +110,24 @@ final class AppModel {
 
     // MARK: - Applying outcomes
 
+    /// Applies what landed after an open returned: the save's notice, the
+    /// absorb's failure and the list read that ran after the row existed.
+    /// Only the document still open may take it — a reader that closed, or
+    /// a newer open, keeps its own line.
+    private func openRowLanded(_ result: OpenRowResult) {
+        guard session?.document.id == result.documentID else { return }
+        if let notice = result.notice,
+           readerNotice == nil || readerNotice == LibraryCopy.articleUpdated {
+            readerNotice = Self.copy(notice)
+        }
+        if let error = result.error, libraryMessage == nil {
+            libraryMessage = Self.copy(error)
+        }
+        if let library = result.library {
+            apply(library)
+        }
+    }
+
     private func apply(_ outcome: OpenOutcome, forceError: Bool = false) {
         if let session = outcome.session {
             self.session = session
@@ -128,6 +146,17 @@ final class AppModel {
             }
         }
         apply(outcome.library)
+        // The late row work has no owner until it lands: await it here, once
+        // per open. The token check drops a result whose open was replaced
+        // while the save queue ran.
+        if let late = outcome.late {
+            let token = openToken
+            Task { @MainActor [weak self] in
+                let result = await late.value
+                guard let self, token == self.openToken else { return }
+                self.openRowLanded(result)
+            }
+        }
     }
 
     private func apply(_ update: LibraryUpdate) {
