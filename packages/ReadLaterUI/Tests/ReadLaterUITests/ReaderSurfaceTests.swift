@@ -230,6 +230,7 @@ final class ReaderSurfaceTests: XCTestCase {
 
     // MARK: - Fidelity slice: table grid
 
+    #if canImport(SwiftUI)
     private func view(for block: Block) -> BlockView {
         let plan = BlockPlan(source: "test", sourceSHA256: "00", blocks: [block])
         return BlockView(
@@ -288,6 +289,7 @@ final class ReaderSurfaceTests: XCTestCase {
         let withoutAlt = skippedBlock(id: 1, kind: .figure, text: "cap")
         XCTAssertEqual(view(for: withoutAlt).accessibleImageLabel, "Image")
     }
+    #endif
 
     // MARK: - Fidelity slice: image disk cache
 

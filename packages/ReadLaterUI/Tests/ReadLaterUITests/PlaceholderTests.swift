@@ -80,6 +80,8 @@ import Foundation
 
 // MARK: - Image loader: cache, offline retry, pixel hint
 
+#if canImport(SwiftUI)
+
 @MainActor
 private func imageCache() -> ArticleImageCache {
     let dir = FileManager.default.temporaryDirectory
@@ -146,3 +148,4 @@ private func waitForImage(_ loader: ArticleImageLoader, spins: Int = 400) async 
     #expect(loader.imageData == nil)
     #expect(loader.isLoading == false)
 }
+#endif
