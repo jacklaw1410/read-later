@@ -1,0 +1,410 @@
+name: benchmark
+
+# Report-only performance gate. Two macOS jobs measure in parallel; a short
+# Ubuntu job combines their raw telemetry so one record sees the stage and app
+# sources together (the event fingerprint is observed-source specific).
+#
+# This workflow holds no write credential. It reads the public R2 baseline with
+# curl and never updates it. The baseline writer and the accept flow land in
+# #85.
+
+on:
+  pull_request:
+    paths:
+      - "apps/apple/**"
+      - "packages/**"
+      - "contracts/**"
+      - "fixtures/**"
+      - "tools/telemetrybench/**"
+      - ".github/workflows/benchmark.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/apple/**"
+      - "packages/**"
+      - "contracts/**"
+      - "fixtures/**"
+      - "tools/telemetrybench/**"
+      - ".github/workflows/benchmark.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CORPUS: "027-hn,095-sciencedaily,004-averages,005-great-work"
+  BASELINE_URL: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev/benchmarks/v1/latest.json
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  benchmark-stages:
+    name: benchmark-stages (macos)
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build the pull-request head, not GitHub's merge commit, so the
+          # stamped GitSHA matches the SHA we key the accepted record to.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: restore SwiftPM cache
+        uses: actions/cache@v6
+        with:
+          # SwiftPM build output is cached for wall clock; `swift test` still
+          # rebuilds whatever the checkout changed. The app target is never
+          # cached and its Debug build runs every time.
+          path: |
+            ~/.swiftpm
+            ~/Library/Caches/org.swift.swiftpm
+            packages/ReadLaterUI/.build
+          key: swiftpm-stage-${{ runner.os }}-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: swiftpm-stage-${{ runner.os }}-
+      - name: record the runner image
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/stage
+          IMAGE="${ImageVersion:-unknown}"
+          if [ "$IMAGE" = "unknown" ]; then
+            echo "::error::ImageVersion is not set; cannot key the baseline"
+            exit 1
+          fi
+          OS="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          ARCH="$(uname -m)"
+          HW="$(sysctl -n hw.model)"
+          XCODE="$(xcodebuild -version | awk 'NR == 1 { print $2 }')"
+          jq -n \
+            --arg label "macos-15" \
+            --arg image "$IMAGE" \
+            --arg os "$OS" \
+            --arg arch "$ARCH" \
+            --arg hw_model "$HW" \
+            --arg xcode "$XCODE" \
+            '{label: $label, image: $image, os: $os, arch: $arch,
+              hw_model: $hw_model, xcode: $xcode}' \
+            > artifacts/stage/runner.json
+          {
+            echo "RUNNER_IMAGE=$IMAGE"
+            echo "RUNNER_OS_NAME=$OS"
+            echo "RUNNER_ARCH=$ARCH"
+            echo "HW_MODEL=$HW"
+            echo "XCODE=$XCODE"
+          } >> "$GITHUB_ENV"
+      - name: build the Release stage probe
+        run: |
+          set -euo pipefail
+          OUT="$PWD/artifacts/stage"
+          ENTRY_PROBE_OUT="$OUT" \
+          ENTRY_PROBE_FIXTURES="$PWD/fixtures/pages" \
+          ENTRY_PROBE_ONLY="$CORPUS" \
+          swift test -c release -Xswiftc -enable-testing \
+            --package-path packages/ReadLaterUI \
+            --filter EntryStageBenchmarkTests
+          test -f "$OUT/telemetry.jsonl" || {
+            echo "::error::the stage probe wrote no telemetry.jsonl"
+            exit 1
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-stage
+          path: artifacts/stage
+          if-no-files-found: ignore
+          retention-days: 14
+
+  benchmark-app:
+    name: benchmark-app (macos)
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build the pull-request head, not GitHub's merge commit, so the
+          # stamped GitSHA matches the SHA we key the accepted record to.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: restore SwiftPM cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.swiftpm
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-stage-${{ runner.os }}-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: swiftpm-stage-${{ runner.os }}-
+      - name: restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-app-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
+          restore-keys: cargo-app-${{ runner.os }}-
+      - name: record the runner image
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/app
+          IMAGE="${ImageVersion:-unknown}"
+          if [ "$IMAGE" = "unknown" ]; then
+            echo "::error::ImageVersion is not set; cannot key the baseline"
+            exit 1
+          fi
+          OS="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          ARCH="$(uname -m)"
+          HW="$(sysctl -n hw.model)"
+          XCODE="$(xcodebuild -version | awk 'NR == 1 { print $2 }')"
+          jq -n \
+            --arg label "macos-15" \
+            --arg image "$IMAGE" \
+            --arg os "$OS" \
+            --arg arch "$ARCH" \
+            --arg hw_model "$HW" \
+            --arg xcode "$XCODE" \
+            '{label: $label, image: $image, os: $os, arch: $arch,
+              hw_model: $hw_model, xcode: $xcode}' \
+            > artifacts/app/runner.json
+          {
+            echo "RUNNER_IMAGE=$IMAGE"
+            echo "RUNNER_OS_NAME=$OS"
+            echo "RUNNER_ARCH=$ARCH"
+            echo "HW_MODEL=$HW"
+            echo "XCODE=$XCODE"
+          } >> "$GITHUB_ENV"
+      - name: install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: build the Debug app
+        working-directory: apps/apple
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
+            -destination 'platform=macOS' -configuration Debug \
+            -derivedDataPath build/benchmark build \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO
+          test -d build/benchmark/Build/Products/Debug/ReadLater.app
+      - name: build the benchmark tool
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
+      - name: interaction driver, one launch
+        run: |
+          set -euo pipefail
+          APP="$PWD/apps/apple/build/benchmark/Build/Products/Debug/ReadLater.app"
+          tools/telemetrybench/target/debug/telemetrybench run \
+            --app "$APP" --mode interactions \
+            --text "$PWD/fixtures/bench/interaction.txt" \
+            --samples 20 --warmups 3 \
+            --telemetry "$PWD/artifacts/app" --timeout 600
+      - name: launch samples, 12 launches
+        run: |
+          set -euo pipefail
+          APP="$PWD/apps/apple/build/benchmark/Build/Products/Debug/ReadLater.app"
+          tools/telemetrybench/target/debug/telemetrybench run \
+            --app "$APP" --mode launch \
+            --samples 10 --warmups 2 \
+            --telemetry "$PWD/artifacts/app" --timeout 30
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-app
+          path: artifacts/app
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The event fingerprint is observed-source specific, so stage-only and
+  # app-only records cannot share one baseline. This job joins both raw
+  # sources and makes the one record that `compare` judges.
+  benchmark-report:
+    name: benchmark-report (ubuntu)
+    needs: [benchmark-stages, benchmark-app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build the pull-request head, not GitHub's merge commit, so the
+          # stamped GitSHA matches the SHA we key the accepted record to.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: bench-stage
+          path: artifacts/stage
+      - uses: actions/download-artifact@v7
+        with:
+          name: bench-app
+          path: artifacts/app
+      - name: restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-report-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
+          restore-keys: cargo-report-${{ runner.os }}-
+      - name: build the benchmark tool
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
+      - name: check the two jobs used one runner image
+        run: |
+          set -euo pipefail
+          STAGE=artifacts/stage/runner.json
+          APP=artifacts/app/runner.json
+          for key in image label os arch hw_model xcode; do
+            left="$(jq -r ".$key" "$STAGE")"
+            right="$(jq -r ".$key" "$APP")"
+            if [ "$left" != "$right" ]; then
+              echo "::error::stage and app jobs disagree on runner $key: $left vs $right"
+              exit 1
+            fi
+          done
+          {
+            echo "RUNNER_IMAGE=$(jq -r .image "$STAGE")"
+            echo "RUNNER_LABEL=$(jq -r .label "$STAGE")"
+            echo "RUNNER_OS_NAME=$(jq -r .os "$STAGE")"
+            echo "RUNNER_ARCH=$(jq -r .arch "$STAGE")"
+            echo "HW_MODEL=$(jq -r .hw_model "$STAGE")"
+            echo "XCODE=$(jq -r .xcode "$STAGE")"
+          } >> "$GITHUB_ENV"
+      - name: fetch the baseline and any accepted record
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/bench
+          if curl -fsSL --retry 3 --retry-delay 2 \
+            -o artifacts/bench/latest.json "$BASELINE_URL"; then
+            echo "baseline fetched"
+          else
+            rm -f artifacts/bench/latest.json
+            echo "::notice::benchmark bootstrap: no baseline at $BASELINE_URL"
+          fi
+          ACCEPTED="${BASELINE_URL%/latest.json}/records/accepted/${HEAD_SHA}.json"
+          if curl -fsSL --retry 3 --retry-delay 2 \
+            -o artifacts/bench/accepted.json "$ACCEPTED"; then
+            echo "accepted record fetched"
+          else
+            rm -f artifacts/bench/accepted.json
+          fi
+      - name: result over both raw sources
+        run: |
+          set -euo pipefail
+          tools/telemetrybench/target/debug/telemetrybench result \
+            --probe "$PWD/artifacts/stage/telemetry.jsonl" \
+            --interactions "$PWD/artifacts/app/interactions" \
+            --launch "$PWD/artifacts/app" \
+            --runner-image "$RUNNER_IMAGE" \
+            --runner-label "$RUNNER_LABEL" \
+            --os "$RUNNER_OS_NAME" \
+            --arch "$RUNNER_ARCH" \
+            --hw-model "$HW_MODEL" \
+            --xcode "$XCODE" \
+            --head-sha "$HEAD_SHA" \
+            --corpus "$CORPUS" \
+            --stage-samples 20 --stage-warmups 2 \
+            --interaction-samples 20 --interaction-warmups 3 \
+            --launch-samples 10 --launch-warmups 2 \
+            --repo-root "$PWD" \
+            --out artifacts/bench/current.json
+      - name: compare (report-only this week)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          ARGS=(
+            compare
+            --current artifacts/bench/current.json
+            --mode gate
+            --markdown artifacts/bench/table.md
+            --result-out artifacts/bench/result.json
+          )
+          if [ -f artifacts/bench/latest.json ]; then
+            ARGS+=(--baseline artifacts/bench/latest.json)
+          fi
+          if [ -f artifacts/bench/accepted.json ]; then
+            ARGS+=(--accepted artifacts/bench/accepted.json)
+          fi
+          tools/telemetrybench/target/debug/telemetrybench "${ARGS[@]}"
+      - name: append the benchmark tables
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            if [ -f artifacts/bench/table.md ]; then
+              STATUS="unknown"
+              if [ -f artifacts/bench/result.json ]; then
+                STATUS="$(jq -r '.status' artifacts/bench/result.json)"
+              fi
+              if [ "$STATUS" = "bootstrap" ] &&
+                 [ -f artifacts/bench/current.json ]; then
+                # No baseline: show the measurements instead of an empty
+                # bootstrap row. The next main run records the baseline.
+                echo "### benchmark · stage (bootstrap, current only)"
+                echo
+                echo "| Scope | Metric | Stat | Current |"
+                echo "|---|---|---:|---:|"
+                jq -r '.metrics
+                  | to_entries[]
+                  | .key as $article
+                  | .value
+                  | to_entries[]
+                  | select((.value | type) == "object" and (.value | has("p50")))
+                  | .key as $arm
+                  | "| \($article) | \($arm) | p50 | \(.value.p50) ms |",
+                    "| \($article) | \($arm) | p95 | \(.value.p95) ms |"' \
+                  artifacts/bench/current.json
+                echo
+                echo "### benchmark · app (bootstrap, current only)"
+                echo
+                echo "| Scope | Metric | Stat | Current |"
+                echo "|---|---|---:|---:|"
+                jq -r '.interactions
+                  | to_entries[]
+                  | "| interactions | \(.key) | p50 | \(.value.p50) ms |",
+                    "| interactions | \(.key) | p95 | \(.value.p95) ms |"' \
+                  artifacts/bench/current.json
+                jq -r '.launch
+                  | to_entries[]
+                  | "| launch | \(.key) | p50 | \(.value.p50) ms |",
+                    "| launch | \(.key) | p95 | \(.value.p95) ms |"' \
+                  artifacts/bench/current.json
+              else
+                echo "### benchmark · stage"
+                echo
+                head -n 2 artifacts/bench/table.md
+                tail -n +3 artifacts/bench/table.md |
+                  awk -F'|' 'NF > 2 && $2 !~ /interactions/ && $2 !~ /launch/'
+                echo
+                echo "### benchmark · app"
+                echo
+                head -n 2 artifacts/bench/table.md
+                tail -n +3 artifacts/bench/table.md |
+                  awk -F'|' 'NF > 2 && ($2 ~ /interactions/ || $2 ~ /launch/)'
+              fi
+              echo
+              sed -n '/^\*\*Status/,$p' artifacts/bench/table.md
+            else
+              echo "### benchmark"
+              echo
+              echo "_No table: the measurement or result step failed._"
+            fi
+            echo
+            echo "Report-only: a \`fail\` row is data, not a red build."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-result
+          path: artifacts/bench
+          if-no-files-found: ignore
+          retention-days: 14

@@ -115,6 +115,27 @@ Fingerprints:
   must gate all suites. A split stage/app workflow needs a combine step that
   passes the downloaded telemetry to one `result` call.
 
+## CI
+
+`.github/workflows/benchmark.yml` measures in two parallel `macos-15` jobs. Each
+job uploads its raw telemetry and a `runner.json`, and never compares on its own.
+A short Ubuntu job downloads both, checks that the runner metadata agrees, and
+runs one `result` over the stage file, `interactions/` and the launch directories.
+That single record is what `compare` judges. The split exists for wall clock; the
+combine exists because the event fingerprint is observed-source specific.
+
+The stage job caches SwiftPM output so a repeat run does not recompile the whole
+package graph; `swift test` still rebuilds what the checkout changed. The app is
+never cached, and its Debug build runs every time.
+
+On `bootstrap` the summary lists the current stage and app measurements with no
+baseline columns, so a first run is readable instead of showing one empty
+bootstrap row. `compare` is `continue-on-error` for the report-only week: a
+`fail` row appears in the step summary but does not turn the job red. The
+workflow has no write credential. It reads `benchmarks/v1/latest.json` and
+`records/accepted/<head-sha>.json` from the public bucket with `curl`, and a 404
+is a normal `bootstrap`, not an error.
+
 ## Statistics
 
 - Nearest-rank percentiles: p95 is the value at `ceil(0.95 * n) - 1`.
