@@ -27,4 +27,30 @@ final class EntryTests: XCTestCase {
         XCTAssertEqual(JourneySteps.displayed(title), "The Quiet Power of Slow Reading")
         Artefacts.capture(app, name: "ios-article", in: self)
     }
+
+    /// Scenario: Leaving at once still keeps the article
+    ///   Given the entry screen is showing
+    ///   When I open the sample article
+    ///   And I go back before playing a word
+    ///   Then the library lists it
+    ///
+    /// The save runs on the writer queue, so the open returns before the row
+    /// lands. The row must still be there when the reader is left at once.
+    func test_immediateBackStillListsTheArticle() {
+        let app = AppLauncher.launch()
+
+        JourneySteps.openSample(app)
+        JourneySteps.tap(app, app.buttons[AccessibilityID.readerBack])
+        XCTAssertTrue(
+            app.buttons[AccessibilityID.entryOpen].waitForExistence(timeout: Waits.screen),
+            "exit did not return to entry"
+        )
+
+        JourneySteps.tap(app, app.buttons[AccessibilityID.entryLibrary])
+        let row = JourneySteps.texts(app, id: ArticleLibrary.title)
+        XCTAssertTrue(
+            row.waitForExistence(timeout: Waits.state),
+            "an immediate back lost the library row"
+        )
+    }
 }

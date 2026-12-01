@@ -47,6 +47,44 @@ struct SyncOplogTests {
         #expect(Set(seqs).count == 4)
     }
 
+    @Test("The document.save payload matches the stored plan and omits nil URLs")
+    func documentSavePayloadSplicesThePlan() throws {
+        let (store, dir) = try makeTemporaryStore()
+        defer { removeTemporaryStore(at: dir) }
+
+        var document = makeSampleDocument()
+        document.originalURL = URL(string: "https://example.com/a?ref=paste")
+        try store.save(document: document)
+
+        let entry = try #require(try store.syncOplog.entries().first)
+        #expect(entry.op == "document.save")
+        // The payload still decodes as the full Document the log documents.
+        let decoded = try JSONDecoder().decode(
+            ReadLaterCore.Document.self, from: Data(entry.payload.utf8))
+        #expect(decoded == document)
+        // Both sinks use the same bytes, so the stored plan cannot drift
+        // from the payload's. Compare against the stored column, not a fresh
+        // encode: `JSONEncoder` does not promise key order between encodes.
+        let planJSON: String = try store.dbQueue.read { db in
+            let value = try String.fetchOne(
+                db, sql: "SELECT plan_json FROM document WHERE id = ?",
+                arguments: [document.id.uuidString])
+            return try #require(value)
+        }
+        #expect(entry.payload.contains(planJSON))
+        #expect(try store.document(id: document.id) == document)
+
+        // Pasted text has no URL. The synthesized encoding omits the key;
+        // the splice must too, or a peer reads `null` as "clear the link".
+        let pasted = Document(url: nil, title: "Pasted", plan: makeSamplePlan())
+        try store.save(document: pasted)
+        let pastedEntry = try #require(try store.syncOplog.entries().last)
+        #expect(!pastedEntry.payload.contains(#""url""#))
+        #expect(!pastedEntry.payload.contains(#""originalURL""#))
+        #expect(try JSONDecoder().decode(
+            ReadLaterCore.Document.self, from: Data(pastedEntry.payload.utf8)) == pasted)
+    }
+
     @Test("Entries page after a cursor with a limit")
     func entriesPageAfterCursor() throws {
         let (store, dir) = try makeTemporaryStore()
