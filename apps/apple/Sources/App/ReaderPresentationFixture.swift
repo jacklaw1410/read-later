@@ -20,6 +20,24 @@ enum ReaderPresentationFixture {
     static let figureAlt = "Loss curves over three seeds"
     static let figureCaption = "Figure 1 — Training loss falls fast, then levels off."
     static let tableCaption = "Table 1 — Validation metrics, three seeds."
+    /// One linked word that hits the installed pack and one that misses,
+    /// so the lookup card's link chip can be exercised in both states.
+    static let linkText = "susurrus\nzxqv"
+    private static let linkWords = ["susurrus", "zxqv"]
+    /// UTF-16 ranges for the two link runs. The plan counts offsets in
+    /// UTF-16, matching the extractor's marks.
+    private static var linkMarks: [InlineMark] {
+        linkWords.compactMap { word in
+            guard let range = linkText.range(of: word) else { return nil }
+            let offset = linkText.utf16.distance(from: linkText.utf16.startIndex, to: range.lowerBound)
+            return InlineMark(
+                kind: .link,
+                offset: offset,
+                length: word.utf16.count,
+                href: "https://example.com/glossary/\(word)"
+            )
+        }
+    }
 
     /// A real image for the fixture. The journey runs offline, so the
     /// screenshot evidence would otherwise show only the placeholder. Draw
@@ -96,6 +114,14 @@ enum ReaderPresentationFixture {
                 confidence: 0.98,
                 reason: "fixture: closing note continued",
                 text: "The closing lines give the scroll enough room to separate the figure, the shells and the tracking pixel into their own frames. Nothing here is spoken twice, and no block asks for a network fetch beyond the one figure already loaded."
+            ),
+            Block(
+                id: 10,
+                kind: .prose,
+                confidence: 0.98,
+                reason: "fixture: linked words",
+                text: linkText,
+                marks: linkMarks
             ),
         ]
         let plan = SpokenPlanBuilder.build(

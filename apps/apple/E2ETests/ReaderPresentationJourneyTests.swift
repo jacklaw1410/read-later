@@ -272,9 +272,55 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let shell = JourneySteps.texts(app, id: "PULL QUOTE · SKIPPED BY AUDIO")
         XCTAssertFalse(shell.exists, "pull quote renders the skip shell; it reads where it stands")
 
-        // A tap on the pull-quote words opens a card (lookup-first, like
-        // prose), proving the position is live rather than inert.
+        // The quote sits below the fold, so the capture must scroll to the
+        // quote text itself. A top-of-article frame proves nothing.
+        let quote = blockText(containing: "refuse the attention economy", in: app)
+        scrollIntoView(app, element: quote)
+        XCTAssertTrue(quote.exists && quote.isHittable, "the pull quote never surfaced")
         Artefacts.capture(app, name: "ios-pullquote-read", in: self)
+    }
+
+    // MARK: - Lookup card for a linked word
+
+    func test_linkedWordLookupShowsOpenLinkChip() throws {
+        #if os(macOS)
+        throw XCTSkip("tap-to-lookup gesture delivery is unreliable under XCUI on macOS; tracked separately")
+        #endif
+        let app = AppLauncher.launch(extraArguments: [fixtureArgument])
+        openFixture(app)
+
+        // The fixture's last block is one linked word per line: susurrus on
+        // line one, zxqv on line two. That makes the tap point deterministic:
+        // line one sits at 25% of the block height, line two at 75%.
+        let block = blockText(containing: "zxqv", in: app)
+        scrollIntoView(app, element: block)
+        XCTAssertTrue(block.exists && block.isHittable, "the link paragraph never surfaced")
+
+        let hitCard = app.otherElements[AccessibilityID.lookupCard]
+        let missCard = app.otherElements[AccessibilityID.missCard]
+        let word = JourneySteps.texts(app, id: AccessibilityID.lookupWord)
+        let missWord = JourneySteps.texts(app, id: AccessibilityID.missWord)
+
+        block.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
+        XCTAssertTrue(hitCard.waitForExistence(timeout: Waits.state), "the linked hit word opened no card")
+        XCTAssertEqual(JourneySteps.displayed(word), "susurrus")
+        XCTAssertTrue(
+            app.buttons[AccessibilityID.lookupOpenLink].waitForExistence(timeout: Waits.state),
+            "the hit card for a linked word has no open-link chip"
+        )
+        Artefacts.capture(app, name: "ios-lookup-link-hit", in: self)
+
+        JourneySteps.tap(app, app.buttons.matching(NSPredicate(format: "label == %@", "Close")).firstMatch)
+        XCTAssertTrue(hitCard.waitForNonExistence(timeout: Waits.state), "the hit card did not close")
+
+        block.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75)).tap()
+        XCTAssertTrue(missCard.waitForExistence(timeout: Waits.state), "the linked miss word opened no card")
+        XCTAssertEqual(JourneySteps.displayed(missWord), "zxqv")
+        XCTAssertTrue(
+            app.buttons[AccessibilityID.lookupOpenLink].waitForExistence(timeout: Waits.state),
+            "the miss card for a linked word has no open-link chip"
+        )
+        Artefacts.capture(app, name: "ios-lookup-link-miss", in: self)
     }
 
     // MARK: - Physical-device leg (open by design)
@@ -302,6 +348,18 @@ final class ReaderPresentationJourneyTests: XCTestCase {
     /// texts, so a typed query would miss them.
     private func any(_ app: XCUIApplication, id: String) -> XCUIElement {
         app.descendants(matching: .any)[id]
+    }
+
+    /// One body block whose text contains the needle. The body blocks are
+    /// platform text views, so the query targets that type: the scrolling
+    /// wash is a scroll view and can carry the same words in its own label.
+    private func blockText(containing needle: String, in app: XCUIApplication) -> XCUIElement {
+        app.textViews
+            .matching(NSPredicate(
+                format: "value CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                needle, needle
+            ))
+            .firstMatch
     }
 
     /// One skip shell by its accessibility label.

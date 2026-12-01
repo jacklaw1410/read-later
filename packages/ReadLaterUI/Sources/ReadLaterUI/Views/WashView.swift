@@ -965,7 +965,10 @@ struct _WashableTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context _: Context) -> CGSize? {
         let width = proposal.width ?? Theme.maxLineWidth
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: max(ceil(size.height), 24))
+        // The intrinsic height is the laid-out text. No artificial floor:
+        // a small-text row must not carry slack below the glyphs, or the
+        // text sits high inside its row (table cells).
+        return CGSize(width: width, height: ceil(size.height))
     }
 
     @MainActor
