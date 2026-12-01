@@ -3,7 +3,7 @@ import XCTest
 
 /// Feature: Fidelity — reader presentation.
 ///
-/// Amends the reading journeys for the revamped inline blocks: table
+/// Extends the reading journeys for the revamped inline blocks: table
 /// captions below the scrollable grid, alt-named figure placeholders, the
 /// fixed-height enlarge dialog, calm sentence-case skip shells, and an
 /// inert tracking pixel. No earlier E2E suite opened a table, figure or
@@ -65,9 +65,12 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         scrollIntoView(app, element: placeholder)
         XCTAssertTrue(placeholder.exists, "the figure placeholder button did not appear")
         XCTAssertEqual(placeholder.label, enlargeLabel, "placeholder does not name the alt text")
-        // Centre the figure away from the table so the screenshot shows the
-        // loaded bitmap, its caption and the zoom badge on their own.
-        app.scrollViews[AccessibilityID.readerWash].swipeUp()
+        // Nudge the page enough to show the whole loaded figure and caption
+        // without throwing the figure off the top of the viewport.
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        let dragStart = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        let dragEnd = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        dragStart.press(forDuration: 0.05, thenDragTo: dragEnd)
         Artefacts.capture(app, name: "ios-reader-presentation-figure", in: self)
 
         let shells = app.descendants(matching: .any).matching(identifier: AccessibilityID.skipShell)
@@ -102,6 +105,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         // Back to the top: the fixture opens at the top, but a relaunch
         // restore could leave the offset elsewhere.
         for _ in 0..<5 { wash.swipeDown() }
+        Artefacts.capture(app, name: "ios-reader-presentation-document-order", in: self)
 
         // First-hittable sweep: paging down must surface the blocks in
         // fixture document order: table grid, caption, figure, code,
@@ -124,7 +128,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         }
         XCTAssertFalse(firstSeen.contains(-1), "not every block surfaced: \(firstSeen)")
         XCTAssertEqual(firstSeen, firstSeen.sorted(), "blocks surface out of document order: \(firstSeen)")
-        Artefacts.capture(app, name: "ios-reader-presentation-document-order", in: self)
     }
 
     // MARK: - Enlarge dialog: zoom controls and dismiss

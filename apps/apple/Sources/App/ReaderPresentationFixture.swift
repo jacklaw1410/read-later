@@ -87,6 +87,20 @@ enum ReaderPresentationFixture {
                 alt: "Tracking pixel",
                 pixelHint: PixelHint(width: 1, height: 1)
             ),
+            Block(
+                id: 8,
+                kind: .prose,
+                confidence: 0.98,
+                reason: "fixture: closing note",
+                text: "End of the fixture. The tracking pixel above leaves no mark and cannot be enlarged. A real article often ends with a beacon like this one, placed after the last paragraph so the page can count a read without showing anything."
+            ),
+            Block(
+                id: 9,
+                kind: .prose,
+                confidence: 0.98,
+                reason: "fixture: closing note continued",
+                text: "The closing lines give the scroll enough room to separate the figure, the shells and the tracking pixel into their own frames. Nothing here is spoken twice, and no block asks for a network fetch beyond the one figure already loaded."
+            ),
         ]
         let plan = SpokenPlanBuilder.build(
             blocks: blocks,
