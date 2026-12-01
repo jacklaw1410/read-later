@@ -77,3 +77,72 @@ import Foundation
         ) == true
     )
 }
+
+// MARK: - Image loader: cache, offline retry, pixel hint
+
+@MainActor
+private func imageCache() -> ArticleImageCache {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    return ArticleImageCache(directory: dir, ttl: 60)
+}
+
+@MainActor
+private func waitForImage(_ loader: ArticleImageLoader, spins: Int = 400) async {
+    for _ in 0..<spins {
+        if loader.imageData != nil || !loader.isLoading { return }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+@MainActor
+@Test func loaderServesCacheWithoutNetwork() async throws {
+    let cache = imageCache()
+    let url = "https://example.com/cached.jpg"
+    try cache.store(Data([1, 2, 3]), for: url)
+    let loader = ArticleImageLoader(cache: cache, fetch: { _ in
+        throw URLError(.badServerResponse)
+    })
+
+    loader.load(url: url, alt: nil)
+    await waitForImage(loader)
+
+    #expect(loader.imageData == Data([1, 2, 3]))
+    #expect(loader.isLoading == false)
+}
+
+@MainActor
+@Test func loaderRetriesAfterOfflineFailureAndServesCache() async throws {
+    let cache = imageCache()
+    let url = "https://example.com/offline.jpg"
+    let loader = ArticleImageLoader(cache: cache, fetch: { _ in
+        throw URLError(.notConnectedToInternet)
+    })
+
+    loader.load(url: url, alt: nil)
+    await waitForImage(loader)
+    #expect(loader.imageData == nil)
+
+    // The failed attempt cleared its dedup mark, so a later appearance
+    // can serve bytes cached after the network returned.
+    try cache.store(Data([7]), for: url)
+    loader.load(url: url, alt: nil)
+    await waitForImage(loader)
+    #expect(loader.imageData == Data([7]))
+}
+
+@MainActor
+@Test func loaderSkipsPixelHintWithoutFetching() async {
+    let loader = ArticleImageLoader(cache: imageCache(), fetch: { _ in
+        throw URLError(.badServerResponse)
+    })
+
+    loader.load(
+        url: "https://example.com/pixel.gif",
+        alt: "Tracking pixel",
+        pixelHint: PixelHint(width: 1, height: 1)
+    )
+
+    #expect(loader.imageData == nil)
+    #expect(loader.isLoading == false)
+}

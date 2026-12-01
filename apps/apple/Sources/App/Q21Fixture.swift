@@ -69,6 +69,16 @@ enum Q21Fixture {
                 reason: "fixture: outro",
                 text: "Read the numbers twice and the story once. The table keeps the numbers; the caption keeps the story about them."
             ),
+            Block(
+                id: 7,
+                kind: .figure,
+                confidence: 0.9,
+                reason: "fixture: tracking pixel",
+                text: "Tracking pixel caption.",
+                imageURL: "https://example.com/figures/pixel.gif",
+                alt: "Tracking pixel",
+                pixelHint: PixelHint(width: 1, height: 1)
+            ),
         ]
         let plan = SpokenPlanBuilder.build(
             blocks: blocks,

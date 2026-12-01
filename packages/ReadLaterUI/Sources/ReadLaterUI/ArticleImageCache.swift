@@ -110,10 +110,17 @@ public final class ArticleImageLoader: ObservableObject {
     @Published public private(set) var isLoading = false
 
     private let cache: ArticleImageCache
+    private let fetch: @Sendable (URL) async throws -> Data
     private var attemptedURL: String?
 
-    public init(cache: ArticleImageCache = .shared) {
+    public init(
+        cache: ArticleImageCache = .shared,
+        fetch: @escaping @Sendable (URL) async throws -> Data = { url in
+            try await URLSession.shared.data(from: url).0
+        }
+    ) {
         self.cache = cache
+        self.fetch = fetch
     }
 
     /// Fetch once for this URL. Repeat calls with the same URL are no-ops;
@@ -141,7 +148,7 @@ public final class ArticleImageLoader: ObservableObject {
                 return
             }
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
+                let data = try await self.fetch(url)
                 try? await Task.detached(priority: .utility) {
                     try cache.store(data, for: urlString)
                 }.value

@@ -168,6 +168,31 @@ final class Q21RevampJourneyTests: XCTestCase {
         Artefacts.capture(app, name: "ios-q21-enlarge-dismissed", in: self)
     }
 
+    // MARK: - Pixel hint: no fetch, no enlarge
+
+    func test_pixelHintFigureStaysInert() throws {
+        #if os(macOS)
+        throw XCTSkip("Q21 revamp journeys run on the iOS simulator; macOS tracked separately")
+        #endif
+        let app = AppLauncher.launch(extraArguments: ["--debug.q21fixture"])
+        assertFixtureOpen(app)
+
+        // The normal figure is the only enlarge button. The 1x1 tracking
+        // figure renders its calm placeholder and offers no zoom.
+        let pixel = app.descendants(matching: .any)["Tracking pixel"]
+        scrollIntoView(app, element: pixel)
+        XCTAssertTrue(pixel.exists, "the pixel-hint figure did not render")
+        XCTAssertEqual(
+            app.buttons.matching(identifier: AccessibilityID.figurePlaceholder).count,
+            1,
+            "the pixel-hint figure offered an enlarge button"
+        )
+        XCTAssertFalse(
+            app.buttons["Enlarge image: Tracking pixel"].exists,
+            "the pixel-hint figure carries the enlarge label"
+        )
+    }
+
     // MARK: - Physical-device leg (open by design)
 
     func test_trueVoiceOverRotorOrderNeedsPhysicalDevice() throws {
