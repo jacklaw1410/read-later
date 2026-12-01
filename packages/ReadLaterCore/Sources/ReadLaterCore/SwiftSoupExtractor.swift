@@ -815,7 +815,7 @@ private struct BlockWalker {
     }
 
     /// Advisory pixel observations for one `img` (`spec/fidelity-rebuild.md`
-    /// §4, additive for Q21/session use). Records `width`/`height` when
+    /// §4, additive for reader-presentation use). Records `width`/`height` when
     /// numeric, `aria-hidden`, and `hidden`/hidden-CSS markers. Nil when
     /// nothing was observed. Never a verdict: the renderer still decides.
     static func pixelHint(of img: Element) -> PixelHint? {

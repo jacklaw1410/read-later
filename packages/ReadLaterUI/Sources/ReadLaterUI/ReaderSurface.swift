@@ -25,7 +25,7 @@ public enum WordEmphasis: Sendable, Hashable {
 
 public extension BlockKind {
     /// The label on a reduced-ink block. Nil when the block speaks.
-    /// Sentence case, never shouted: the Q21 revamp retired the all-caps
+    /// Sentence case, never shouted: the reader presentation revamp retired the all-caps
     /// chip, so this string doubles as the shell's accessibility label —
     /// the mute badge on the hairline carries the skip visually.
     var skipChipLabel: String? {
@@ -110,7 +110,7 @@ public extension Document {
     }
 }
 
-// MARK: - Q21 figure and table helpers (prototype V4, shell L)
+// MARK: - reader presentation figure and table helpers (prototype V4, shell L)
 
 /// Accessibility label for a tappable figure placeholder. Names the enlarge
 /// action and the alt text, so the zoom affordance survives VoiceOver.

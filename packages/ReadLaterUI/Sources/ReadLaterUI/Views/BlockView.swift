@@ -178,7 +178,7 @@ public struct BlockView: View {
         // is on a 430 pt window. Line breaks inside a string are visible; a
         // line that is silently cut is not.
         //
-        // Q21 session input: the label order (figcaption, then aria-label,
+        // reader presentation: label order: the label order (figcaption, then aria-label,
         // then language class like "language-python" → "Python code", else
         // the fallback "code block") is extractor business — no `Block`
         // field carries the caption source today.
@@ -238,8 +238,7 @@ public struct BlockView: View {
     }
 
     private func gridBody(rows: [[String]]) -> some View {
-        // Wide tables scroll INSIDE the reader, never enlarge (Q21: tables
-        // scroll, never enlarge). Cells keep a floor width so a wide grid
+        // Wide tables scroll INSIDE the reader, never enlarge (tables scroll, never enlarge). Cells keep a floor width so a wide grid
         // overflows into the scroll view instead of crushing. The scroll
         // view bleeds to the screen edges (negative gutter padding, content
         // padding restored inside) and a trailing gradient hints at more.
@@ -319,7 +318,7 @@ public struct BlockView: View {
     }
 
     private var embedBody: some View {
-        // Q21 keeps the calm type; the open-original action appears only
+        // reader presentation keeps the calm type; the open-original action appears only
         // once the extractor supplies an embed target URL through
         // `onOpenOriginal` — no seam today.
         VStack(alignment: .leading, spacing: 8) {
@@ -384,7 +383,7 @@ public struct BlockView: View {
     /// reads the block text; this only names the box to accessibility.
     ///
     /// Public for the unit tests: the alt-to-label contract is the whole
-    /// placeholder naming rule until the Q21 visual revamp.
+    /// placeholder naming rule until the reader presentation revamp.
     public var accessibleImageLabel: String {
         guard let alt = block.alt, !alt.isEmpty else { return "Image" }
         return alt

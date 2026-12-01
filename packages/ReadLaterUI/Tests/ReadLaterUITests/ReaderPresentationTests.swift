@@ -3,11 +3,11 @@ import ReadLaterUI
 import XCTest
 import Foundation
 
-/// Q21 revamp: shell L, V4 tables, V4 figures. Pure contracts only — view
+/// reader presentation revamp: shell L, V4 tables, V4 figures. Pure contracts only — view
 /// structure (shell-L badge on the hairline, caption below the table grid,
 /// fixed-height enlarge dialog with zoom controls) is verified by inspection
 /// and by the `swift test` compile; VoiceOver order needs a device pass.
-final class Q21RevampTests: XCTestCase {
+final class ReaderPresentationTests: XCTestCase {
     // MARK: - Sentence case: no all-caps skip text anywhere
 
     func testEverySkipLabelIsSentenceCase() {

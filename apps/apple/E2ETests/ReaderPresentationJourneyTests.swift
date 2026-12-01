@@ -1,20 +1,27 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Fidelity — Q21 revamp (shell L, V4 tables, V4 figure enlarge).
+/// Feature: Fidelity — reader presentation.
 ///
-/// Runs against the DEBUG-only `--debug.q21fixture` article: one figure with
-/// alt text, one wide table with a caption, one code block and one formula.
-/// The demo article carries no figure alt and no table caption, so these
-/// assertions cannot run against it.
+/// Amends the reading journeys for the revamped inline blocks: table
+/// captions below the scrollable grid, alt-named figure placeholders, the
+/// fixed-height enlarge dialog, calm sentence-case skip shells, and an
+/// inert tracking pixel. No earlier E2E suite opened a table, figure or
+/// skip shell, so these cases extend the reading coverage rather than
+/// duplicate it.
+///
+/// Runs against the DEBUG-only `--debug.reader-presentation-fixture`
+/// article: one figure with alt text, one wide table with a caption, one
+/// code block and one formula. The demo article carries no figure alt and
+/// no table caption, so these assertions cannot run against it.
 ///
 /// Simulator proxies only: XCUI verifies frames, labels and control state.
 /// True VoiceOver rotor order needs a physical iPhone; that leg is marked
 /// below and stays open in STATUS.
-final class Q21RevampJourneyTests: XCTestCase {
-    // Mirrors `Q21Fixture` in the app target (the UITest bundle cannot see
+final class ReaderPresentationJourneyTests: XCTestCase {
+    // Mirrors `ReaderPresentationFixture` in the app target (the UITest bundle cannot see
     // app-target types). Change both together.
-    private let fixtureTitle = "Q21 Revamp Fixture"
+    private let fixtureTitle = "Reader Presentation Fixture"
     private let figureAlt = "Loss curves over three seeds"
     private let tableCaptionText = "Table 1 — Validation metrics, three seeds."
     private let enlargeLabel = "Enlarge image: Loss curves over three seeds"
@@ -25,9 +32,9 @@ final class Q21RevampJourneyTests: XCTestCase {
 
     func test_tableCaptionSitsBelowGridOutsideScrollView() throws {
         #if os(macOS)
-        throw XCTSkip("Q21 revamp journeys run on the iOS simulator; macOS tracked separately")
+        throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.q21fixture"])
+        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
         assertFixtureOpen(app)
 
         let grid = app.scrollViews[AccessibilityID.tableScroll]
@@ -42,21 +49,26 @@ final class Q21RevampJourneyTests: XCTestCase {
         )
         let captionInsideGrid = grid.descendants(matching: .any)[AccessibilityID.tableCaption]
         XCTAssertFalse(captionInsideGrid.exists, "the caption lives inside the scroll view")
+        Artefacts.capture(app, name: "ios-reader-presentation-table", in: self)
     }
 
     // MARK: - VoiceOver/read-order labels
 
     func test_skipShellsAndPlaceholderExposeSentenceCaseLabels() throws {
         #if os(macOS)
-        throw XCTSkip("Q21 revamp journeys run on the iOS simulator; macOS tracked separately")
+        throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.q21fixture"])
+        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
         assertFixtureOpen(app)
 
         let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
         scrollIntoView(app, element: placeholder)
         XCTAssertTrue(placeholder.exists, "the figure placeholder button did not appear")
         XCTAssertEqual(placeholder.label, enlargeLabel, "placeholder does not name the alt text")
+        // Centre the figure away from the table so the screenshot shows the
+        // loaded bitmap, its caption and the zoom badge on their own.
+        app.scrollViews[AccessibilityID.readerWash].swipeUp()
+        Artefacts.capture(app, name: "ios-reader-presentation-figure", in: self)
 
         let shells = app.descendants(matching: .any).matching(identifier: AccessibilityID.skipShell)
         XCTAssertGreaterThanOrEqual(shells.count, 2, "expected at least the code and formula shells")
@@ -74,13 +86,15 @@ final class Q21RevampJourneyTests: XCTestCase {
                 "shell is not sentence case: \(label)"
             )
         }
+        scrollIntoView(app, element: shell(app, label: formulaShellLabel))
+        Artefacts.capture(app, name: "ios-reader-presentation-shells", in: self)
     }
 
     func test_documentOrderMatchesVisualOrder() throws {
         #if os(macOS)
-        throw XCTSkip("Q21 revamp journeys run on the iOS simulator; macOS tracked separately")
+        throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.q21fixture"])
+        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
         assertFixtureOpen(app)
 
         let wash = app.scrollViews[AccessibilityID.readerWash]
@@ -110,15 +124,16 @@ final class Q21RevampJourneyTests: XCTestCase {
         }
         XCTAssertFalse(firstSeen.contains(-1), "not every block surfaced: \(firstSeen)")
         XCTAssertEqual(firstSeen, firstSeen.sorted(), "blocks surface out of document order: \(firstSeen)")
+        Artefacts.capture(app, name: "ios-reader-presentation-document-order", in: self)
     }
 
     // MARK: - Enlarge dialog: zoom controls and dismiss
 
     func test_enlargeDialogZoomAndClose() throws {
         #if os(macOS)
-        throw XCTSkip("Q21 revamp journeys run on the iOS simulator; macOS tracked separately")
+        throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.q21fixture"])
+        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
         assertFixtureOpen(app)
 
         let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
@@ -142,6 +157,7 @@ final class Q21RevampJourneyTests: XCTestCase {
         XCTAssertEqual(zoomOut.label, "Zoom out")
         XCTAssertEqual(close.label, "Close")
         XCTAssertFalse(zoomOut.isEnabled, "zoom-out starts enabled at minimum zoom")
+        Artefacts.capture(app, name: "ios-reader-presentation-enlarge", in: self)
 
         JourneySteps.tap(app, zoomIn)
         XCTAssertTrue(
@@ -165,16 +181,16 @@ final class Q21RevampJourneyTests: XCTestCase {
             abs(caption.frame.minY - captionBefore.minY), 40,
             "scroll position moved on dismiss (was \(captionBefore.minY), now \(caption.frame.minY))"
         )
-        Artefacts.capture(app, name: "ios-q21-enlarge-dismissed", in: self)
+        Artefacts.capture(app, name: "ios-reader-presentation-enlarge-dismissed", in: self)
     }
 
     // MARK: - Pixel hint: no fetch, no enlarge
 
     func test_pixelHintFigureStaysInert() throws {
         #if os(macOS)
-        throw XCTSkip("Q21 revamp journeys run on the iOS simulator; macOS tracked separately")
+        throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.q21fixture"])
+        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
         assertFixtureOpen(app)
 
         // The normal figure is the only enlarge button. The 1x1 tracking
@@ -191,6 +207,7 @@ final class Q21RevampJourneyTests: XCTestCase {
             app.buttons["Enlarge image: Tracking pixel"].exists,
             "the pixel-hint figure carries the enlarge label"
         )
+        Artefacts.capture(app, name: "ios-reader-presentation-pixel", in: self)
     }
 
     // MARK: - Physical-device leg (open by design)
@@ -205,7 +222,7 @@ final class Q21RevampJourneyTests: XCTestCase {
     private func assertFixtureOpen(_ app: XCUIApplication) {
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
         XCTAssertTrue(title.waitForExistence(timeout: Waits.screen), "the reader did not open")
-        XCTAssertEqual(JourneySteps.displayed(title), fixtureTitle, "the Q21 fixture is not the open article")
+        XCTAssertEqual(JourneySteps.displayed(title), fixtureTitle, "the reader presentation fixture is not the open article")
     }
 
     /// Type-agnostic lookup: captions are platform text views, not static

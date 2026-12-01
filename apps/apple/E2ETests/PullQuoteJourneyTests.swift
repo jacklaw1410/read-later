@@ -1,7 +1,7 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Fidelity — pull quote reads twice (Q21 scope, spec §11)
+/// Feature: Fidelity — pull quote reads twice (spec §11)
 ///
 /// The active path is read-twice: the body position and the pull-quote
 /// position are both spoken and washed, in document order, exactly once

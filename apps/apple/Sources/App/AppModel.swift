@@ -38,8 +38,8 @@ final class AppModel {
             speedStore: speedStore, speech: Self.makeSpeech(telemetry: telemetry), store: store)
         refreshLibrary()
         #if DEBUG
-        if Q21Fixture.isRequested {
-            open(Q21Fixture.makeDocument(), source: .library)
+        if ReaderPresentationFixture.isRequested {
+            open(ReaderPresentationFixture.makeDocument(), source: .library)
         }
         #endif
     }

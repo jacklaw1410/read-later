@@ -82,7 +82,7 @@ public enum AccessibilityID {
     public static let figureEnlargeClose = "figure.enlargeClose"
     public static let embedOpen = "embed.open"
 
-    // Q21 revamp: shell-L skip shells, V4 tables, V4 figure enlarge dialog.
+    // reader presentation revamp: shell-L skip shells, V4 tables, V4 figure enlarge dialog.
     public static let skipShell = "skip.shell"
     public static let tableScroll = "table.scroll"
     public static let tableCaption = "table.caption"
