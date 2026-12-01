@@ -10,6 +10,11 @@ public struct LookupCard: View {
     private let wordIndex: Int?
     private let isCurrentWashWord: Bool
     private let onPronounce: () -> Void
+    /// The link run's URL when the tapped word sits inside one. Nil shows
+    /// no chip (plain-word tap). The extractor's `href` mark and the
+    /// session's tap path both supply it.
+    private let linkURL: URL?
+    private let onOpenLink: (() -> Void)?
     private let onClose: () -> Void
     @State private var didLogShown = false
 
@@ -20,6 +25,8 @@ public struct LookupCard: View {
         wordIndex: Int?,
         isCurrentWashWord: Bool,
         onPronounce: @escaping () -> Void,
+        linkURL: URL? = nil,
+        onOpenLink: (() -> Void)? = nil,
         onClose: @escaping () -> Void
     ) {
         self.telemetry = telemetry
@@ -28,6 +35,8 @@ public struct LookupCard: View {
         self.wordIndex = wordIndex
         self.isCurrentWashWord = isCurrentWashWord
         self.onPronounce = onPronounce
+        self.linkURL = linkURL
+        self.onOpenLink = onOpenLink
         self.onClose = onClose
     }
 
@@ -89,6 +98,11 @@ public struct LookupCard: View {
                 .font(Theme.caption())
                 .foregroundStyle(Theme.inkSecondary)
                 .padding(.top, 8)
+
+            if let linkURL, let onOpenLink {
+                LinkChip(url: linkURL, onOpen: onOpenLink)
+                    .padding(.top, 8)
+            }
 
             Button(CardCopy.close, action: onClose)
                 .buttonStyle(SecondaryActionButtonStyle())

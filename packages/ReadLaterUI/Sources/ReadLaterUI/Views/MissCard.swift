@@ -15,6 +15,10 @@ public struct MissCardView: View {
     private let wasPlayingBeforeLookup: Bool
     private let wordIndex: Int?
     private let onPronounce: () -> Void
+    /// Same link-run slot as `LookupCard`: a miss inside a link run still
+    /// offers the open. Hidden until the `href` seam lands.
+    private let linkURL: URL?
+    private let onOpenLink: (() -> Void)?
     private let onInstall: () -> Void
     private let onNotNow: () -> Void
     private let onClose: () -> Void
@@ -32,6 +36,8 @@ public struct MissCardView: View {
         wasPlayingBeforeLookup: Bool,
         wordIndex: Int?,
         onPronounce: @escaping () -> Void,
+        linkURL: URL? = nil,
+        onOpenLink: (() -> Void)? = nil,
         onInstall: @escaping () -> Void,
         onNotNow: @escaping () -> Void,
         onClose: @escaping () -> Void,
@@ -47,6 +53,8 @@ public struct MissCardView: View {
         self.wasPlayingBeforeLookup = wasPlayingBeforeLookup
         self.wordIndex = wordIndex
         self.onPronounce = onPronounce
+        self.linkURL = linkURL
+        self.onOpenLink = onOpenLink
         self.onInstall = onInstall
         self.onNotNow = onNotNow
         self.onClose = onClose
@@ -108,6 +116,11 @@ public struct MissCardView: View {
                 .font(Theme.caption())
                 .foregroundStyle(Theme.inkSecondary)
                 .padding(.vertical, 8)
+
+            if let linkURL, let onOpenLink {
+                LinkChip(url: linkURL, onOpen: onOpenLink)
+                    .padding(.top, 8)
+            }
 
             Divider()
 

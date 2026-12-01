@@ -143,6 +143,155 @@ private func longSentence(_ subject: String) -> String {
     #expect(!result.blocks.contains { $0.kind == .table })
 }
 
+// MARK: - Fidelity rebuild
+
+@Test func orderedItemsCarryOrdinalsUnorderedDoNot() throws {
+    let html = page(
+        """
+        <p>\(longSentence("The opening paragraph of the article"))</p>
+        <ol>
+        <li>\(longSentence("First the reader opens the article"))</li>
+        <li>\(longSentence("Then the voice starts at the top"))</li>
+        <li>\(longSentence("Next the wash follows each word"))</li>
+        </ol>
+        <ul>
+        <li>Calm surfaces for reading</li>
+        <li>Spoken headings for structure</li>
+        </ul>
+        <p>\(longSentence("The closing paragraph of the article"))</p>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    let ordered = result.blocks.filter { $0.ordinal != nil }
+    #expect(ordered.map(\.ordinal) == [1, 2, 3])
+    // The ordinal is voice-only: never baked into the stored text.
+    #expect(!ordered.contains { $0.text.hasPrefix("1.") || $0.text.hasPrefix("1 ") })
+    let unordered = result.blocks.filter { $0.kind == .list && $0.ordinal == nil }
+    #expect(unordered.count == 2)
+    // Spoken sentences stay exact slices; the prefix applies at utterance time.
+    let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
+    #expect(plan.validationFailures == 0)
+    let first = try #require(ordered.first)
+    #expect(SpokenPlanBuilder.ordinalPrefix(for: first) == "1. ")
+    let spokenFirst = try #require(plan.blocks.first { $0.id == first.id })
+    let sentence = try #require(spokenFirst.spoken.first)
+    #expect(SpokenPlanBuilder.utteranceText(block: spokenFirst, sentence: sentence) == "1. " + sentence.text)
+    #expect(SpokenPlanBuilder.ordinalPrefix(for: unordered[0]) == nil)
+}
+
+@Test func linkHrefStoredAndBareURLSpeaksDomain() throws {
+    let html = page(
+        """
+        <p>\(longSentence("The opening paragraph of the article")) with a <a href="https://example.com/some/path?q=1">read more</a> link.</p>
+        <p>\(longSentence("The second paragraph of the article")) see here <a href="https://example.com/x">https://example.com/x</a> end.</p>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    let linked = result.blocks.filter { !($0.urls ?? []).isEmpty }
+    #expect(linked.count == 2)
+    #expect(linked[0].urls == ["https://example.com/some/path?q=1"])
+    #expect(linked[0].text.contains("read more"))
+    let linkMark = try #require(linked[0].marks?.first { $0.kind == .link })
+    #expect(linkMark.href == "https://example.com/some/path?q=1")
+    // Bare URL: full target stored, short domain shown and spoken.
+    let bare = linked[1]
+    #expect(bare.urls == ["https://example.com/x"])
+    #expect(bare.text.contains("example.com"))
+    #expect(!bare.text.contains("https://example.com/x"))
+    let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
+    #expect(plan.validationFailures == 0)
+    #expect(!plan.blocks.flatMap(\.spoken).map(\.text).joined().contains("https://"))
+}
+
+@Test func inlineMarksCaptureEmphasisCodeSubSupAbbr() throws {
+    let html = page(
+        """
+        <p>\(longSentence("The opening paragraph of the article")) with <em>soft words</em> and <strong>loud words</strong> plus <code>let x = 1</code> and H<sub>2</sub>O, an <abbr title="False Negative Rate">FNR</abbr> term.</p>
+        <p>\(longSentence("The closing paragraph of the article"))</p>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    let marked = try #require(result.blocks.first { !($0.marks ?? []).isEmpty })
+    let kinds = Set((marked.marks ?? []).map(\.kind))
+    for kind in [MarkKind.emphasis, .strong, .code, .sub, .abbr] as [MarkKind] {
+        #expect(kinds.contains(kind))
+    }
+    let abbr = try #require(marked.marks?.first { $0.kind == .abbr })
+    #expect(abbr.title == "False Negative Rate")
+    // Every mark lands inside the text it annotates.
+    for mark in marked.marks ?? [] {
+        let start = marked.text.index(marked.text.startIndex, offsetBy: mark.offset)
+        let end = marked.text.index(start, offsetBy: mark.length)
+        #expect(!String(marked.text[start..<end]).isEmpty)
+    }
+    // Voice reads plain words: marks change nothing spoken.
+    let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
+    #expect(plan.validationFailures == 0)
+    #expect(plan.blocks.first { $0.id == marked.id }?.spoken.count == 2)
+}
+
+@Test func roleTableBuildsGridAndCaptionSpeaksOnce() throws {
+    let html = page(
+        """
+        <p>\(longSentence("The opening paragraph of the article"))</p>
+        <div role="table" aria-label="Quarterly sales"><div role="row"><div role="columnheader">Year</div><div role="columnheader">Sales</div></div><div role="row"><div role="cell">2024</div><div role="cell">Twelve thousand units moved in spring.</div></div><div role="row"><div role="cell">2025</div><div role="cell">Fifteen thousand units moved in spring.</div></div></div>
+        <p>\(longSentence("The closing paragraph of the article"))</p>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    let tables = result.blocks.filter { $0.kind == .table && $0.caption == "Quarterly sales" }
+    #expect(tables.count == 1)
+    let table = try #require(tables.first)
+    #expect(table.children.count == 3)
+    #expect(table.children[0].text == "Year, Sales")
+    #expect(table.children[0].children.map(\.text) == ["Year", "Sales"])
+    let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
+    let planned = try #require(plan.blocks.first { $0.id == table.id })
+    // Caption read once; every row and cell silent.
+    #expect(planned.spoken.map(\.text) == ["Quarterly sales"])
+    #expect(planned.children.allSatisfy { $0.spoken.isEmpty })
+    #expect(plan.blocks.flatMap(\.children).flatMap(\.children).allSatisfy { $0.spoken.isEmpty })
+    #expect(plan.validationFailures == 0)
+}
+
+@Test func footnotesLinkMarkerToBodyWithCounts() throws {
+    let html = page(
+        """
+        <div id="content">
+        <p>\(longSentence("The opening paragraph of the article"))</p>
+        <p>\(longSentence("The second paragraph cites a source"))<sup><a href="#fn1">[1]</a></sup> \(longSentence("and the sentence keeps going"))</p>
+        <p>\(longSentence("The closing paragraph of the article"))</p>
+        <section id="footnotes"><ol><li id="fn1">The first note names its source. <a href="#fnref1">↩</a></li><li id="fn2">The second note stands alone. <a href="#fnref2">↩</a></li></ol></section>
+        </div>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    // Referenced body reads as a footnote; the unreferenced one stays prose.
+    let bodies = result.blocks.filter { $0.anchorID == "fn1" || $0.anchorID == "fn2" }
+    #expect(bodies.count == 2)
+    #expect(bodies.first { $0.anchorID == "fn1" }?.kind == .footnoteBody)
+    #expect(bodies.first { $0.anchorID == "fn2" }?.kind != .footnoteBody)
+    #expect(result.footnoteCounts.orphanMarkers == 0)
+    #expect(result.footnoteCounts.orphanBodies == 1)
+    #expect(result.footnoteCounts.ambiguous == 0)
+    // Marker sentence context survives in place.
+    #expect(result.blocks.contains { $0.text.contains("[1]") })
+}
+
+@Test func orphanFootnoteMarkerCountsWithoutOverlay() throws {
+    let html = page(
+        """
+        <p>\(longSentence("The opening paragraph of the article"))</p>
+        <p>\(longSentence("A claim with a dangling marker"))<a href="#fn9">[9]</a> \(longSentence("and the sentence keeps going"))</p>
+        <p>\(longSentence("The closing paragraph of the article"))</p>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    #expect(result.footnoteCounts.orphanMarkers == 1)
+    #expect(result.blocks.contains { $0.text.contains("[9]") })
+    #expect(!result.blocks.contains { $0.kind == .footnoteBody })
+}
+
 @Test func brRunsSplitParagraphs() throws {
     let html = page(
         """

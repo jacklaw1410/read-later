@@ -309,14 +309,40 @@ public enum SpokenPlanBuilder {
     public static func build(
         blocks: [Block],
         source: String,
-        sourceSHA256: String
+        sourceSHA256: String,
+        diagnostics: [String: Int]? = nil
     ) -> BlockPlan {
-        SpokenPlanEngine.build(blocks: blocks, source: source, sourceSHA256: sourceSHA256)
+        SpokenPlanEngine.build(blocks: blocks, source: source, sourceSHA256: sourceSHA256, diagnostics: diagnostics)
     }
 
     /// Splits one block's text into sentences, without touching the block tree.
     public static func sentences(in text: String) -> [Sentence] {
         SpokenPlanEngine.sentences(in: text)
+    }
+
+    /// Voice prefix for an ordered-list item (`"3. "`). Nil otherwise.
+    /// Prepend to the first utterance's TTS string; wash ranges stay.
+    public static func ordinalPrefix(for block: Block) -> String? {
+        SpokenPlanEngine.ordinalPrefix(for: block)
+    }
+
+    /// TTS string for one sentence: ordinal prefix on the first sentence
+    /// of an ordered item, verbatim slice otherwise.
+    public static func utteranceText(block: Block, sentence: Sentence) -> String {
+        SpokenPlanEngine.utteranceText(block: block, sentence: sentence)
+    }
+
+    /// TTS string with the preceding sibling: a `dd` block after a `dt`
+    /// reads `"term: definition"` on its first sentence. Blocks stay
+    /// separate; only the utterance joins.
+    public static func utteranceText(block: Block, sentence: Sentence, previous: Block?) -> String {
+        SpokenPlanEngine.utteranceText(block: block, sentence: sentence, previous: previous)
+    }
+
+    /// Voice prefix for a definition (`"term: "`). Nil unless `block` is
+    /// a `dd` item and `previous` is its `dt` term sibling.
+    public static func definitionPrefix(for block: Block, previous: Block?) -> String? {
+        SpokenPlanEngine.definitionPrefix(for: block, previous: previous)
     }
 }
 

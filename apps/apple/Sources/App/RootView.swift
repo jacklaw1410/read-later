@@ -264,10 +264,11 @@ struct ReaderScreen: View {
             returnToken: returnToken,
             telemetry: telemetry,
             source: source,
-            onTapWord: { _, slot, word in
-                session.lookup.tap(slot: slot, word: word)
+            onTapWord: { blockID, slot, word in
+                session.lookup.tap(blockID: blockID, slot: slot, word: word)
             },
             onTapNote: { session.openNote($0) },
+            onOpenExternal: { openURL($0) },
             onHold: {
                 // Programmatic scroll guard (spec: 500 ms). A reveal
                 // kicked by Return/Follow just moved the page; the
@@ -453,6 +454,10 @@ struct ReaderScreen: View {
                             wordIndex: wordIndex,
                             isCurrentWashWord: wordIndex != nil && wordIndex == session.washState.wordIndex,
                             onPronounce: { session.pronounce(result.word) },
+                            linkURL: session.lookup.linkURL,
+                            onOpenLink: {
+                                if let url = session.openLinkURL() { openURL(url) }
+                            },
                             onClose: { session.lookup.closeCard() }
                         )
                     case let .miss(word, kind, wordIndex, wasPlaying):
@@ -467,6 +472,10 @@ struct ReaderScreen: View {
                             wasPlayingBeforeLookup: wasPlaying,
                             wordIndex: wordIndex,
                             onPronounce: { session.pronounce(word) },
+                            linkURL: session.lookup.linkURL,
+                            onOpenLink: {
+                                if let url = session.openLinkURL() { openURL(url) }
+                            },
                             onInstall: { Task { await session.lookup.installPack() } },
                             onNotNow: { session.lookup.declineOffer() },
                             onClose: { session.lookup.closeCard() },

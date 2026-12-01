@@ -119,6 +119,7 @@ targets:
       - path: E2ETests
     dependencies:
       - target: ReadLater
+      - package: ReadLaterCore
       - package: ReadLaterUI
     settings:
       base:

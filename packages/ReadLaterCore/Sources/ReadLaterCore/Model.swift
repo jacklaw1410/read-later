@@ -69,6 +69,35 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
     /// The `alt` text as written, for the caption well and accessibility.
     /// Nil when the element carried no `alt`.
     public var alt: String?
+    /// Inline marks as ranges (`spec/fidelity-rebuild.md` §14): emphasis,
+    /// code, sub/sup, link `href`, `abbr` title. Offsets count Characters
+    /// in `text`, same basis as `Sentence`. Voice reads plain words.
+    public var marks: [InlineMark]?
+    /// Full link targets in document order, deduped. Bare-URL links show
+    /// the short domain in `text`; the full `href` lives here.
+    public var urls: [String]?
+    /// One-based position inside its `ol`, for ordered-list voice prefix.
+    /// Nil for unordered lists, `dl`, and every other kind. Never baked
+    /// into `text`; the speech layer prefixes the utterance (see
+    /// `SpokenPlanEngine.ordinalPrefix(for:)`).
+    public var ordinal: Int?
+    /// Table caption (`caption`, then `figcaption`, then `aria-label`).
+    /// Voice reads it once; cells and rows stay silent.
+    public var caption: String?
+    /// The element's `id` as written. Footnote href→id refs resolve
+    /// through this; the link side lives in `marks`/`urls`.
+    public var anchorID: String?
+    /// Pixel-filter observations recorded at extract time
+    /// (`spec/fidelity-rebuild.md` §4): `width`/`height` attributes when the
+    /// element carries them, `aria-hidden` presence, and `hidden`/hidden-CSS
+    /// markers. Advisory only: the renderer still decides what to skip.
+    /// Nil when nothing was observed.
+    public var pixelHint: PixelHint?
+    /// Media source for `video`/`audio`/`embed`/`object` blocks (`src`,
+    /// else `data`, else the first nested `<source>`), as written.
+    /// Unresolved against any base. The open-original action reads this;
+    /// voice ignores it. Nil for every other kind.
+    public var embedURL: String?
 
     public init(
         id: Int,
@@ -80,7 +109,14 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         spoken: [Sentence] = [],
         lowConfidence: Bool? = nil,
         imageURL: String? = nil,
-        alt: String? = nil
+        alt: String? = nil,
+        marks: [InlineMark]? = nil,
+        urls: [String]? = nil,
+        ordinal: Int? = nil,
+        caption: String? = nil,
+        anchorID: String? = nil,
+        pixelHint: PixelHint? = nil,
+        embedURL: String? = nil
     ) {
         self.id = max(0, id)
         self.kind = kind
@@ -97,12 +133,22 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         self.lowConfidence = (lowConfidence ?? (self.confidence < 0.8)) && (self.confidence < 0.8)
         self.imageURL = imageURL
         self.alt = alt
+        self.marks = marks
+        self.urls = urls
+        self.ordinal = ordinal
+        self.caption = caption
+        self.anchorID = anchorID
+        self.pixelHint = pixelHint
+        self.embedURL = embedURL
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, confidence, reason, text, children, spoken, lowConfidence
         case imageURL = "image_url"
-        case alt
+        case alt, marks, urls, ordinal, caption
+        case anchorID = "anchor_id"
+        case pixelHint = "pixel_hint"
+        case embedURL = "embed_url"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -126,7 +172,74 @@ public struct Block: Codable, Sendable, Identifiable, Hashable {
         lowConfidence = (try c.decodeIfPresent(Bool.self, forKey: .lowConfidence) ?? (confidence < 0.8)) && (confidence < 0.8)
         imageURL = try c.decodeIfPresent(String.self, forKey: .imageURL)
         alt = try c.decodeIfPresent(String.self, forKey: .alt)
+        marks = try c.decodeIfPresent([InlineMark].self, forKey: .marks)
+        urls = try c.decodeIfPresent([String].self, forKey: .urls)
+        ordinal = try c.decodeIfPresent(Int.self, forKey: .ordinal)
+        caption = try c.decodeIfPresent(String.self, forKey: .caption)
+        anchorID = try c.decodeIfPresent(String.self, forKey: .anchorID)
+        pixelHint = try c.decodeIfPresent(PixelHint.self, forKey: .pixelHint)
+        embedURL = try c.decodeIfPresent(String.self, forKey: .embedURL)
     }
+}
+
+/// Advisory pixel-filter observations recorded at extract time
+/// (`spec/fidelity-rebuild.md` §4). Every field is an observation, not a
+/// verdict: the renderer still decides what to skip. All optional so old
+/// plans decode; absent entirely when nothing was observed.
+public struct PixelHint: Codable, Sendable, Hashable {
+    /// The `width` attribute as written, when numeric.
+    public var width: Int?
+    /// The `height` attribute as written, when numeric.
+    public var height: Int?
+    /// True when the element carried `aria-hidden` (any value but `"false"`).
+    public var ariaHidden: Bool?
+    /// True for a `hidden` attribute or hidden CSS (`display:none`,
+    /// `visibility:hidden`) observed at extract time.
+    public var hidden: Bool?
+
+    public init(width: Int? = nil, height: Int? = nil, ariaHidden: Bool? = nil, hidden: Bool? = nil) {
+        self.width = width
+        self.height = height
+        self.ariaHidden = ariaHidden
+        self.hidden = hidden
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case width, height
+        case ariaHidden = "aria_hidden"
+        case hidden
+    }
+}
+
+/// One inline range inside a block's `text`. Voice reads plain words;
+/// render uses the ranges (`spec/fidelity-rebuild.md` §14). Offsets count
+/// Characters in the block text, same basis as `Sentence`.
+public struct InlineMark: Codable, Sendable, Hashable {
+    public var kind: MarkKind
+    public var offset: Int
+    public var length: Int
+    /// Link target for `.link`. Nil for every other kind.
+    public var href: String?
+    /// Expansion for `.abbr`. Nil for every other kind.
+    public var title: String?
+
+    public init(kind: MarkKind, offset: Int, length: Int, href: String? = nil, title: String? = nil) {
+        self.kind = kind
+        self.offset = offset
+        self.length = length
+        self.href = href
+        self.title = title
+    }
+}
+
+public enum MarkKind: String, Codable, Sendable, CaseIterable {
+    case emphasis
+    case strong
+    case code
+    case sub
+    case sup
+    case link
+    case abbr
 }
 
 public struct SkippedBlock: Codable, Sendable, Hashable {
@@ -164,6 +277,32 @@ public struct SkippedBlock: Codable, Sendable, Hashable {
     }
 }
 
+/// Footnote orphan counters (`spec/fidelity-rebuild.md` §10).
+/// Telemetry, not blocks: a marker with no target leaves its sentence
+/// context in place; a body with no inbound ref stays end prose.
+public struct FootnoteCounts: Sendable, Hashable {
+    /// Markers whose `href` target is not a footnote body.
+    public var orphanMarkers: Int
+    /// Footnote bodies with no inbound marker ref.
+    public var orphanBodies: Int
+    /// Hrefs matching more than one body (first in document order wins).
+    public var ambiguous: Int
+
+    public init(orphanMarkers: Int = 0, orphanBodies: Int = 0, ambiguous: Int = 0) {
+        self.orphanMarkers = orphanMarkers
+        self.orphanBodies = orphanBodies
+        self.ambiguous = ambiguous
+    }
+
+    public var diagnostics: [String: Int] {
+        [
+            "footnote-orphan-marker": orphanMarkers,
+            "footnote-orphan-body": orphanBodies,
+            "footnote-ambiguous": ambiguous,
+        ]
+    }
+}
+
 /// The extraction contract. `schemaVersion` is the schema version, not the
 /// app version. `extractorVersion` is the parser build that produced the
 /// plan: same hash plus a new parser is a new version, re-planned and
@@ -181,6 +320,18 @@ public struct BlockPlan: Codable, Sendable, Hashable {
     public var validationFailures: Int
     public var blocks: [Block]
     public var skipped: [SkippedBlock]
+    /// Extractor counters that explain a plan, for troubleshooting only.
+    ///
+    /// Today the footnote pass writes three keys: `footnote-orphan-marker`
+    /// (a marker with no body), `footnote-orphan-body` (a body with no
+    /// marker) and `footnote-ambiguous` (a marker that could bind to more
+    /// than one body). The counts ride along in the stored plan so a
+    /// diagnostics export can report them after the fact.
+    ///
+    /// Nil when the extractor recorded nothing. The value never changes
+    /// which blocks speak, which sentences exist, or whether a plan opens:
+    /// it is observation, not contract.
+    public var diagnostics: [String: Int]?
 
     public init(
         schemaVersion: Int = 1,
@@ -191,7 +342,8 @@ public struct BlockPlan: Codable, Sendable, Hashable {
         spokenWords: Int = 0,
         validationFailures: Int = 0,
         blocks: [Block],
-        skipped: [SkippedBlock] = []
+        skipped: [SkippedBlock] = [],
+        diagnostics: [String: Int]? = nil
     ) {
         // schemaVersion floors at 1 and ceilings at currentVersion like the
         // decoder guard: a 2 or -5 can never build a plan the reader
@@ -205,6 +357,7 @@ public struct BlockPlan: Codable, Sendable, Hashable {
         self.validationFailures = max(0, validationFailures)
         self.blocks = blocks
         self.skipped = skipped
+        self.diagnostics = diagnostics
     }
 
     /// The newest plan version this build reads.
@@ -258,6 +411,7 @@ public struct BlockPlan: Codable, Sendable, Hashable {
         // Null elements drop the same way: [null] heals to [].
         blocks = try container.decodeIfPresent([Block?].self, forKey: .blocks)?.compactMap { $0 } ?? []
         skipped = try container.decodeIfPresent([SkippedBlock?].self, forKey: .skipped)?.compactMap { $0 } ?? []
+        diagnostics = try container.decodeIfPresent([String: Int].self, forKey: .diagnostics)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -268,7 +422,7 @@ public struct BlockPlan: Codable, Sendable, Hashable {
         case sentenceCount = "sentence_count"
         case spokenWords = "spoken_words"
         case validationFailures = "validation_failures"
-        case blocks, skipped
+        case blocks, skipped, diagnostics
     }
 
     /// Writer emits `schema_version` plus the legacy `version` alias with the
@@ -286,6 +440,7 @@ public struct BlockPlan: Codable, Sendable, Hashable {
         try container.encode(validationFailures, forKey: .validationFailures)
         try container.encode(blocks, forKey: .blocks)
         try container.encode(skipped, forKey: .skipped)
+        try container.encodeIfPresent(diagnostics, forKey: .diagnostics)
     }
 }
 
@@ -311,12 +466,15 @@ public struct ExtractionResult: Sendable {
     /// shows this at the top of an article, so the extractor keeps it here
     /// instead of making the caller parse the HTML a second time.
     public var title: String
+    /// Footnote orphan counters. Telemetry only; never blocks.
+    public var footnoteCounts: FootnoteCounts
 
-    public init(pageClass: PageClass, blocks: [Block] = [], reason: String, title: String = "") {
+    public init(pageClass: PageClass, blocks: [Block] = [], reason: String, title: String = "", footnoteCounts: FootnoteCounts = FootnoteCounts()) {
         self.pageClass = pageClass
         self.blocks = blocks
         self.reason = reason
         self.title = title
+        self.footnoteCounts = footnoteCounts
     }
 
     public var isUsable: Bool { pageClass == .usable }

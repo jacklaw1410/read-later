@@ -52,6 +52,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "diagnostics": {
+      "description": "Optional telemetry counters (footnote-orphan-marker, footnote-orphan-body, footnote-ambiguous). Never blocks.",
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
     "blocks": {
       "type": "array",
       "items": { "$ref": "#/$defs/block" }
@@ -102,6 +107,34 @@
         }
       }
     },
+    "mark": {
+      "type": "object",
+      "required": ["kind", "offset", "length"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["emphasis", "strong", "code", "sub", "sup", "link", "abbr"]
+        },
+        "offset": {
+          "description": "Character offset inside the block text.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "href": {
+          "description": "Link target for link marks.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Expansion for abbr marks.",
+          "type": "string"
+        }
+      }
+    },
     "block": {
       "type": "object",
       "required": [
@@ -143,6 +176,37 @@
           "description": "The alt text as written, for the caption well and accessibility. Absent when the element carried no alt.",
           "type": "string"
         },
+        "marks": {
+          "description": "Inline ranges (emphasis, code, sub/sup, link href, abbr title). Voice reads plain words. Absent when the block has none.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "urls": {
+          "description": "Full link targets in document order, deduped. Bare URLs show the short domain in text. Absent when the block has no links.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ordinal": {
+          "description": "One-based position inside its ol. Voice prefix only, never baked into text. Absent unless an ordered-list item.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "caption": {
+          "description": "Table caption (caption, then figcaption, then aria-label). Voice reads it once. Absent when the table has none.",
+          "type": "string"
+        },
+        "anchor_id": {
+          "description": "The element id as written. Footnote href-to-id refs resolve through this. Absent when the element had no id.",
+          "type": "string"
+        },
+        "pixel_hint": {
+          "description": "Advisory pixel-filter observations recorded at extract time (img width/height attributes, aria-hidden, hidden or hidden-CSS markers). Renderer still decides what to skip. Absent when nothing was observed.",
+          "$ref": "#/$defs/pixelHint"
+        },
+        "embed_url": {
+          "description": "Media source for video/audio/embed/object blocks (src, else data, else first nested source), as written. Open-original action reads it; voice ignores it. Absent for every other kind.",
+          "type": "string"
+        },
         "children": {
           "description": "Nested blocks, e.g. figure > img + figcaption.",
           "type": "array",
@@ -155,6 +219,31 @@
         },
         "lowConfidence": {
           "description": "True when confidence < 0.8. Logged as telemetry.",
+          "type": "boolean"
+        }
+      }
+    },
+    "pixelHint": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "description": "The width attribute as written, when numeric.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "height": {
+          "description": "The height attribute as written, when numeric.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "aria_hidden": {
+          "description": "True when the element carried aria-hidden (any value but false).",
+          "type": "boolean"
+        },
+        "hidden": {
+          "description": "True for a hidden attribute or hidden CSS observed at extract time.",
           "type": "boolean"
         }
       }

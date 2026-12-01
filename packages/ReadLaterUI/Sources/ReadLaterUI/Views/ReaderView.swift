@@ -22,6 +22,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     private let source: EntrySource
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
+    /// Opens an external URL (link chip is separate; this is the embed
+    /// open-original action). Nil keeps embed shells inert.
+    private let onOpenExternal: ((URL) -> Void)?
     /// Fired when the reader's own scroll trips the hold detector. The caller
     /// sets held state; programmatic reveals never reach here.
     private let onHold: () -> Void
@@ -53,6 +56,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         source: EntrySource,
         onTapWord: @escaping (_ blockID: Int, _ slot: WordSlot?, _ word: String) -> Void,
         onTapNote: @escaping (Int) -> Void,
+        onOpenExternal: ((URL) -> Void)? = nil,
         onHold: @escaping () -> Void = {},
         onWashVisibilityChanged: @escaping (Bool) -> Void = { _ in },
         @ViewBuilder player: @escaping () -> Player,
@@ -71,6 +75,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         self.source = source
         self.onTapWord = onTapWord
         self.onTapNote = onTapNote
+        self.onOpenExternal = onOpenExternal
         self.onHold = onHold
         self.onWashVisibilityChanged = onWashVisibilityChanged
         self.player = player
@@ -89,6 +94,14 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         // the voice's own numbers, so the subhead cannot claim a word the
         // reader will not hear.
         return "\(host) · \(blockRoles.spokenWordCount) words · \(blockRoles.skippedRegionCount) skipped"
+    }
+
+    /// The embed open-original action for one block. Nil unless the caller
+    /// supplies an opener and the block carries a target, so the shell
+    /// stays inert calm type until both halves land.
+    private func openOriginalAction(for block: ReadLaterCore.Block) -> (() -> Void)? {
+        guard let opener = onOpenExternal, let target = block.embedTargetURL else { return nil }
+        return { opener(target) }
     }
 
     /// The block holding the wash word, for the return scroll. Per-block
@@ -122,7 +135,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                                     footnote: blockRoles.footnotes[block.id],
                                     followsWash: autoScroll && holdsWash(block.id),
                                     onTapWord: onTapWord,
-                                    onTapNote: onTapNote
+                                    onTapNote: onTapNote,
+                                    onOpenOriginal: openOriginalAction(for: block)
                                 )
                                 .id(block.id)
                                 .background {
@@ -235,7 +249,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("NOTES")
+            Text("Notes")
                 .font(Theme.mono())
                 .foregroundStyle(Theme.inkSecondary)
             Divider()

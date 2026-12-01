@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ReadLaterCore
+import ReadLaterUI
 
 /// Sentence-queue speech. Word boundaries come from
 /// `speechSynthesizer(_:willSpeakRangeOfSpeechString:utterance:)`, which
@@ -55,6 +56,17 @@ public final class AVSpeechController: NSObject, SpeechController {
             if state != oldValue { onStateChange?(state) }
         }
     }
+
+    /// Ordered-list voice prefixes by block id (`"3. "`). Set by the
+    /// session; nil means no prefix anywhere. The synthesizer speaks the
+    /// prefix, and the word callback maps ranges back past it, so the wash
+    /// stays on the word (`OrdinalWash` owns the pure offset math and its
+    /// tests; this is the wiring).
+    public var ordinalPrefixForBlock: ((Int) -> String?)?
+    /// Spoken prefix per utterance position, aligned with `queue.utterances`.
+    /// Position `i` carries the prefix only when `sentences[i]` opens its
+    /// block, matching `SpokenPlanEngine.utteranceText`.
+    private var utterancePrefixes: [String] = []
 
     private struct InFlight {
         var epoch: Int
@@ -170,6 +182,7 @@ public final class AVSpeechController: NSObject, SpeechController {
         prefetchWindow = max(1, prefetch)
         queue = SpeechQueue(sentences: sentences)
         nextToEnqueue = 0
+        utterancePrefixes = Self.prefixes(for: sentences, provider: ordinalPrefixForBlock)
         guard !(queue?.utterances.isEmpty ?? true) else {
             state = .finished
             return
@@ -338,9 +351,13 @@ public final class AVSpeechController: NSObject, SpeechController {
         let utterance = current.utterances[nextToEnqueue]
         let text: String
         if let head = headTruncation, head.position == nextToEnqueue {
-            text = head.text
+            // A mid-sentence restart resumes inside the sentence: the number
+            // was already spoken (or skipped), so no prefix. A restart at the
+            // sentence start re-speaks it with the prefix.
+            let prefix = head.shift == 0 ? prefix(at: nextToEnqueue) : ""
+            text = prefix + head.text
         } else {
-            text = utterance.text
+            text = prefix(at: nextToEnqueue) + utterance.text
         }
         let spoken = AVSpeechUtterance(string: text)
         spoken.rate = utteranceRate
@@ -355,6 +372,31 @@ public final class AVSpeechController: NSObject, SpeechController {
         ])
         nextToEnqueue += 1
         synthesizer.speak(spoken)
+    }
+
+    // MARK: - Ordinal prefixes
+
+    /// The spoken prefix for one utterance position, or "" when the
+    /// sentence does not open an ordered item.
+    private func prefix(at position: Int) -> String {
+        guard position >= 0, position < utterancePrefixes.count else { return "" }
+        return utterancePrefixes[position]
+    }
+
+    /// One prefix per sentence: only the first sentence of a block carries
+    /// its number, matching `SpokenPlanEngine.utteranceText`. The queue
+    /// preserves input order, so position `i` is `sentences[i]`.
+    private static func prefixes(
+        for sentences: [(blockID: Int, sentence: Sentence)],
+        provider: ((Int) -> String?)?
+    ) -> [String] {
+        guard let provider else { return Array(repeating: "", count: sentences.count) }
+        var seen = Set<Int>()
+        return sentences.map { entry in
+            guard !seen.contains(entry.blockID) else { return "" }
+            seen.insert(entry.blockID)
+            return provider(entry.blockID) ?? ""
+        }
     }
 
     // MARK: - Interruption
@@ -414,11 +456,34 @@ extension AVSpeechController {
               entry.utteranceIndex < current.utterances.count
         else { return }
         let utterance = current.utterances[entry.utteranceIndex]
-        var adjusted = range
         // A truncated head utterance speaks from a slice, but the queue maps
-        // full utterance coordinates, so shift the reported range back.
-        if let head = headTruncation, head.position == entry.utteranceIndex {
-            adjusted = NSRange(location: range.location + head.shift, length: range.length)
+        // full utterance coordinates, so shift the reported range forward by
+        // the slice start. The ordered prefix ("3. ") is spoken ahead of a
+        // sentence-start utterance, so shift back past it too; a range inside
+        // the prefix names the item number, not a word, and pins the first word.
+        let headShift: Int? = {
+            guard let head = headTruncation, head.position == entry.utteranceIndex else { return nil }
+            return head.shift
+        }()
+        let prefixLength = (headShift == nil || headShift == 0) ? (prefix(at: entry.utteranceIndex) as NSString).length : 0
+        let adjusted: NSRange
+        if prefixLength > 0 {
+            guard let shifted = OrdinalWash.sentenceRange(forReportedRange: range, prefixLength: prefixLength) else {
+                // Inside the prefix: the utterance's first word.
+                guard let word = current.spokenWordRange(
+                    reportedRange: NSRange(location: 0, length: 1),
+                    in: utterance
+                ), let global = current.wordIndex(reportedRange: NSRange(location: 0, length: 1), in: utterance) else { return }
+                currentWordIndex = global
+                noteFirstWordDelivered()
+                onWord?(word)
+                return
+            }
+            adjusted = shifted
+        } else if let shift = headShift, shift > 0 {
+            adjusted = NSRange(location: range.location + shift, length: range.length)
+        } else {
+            adjusted = range
         }
         guard let word = current.spokenWordRange(reportedRange: adjusted, in: utterance),
               let global = current.wordIndex(reportedRange: adjusted, in: utterance)
@@ -432,6 +497,15 @@ extension AVSpeechController {
             }
         }
         onWord?(word)
+    }
+
+    /// Records the first delivered word boundary of the current speak.
+    private func noteFirstWordDelivered() {
+        guard !ttfwWordDelivered else { return }
+        ttfwWordDelivered = true
+        if telemetry.hasActiveRun {
+            telemetry.record(TelemetryName.firstWord)
+        }
     }
 
     fileprivate func handleDidFinish(utteranceID: ObjectIdentifier) {

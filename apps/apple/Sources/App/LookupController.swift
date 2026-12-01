@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import ReadLaterCore
 import ReadLaterStore
@@ -25,6 +26,10 @@ final class LookupController {
     @ObservationIgnored private var wasPlayingAtOpen: Bool?
     /// The lookup in flight. A new tap or a close cancels it, so its result is dropped.
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Resolves the link run under a tapped word. Nil for a plain-word tap.
+    @ObservationIgnored var linkURLProvider: ((_ blockID: Int, _ utf16Index: Int) -> URL?)?
+    /// The link run's URL for the card on screen. Nil shows no chip.
+    private(set) var linkURL: URL?
 
     init(
         speech: SpeechController,
@@ -44,7 +49,7 @@ final class LookupController {
 
     var isOpen: Bool { wasPlayingAtOpen != nil }
 
-    func tap(slot: WordSlot?, word: String) {
+    func tap(blockID: Int? = nil, slot: WordSlot?, word: String) {
         guard state.note == nil else { return }
         // A Hit card blocks taps until Close. A Miss card (or a pending lookup)
         // takes the tap and replaces the card in place.
@@ -55,6 +60,11 @@ final class LookupController {
         let wasPlaying = openSession()
         selectedWordIndex = slot?.index
         playback.isPlaying = false
+        // Lookup-first: a tap inside a link run still opens the card first.
+        // The chip inside the card carries the run's URL; nil shows no chip.
+        self.linkURL = blockID.flatMap { id in
+            slot.flatMap { linkURLProvider?(id, $0.range.location) }
+        }
         telemetry.record(TelemetryName.lookupStart, fields: ["word": token])
 
         task?.cancel()
@@ -99,12 +109,22 @@ final class LookupController {
         telemetry.record(TelemetryName.cardClose)
         state.card = nil
         selectedWordIndex = nil
+        linkURL = nil
         closeSession()
     }
 
     func declineOffer() {
         packs.declineOffer()
         closeCard()
+    }
+
+    /// The link chip's open: closes the card with the same restore as a
+    /// lookup close (`wasPlaying`, hold, scroll position stand) and returns
+    /// the URL for the caller to open. Nil when no card carries a link.
+    func openLinkURL() -> URL? {
+        guard let url = linkURL else { return nil }
+        closeCard()
+        return url
     }
 
     func openNote(_ index: Int) {
@@ -142,6 +162,7 @@ final class LookupController {
         state.card = nil
         state.note = nil
         selectedWordIndex = nil
+        linkURL = nil
         wasPlayingAtOpen = nil
     }
 

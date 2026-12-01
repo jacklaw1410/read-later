@@ -1,6 +1,7 @@
 import ReadLaterCore
 import ReadLaterUI
 import XCTest
+import Foundation
 
 /// Pure logic for the reader surface. No view rendering assertions.
 @MainActor
@@ -225,5 +226,99 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(centred.minY, 104)
         XCTAssertEqual(nudged.minY - centred.minY, 4)
         XCTAssertEqual(nudged.height, centred.height)
+    }
+
+    // MARK: - Fidelity slice: table grid
+
+    #if canImport(SwiftUI)
+    private func view(for block: Block) -> BlockView {
+        let plan = BlockPlan(source: "test", sourceSHA256: "00", blocks: [block])
+        return BlockView(
+            block: block,
+            wash: WashState(),
+            playback: PlaybackState(),
+            spoken: SpokenWordNumbering(plan: plan),
+            onTapWord: { _, _, _ in },
+            onTapNote: { _ in }
+        )
+    }
+
+    func testTableRowsSplitTabs() {
+        let block = skippedBlock(id: 1, kind: .table, text: "a\tb\nc\td")
+        XCTAssertEqual(view(for: block).tableRows(), [["a", "b"], ["c", "d"]])
+    }
+
+    func testTableRowsSplitPipes() {
+        let block = skippedBlock(id: 1, kind: .table, text: "| a | b |\n| c | d |")
+        XCTAssertEqual(view(for: block).tableRows(), [["a", "b"], ["c", "d"]])
+    }
+
+    func testTableRowsPreferChildrenAndDropBlanks() {
+        let block = Block(
+            id: 1, kind: .table, confidence: 0.9, reason: "test",
+            text: "fallback",
+            children: [
+                Block(id: 2, kind: .table, confidence: 0.9, reason: "test", text: "x\ty"),
+                Block(id: 3, kind: .table, confidence: 0.9, reason: "test", text: "  "),
+            ]
+        )
+        XCTAssertEqual(view(for: block).tableRows(), [["x", "y"]])
+    }
+
+    func testTableCommaFallbackStaysOneCell() {
+        // The extractor's comma-joined fallback must survive grid parsing
+        // as a single cell until the cell grid lands.
+        let block = skippedBlock(id: 1, kind: .table, text: "a, b, c")
+        XCTAssertEqual(view(for: block).tableRows(), [["a, b, c"]])
+    }
+
+    // MARK: - Fidelity slice: shell labels and image naming
+
+    func testMathChipLabelIsFormula() {
+        XCTAssertEqual(BlockKind.math.skipChipLabel, "Formula · skipped by audio")
+    }
+
+    func testFigureAndImageChipsStayCalm() {
+        XCTAssertEqual(BlockKind.figure.skipChipLabel, "Image · skipped by audio")
+        XCTAssertEqual(BlockKind.image.skipChipLabel, "Image · skipped by audio")
+    }
+
+    func testAccessibleImageLabelUsesAlt() {
+        let withAlt = Block(id: 1, kind: .figure, confidence: 0.9, reason: "t", text: "cap", imageURL: "https://e.com/a.jpg", alt: "A reader")
+        XCTAssertEqual(view(for: withAlt).accessibleImageLabel, "A reader")
+        let withoutAlt = skippedBlock(id: 1, kind: .figure, text: "cap")
+        XCTAssertEqual(view(for: withoutAlt).accessibleImageLabel, "Image")
+    }
+    #endif
+
+    // MARK: - Fidelity slice: image disk cache
+
+    private func tempCache(ttl: TimeInterval = 60) -> (ArticleImageCache, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        return (ArticleImageCache(directory: dir, ttl: ttl), dir)
+    }
+
+    func testCacheStoresAndServes() throws {
+        let (cache, _) = tempCache()
+        XCTAssertNil(cache.data(for: "https://example.com/a.jpg"))
+        try cache.store(Data([1, 2, 3]), for: "https://example.com/a.jpg")
+        XCTAssertEqual(cache.data(for: "https://example.com/a.jpg"), Data([1, 2, 3]))
+    }
+
+    func testCacheExpiresAfterTTL() throws {
+        let (cache, dir) = tempCache(ttl: 60)
+        try cache.store(Data([9]), for: "https://example.com/b.jpg")
+        let file = dir.appendingPathComponent(cache.cacheKey(for: "https://example.com/b.jpg"))
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -3600)],
+            ofItemAtPath: file.path
+        )
+        XCTAssertNil(cache.data(for: "https://example.com/b.jpg"))
+    }
+
+    func testCacheKeysDifferPerURL() {
+        let (cache, _) = tempCache()
+        XCTAssertNotEqual(cache.cacheKey(for: "https://example.com/a.jpg"), cache.cacheKey(for: "https://example.com/c.jpg"))
     }
 }

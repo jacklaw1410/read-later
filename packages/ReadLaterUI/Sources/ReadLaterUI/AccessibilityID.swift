@@ -75,4 +75,19 @@ public enum AccessibilityID {
     public static let missClose = "miss.close"
     public static let missInstall = "miss.install"
     public static let missSearch = "miss.search"
+
+    // Fidelity slice: link-first chip, figure enlarge, embed action.
+    public static let lookupOpenLink = "lookup.openLink"
+    public static let figureImage = "figure.image"
+    public static let figureEnlargeClose = "figure.enlargeClose"
+    public static let embedOpen = "embed.open"
+
+    // reader presentation revamp: skip shells, compact tables, figure enlarge dialog.
+    public static let skipShell = "skip.shell"
+    public static let tableScroll = "table.scroll"
+    public static let tableCaption = "table.caption"
+    public static let figurePlaceholder = "figure.placeholder"
+    public static let figureEnlarge = "figure.enlarge"
+    public static let figureZoomIn = "figure.zoomIn"
+    public static let figureZoomOut = "figure.zoomOut"
 }

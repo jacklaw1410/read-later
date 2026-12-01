@@ -32,6 +32,19 @@ import ReadLaterCore
     #expect(verdict.kind == .aside)
 }
 
+@Test func roleTableRowCellMapToTable() {
+    #expect(Classifier.classify(tag: "div", role: "table", text: "Year Sales").kind == .table)
+    #expect(Classifier.classify(tag: "div", role: "row", text: "2024 Twelve").kind == .table)
+    #expect(Classifier.classify(tag: "div", role: "cell", text: "2024").kind == .table)
+    #expect(Classifier.classify(tag: "div", role: "columnheader", text: "Year").kind == .table)
+}
+
+@Test func dpubFootnoteRolesClassify() {
+    #expect(Classifier.classify(tag: "li", role: "doc-footnote", text: "A note.").kind == .footnoteBody)
+    #expect(Classifier.classify(tag: "li", role: "doc-endnote", text: "A note.").kind == .footnoteBody)
+    #expect(Classifier.classify(tag: "a", role: "doc-noteref", text: "[1]").kind == .footnoteMarker)
+}
+
 @Test func cjkTextIsCjk() {
     let text = "这是中文测试内容，里面有很多汉字，足够触发比例阈值了，请继续阅读下去吧。"
     let verdict = Classifier.classify(tag: "div", text: text)

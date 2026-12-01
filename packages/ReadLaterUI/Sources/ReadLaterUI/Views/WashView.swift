@@ -16,6 +16,8 @@ public struct WashableText: View {
     private var selectedWordIndex: Int?
     private var style: WashableTextStyle
     private var tone: WashableTextTone
+    /// Paragraph alignment. Table cells centre; running text keeps natural.
+    private var alignment: NSTextAlignment
     /// A footnote marker drawn as a superscript at the end of the text. It is
     /// display only: it never enters `Block.text`, so the wash ranges and the
     /// spoken plan cannot see it.
@@ -35,6 +37,7 @@ public struct WashableText: View {
         selectedWordIndex: Int? = nil,
         style: WashableTextStyle = .body,
         tone: WashableTextTone = .ink,
+        alignment: NSTextAlignment = .natural,
         marker: String? = nil,
         followsWash: Bool = false,
         onTapWord: @escaping (WordSlot?, String) -> Void,
@@ -47,6 +50,7 @@ public struct WashableText: View {
         self.selectedWordIndex = selectedWordIndex
         self.style = style
         self.tone = tone
+        self.alignment = alignment
         self.marker = marker
         self.followsWash = followsWash
         self.onTapWord = onTapWord
@@ -60,6 +64,7 @@ public struct WashableText: View {
             marks: washMarks(slots: slots, wash: wash, playback: playback, selectedWordIndex: selectedWordIndex),
             style: style,
             tone: tone,
+            alignment: alignment,
             marker: marker,
             followsWash: followsWash,
             onTapWord: onTapWord,
@@ -113,6 +118,22 @@ extension Theme {
 
     static var platformSkipInk: NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xC9CDD2) : NSColor.washHex(0x191C1F) }
+    }
+
+    /// Secondary ink for meta lines (figure and table captions). Reads the
+    /// generated `inkSecondary` pair so dark mode cannot be forgotten.
+    static var platformMetaInk: NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xA8B0B8) : NSColor.washHex(0x5B6570) }
+    }
+
+    /// Base ink for a wash tone: spoken ink, reduced skip ink, or secondary
+    /// meta ink. One switch so a new tone cannot silently render as ink.
+    static func platformBaseInk(for tone: WashableTextTone) -> NSColor {
+        switch tone {
+        case .skip: return platformSkipInk
+        case .meta: return platformMetaInk
+        case .ink: return platformInk
+        }
     }
 
     static func platformFont(for style: WashableTextStyle) -> NSFont {
@@ -382,6 +403,7 @@ struct _WashableTextView: NSViewRepresentable {
     var marks: [WashMark]
     var style: WashableTextStyle
     var tone: WashableTextTone
+    var alignment: NSTextAlignment
     var marker: String?
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
@@ -410,6 +432,7 @@ struct _WashableTextView: NSViewRepresentable {
         context.coordinator.lastText = text
         context.coordinator.lastStyle = style
         context.coordinator.lastTone = tone
+        context.coordinator.lastAlignment = alignment
         context.coordinator.slots = slots
         textView.setWashMarks(marks)
         context.coordinator.applyMarks(marks, to: textView)
@@ -427,11 +450,13 @@ struct _WashableTextView: NSViewRepresentable {
         if context.coordinator.lastText != text
             || context.coordinator.lastStyle != style
             || context.coordinator.lastTone != tone
+            || context.coordinator.lastAlignment != alignment
         {
             applyBaseStyle(to: textView)
             context.coordinator.lastText = text
             context.coordinator.lastStyle = style
             context.coordinator.lastTone = tone
+            context.coordinator.lastAlignment = alignment
             context.coordinator.lastMarks = []
         }
         context.coordinator.applyMarks(marks, to: textView)
@@ -448,13 +473,14 @@ struct _WashableTextView: NSViewRepresentable {
 
     private func applyBaseStyle(to textView: NSTextView) {
         let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment
         if style == .body {
         // Fixed 31 pt line box, no extra line spacing on top of it.
         paragraph.lineSpacing = 0
         paragraph.minimumLineHeight = ReaderMetrics.bodyLineHeight
         paragraph.maximumLineHeight = ReaderMetrics.bodyLineHeight
         }
-        let ink = tone == .skip ? Theme.platformSkipInk : Theme.platformInk
+        let ink = Theme.platformBaseInk(for: tone)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: Theme.platformFont(for: style),
             .foregroundColor: ink,
@@ -485,6 +511,7 @@ struct _WashableTextView: NSViewRepresentable {
         var lastText: String?
         var lastStyle: WashableTextStyle?
         var lastTone: WashableTextTone?
+        var lastAlignment: NSTextAlignment?
         var lastMarks: [WashMark] = []
         var lastRevealedMarks: [WashMark] = []
 
@@ -604,6 +631,21 @@ extension Theme {
 
     static var platformSkipInk: UIColor {
         UIColor { $0.userInterfaceStyle == .dark ? UIColor.washHex(0xC9CDD2) : UIColor.washHex(0x191C1F) }
+    }
+
+    /// Secondary ink for meta lines (figure and table captions).
+    static var platformMetaInk: UIColor {
+        UIColor { $0.userInterfaceStyle == .dark ? UIColor.washHex(0xA8B0B8) : UIColor.washHex(0x5B6570) }
+    }
+
+    /// Base ink for a wash tone: spoken ink, reduced skip ink, or secondary
+    /// meta ink. One switch so a new tone cannot silently render as ink.
+    static func platformBaseInk(for tone: WashableTextTone) -> UIColor {
+        switch tone {
+        case .skip: return platformSkipInk
+        case .meta: return platformMetaInk
+        case .ink: return platformInk
+        }
     }
 
     static func platformFont(for style: WashableTextStyle) -> UIFont {
@@ -863,6 +905,7 @@ struct _WashableTextView: UIViewRepresentable {
     var marks: [WashMark]
     var style: WashableTextStyle
     var tone: WashableTextTone
+    var alignment: NSTextAlignment
     var marker: String?
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
@@ -884,7 +927,7 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.onTapWord = onTapWord
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.slots = slots
-        context.coordinator.rebuildBase(text: text, style: style, tone: tone, marker: marker)
+        context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
         textView.attributedText = context.coordinator.baseText
         context.coordinator.applyMarks(marks)
         (textView as? _WashedTextView)?.setWashMarks(marks)
@@ -904,9 +947,10 @@ struct _WashableTextView: UIViewRepresentable {
         if context.coordinator.lastText != text
             || context.coordinator.lastStyle != style
             || context.coordinator.lastTone != tone
+            || context.coordinator.lastAlignment != alignment
             || context.coordinator.lastMarker != marker
         {
-            context.coordinator.rebuildBase(text: text, style: style, tone: tone, marker: marker)
+            context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
             textView.attributedText = context.coordinator.baseText
             context.coordinator.lastMarks = []
         }
@@ -921,7 +965,10 @@ struct _WashableTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context _: Context) -> CGSize? {
         let width = proposal.width ?? Theme.maxLineWidth
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: max(ceil(size.height), 24))
+        // The intrinsic height is the laid-out text. No artificial floor:
+        // a small-text row must not carry slack below the glyphs, or the
+        // text sits high inside its row (table cells).
+        return CGSize(width: width, height: ceil(size.height))
     }
 
     @MainActor
@@ -936,6 +983,7 @@ struct _WashableTextView: UIViewRepresentable {
         var lastText: String?
         var lastStyle: WashableTextStyle?
         var lastTone: WashableTextTone?
+        var lastAlignment: NSTextAlignment?
         var lastMarker: String?
         var lastMarks: [WashMark] = []
         var lastRevealedMarks: [WashMark] = []
@@ -944,10 +992,12 @@ struct _WashableTextView: UIViewRepresentable {
             text: String,
             style: WashableTextStyle,
             tone: WashableTextTone,
+            alignment: NSTextAlignment,
             marker: String?
         ) {
             defer { bodyLength = (text as NSString).length }
             let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = alignment
             if style == .body {
             // The line box is fixed at 31 pt, so the leading is the
             // difference between the type size and that box. Setting
@@ -957,7 +1007,7 @@ struct _WashableTextView: UIViewRepresentable {
             paragraph.minimumLineHeight = ReaderMetrics.bodyLineHeight
             paragraph.maximumLineHeight = ReaderMetrics.bodyLineHeight
             }
-            let ink = tone == .skip ? Theme.platformSkipInk : Theme.platformInk
+            let ink = Theme.platformBaseInk(for: tone)
             let built = NSMutableAttributedString(string: text, attributes: [
                 .font: Theme.platformFont(for: style),
                 .foregroundColor: ink,
@@ -975,6 +1025,7 @@ struct _WashableTextView: UIViewRepresentable {
             lastText = text
             lastStyle = style
             lastTone = tone
+            lastAlignment = alignment
             lastMarker = marker
         }
 

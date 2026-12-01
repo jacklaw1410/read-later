@@ -25,21 +25,25 @@ public enum WordEmphasis: Sendable, Hashable {
 
 public extension BlockKind {
     /// The label on a reduced-ink block. Nil when the block speaks.
+    /// Sentence case, never shouted: the reader presentation revamp retired the all-caps
+    /// chip, so this string doubles as the shell's accessibility label —
+    /// the mute badge on the hairline carries the skip visually.
     var skipChipLabel: String? {
         switch self {
         case .heading: return nil
-        case .code: return "code block · skipped by audio"
-        case .table: return "table · skipped by audio"
-        case .image: return "image · skipped by audio"
-        case .figure: return "image · skipped by audio"
-        case .math: return "math · skipped by audio"
-        case .embed: return "embed · skipped by audio"
-        case .pullQuote: return "pull quote · skipped by audio"
-        case .aside: return "aside · skipped by audio"
-        case .nav: return "navigation · skipped by audio"
-        case .footnoteBody: return "note · not read aloud"
+        case .code: return "Code block · skipped by audio"
+        case .table: return "Table · skipped by audio"
+        case .image: return "Image · skipped by audio"
+        case .figure: return "Image · skipped by audio"
+        // Spec §12 names the shell FORMULA, not MATH.
+        case .math: return "Formula · skipped by audio"
+        case .embed: return "Embed · skipped by audio"
+        case .pullQuote: return "Pull quote · skipped by audio"
+        case .aside: return "Aside · skipped by audio"
+        case .nav: return "Navigation · skipped by audio"
+        case .footnoteBody: return "Note · not read aloud"
         case .footnoteMarker: return nil
-        case .prose, .quote, .list, .cjk: return "skipped by audio"
+        case .prose, .quote, .list, .cjk: return "Skipped by audio"
         }
     }
 }
@@ -47,12 +51,19 @@ public extension BlockKind {
 public extension Block {
     /// A block is skipped when it has no utterances. That is the same
     /// test the voice uses, so the ink and the audio cannot disagree.
+    /// A pull quote resolves to its own text, so it never draws the shell.
     var isSkippedByAudio: Bool {
-        spoken.isEmpty && kind != .footnoteMarker && kind != .footnoteBody
+        resolvedSpokenSentences.isEmpty && kind != .footnoteMarker && kind != .footnoteBody
     }
 
     /// Notes render below the body, never inline.
     var isNote: Bool { kind == .footnoteBody }
+
+    /// A tracking/beacon image. The reader draws nothing for it: no
+    /// placeholder, no caption, no tap target.
+    var isTrackingPixel: Bool {
+        ArticleImageFilter.isTrackingPixel(url: imageURL, alt: alt, pixelHint: pixelHint)
+    }
 }
 
 // MARK: - Reading order with notes removed
@@ -69,19 +80,50 @@ public extension Document {
     }
 
     /// Word count the voice will speak. Used by the reader subhead.
+    /// Pull-quote words count, matching the wash.
     var spokenWordCount: Int {
-        readingOrder.reduce(0) { total, block in
+        effectiveBlocks(readingOrder).reduce(0) { total, block in
             total + block.spoken.reduce(0) { $0 + SpokenWordNumbering.wordRanges(in: $1.text, base: 0).count }
         }
     }
 
     /// Number of reduced-ink blocks, excluding notes and markers.
     var skippedRegionCount: Int {
-        readingOrder.filter { $0.isSkippedByAudio }.count
+        // Count top-level body blocks only: a table's row and cell children
+        // are one visual region, not one skipped region each. A caption
+        // table still counts as skipped by audio even though its caption
+        // speaks (`spec/inline-content-rules.md` §4: M counts tables).
+        let audioSkipped: Set<BlockKind> = [.code, .table, .image, .figure, .math, .embed, .nav]
+        return effectiveBlocks(plan.blocks).filter { block in
+            guard block.kind != .footnoteMarker, block.kind != .footnoteBody else { return false }
+            if audioSkipped.contains(block.kind) { return true }
+            return block.spoken.isEmpty
+        }.count
     }
 }
 
-// MARK: - Block roles
+// MARK: - reader presentation figure and table helpers (compact table, fixed-height enlarge dialog)
+
+/// Accessibility label for a tappable figure placeholder. Names the enlarge
+/// action and the alt text, so the zoom affordance survives VoiceOver.
+public func figureEnlargeLabel(alt: String?) -> String {
+    guard let alt, !alt.isEmpty else { return "Enlarge image" }
+    return "Enlarge image: \(alt)"
+}
+
+/// Fixed height of the figure enlarge dialog: the viewport's 88%, capped
+/// at 700 pt. Pure so the unit tests pin the prototype's `min(88vh,700px)`.
+public func figureDialogHeight(viewportHeight: CGFloat) -> CGFloat {
+    min(viewportHeight * 0.88, 700)
+}
+
+/// True when a table grid is wider than its viewport, so the trailing-edge
+/// scroll hint shows. One point of tolerance for rounding.
+public func tableContentOverflows(contentWidth: CGFloat, viewportWidth: CGFloat) -> Bool {
+    contentWidth > viewportWidth + 1
+}
+
+// MARK: - Reader metrics
 
 /// What each block does while reading, and the counts the reader shows, for one
 /// document. Computed once when the document opens. The owner of the document
@@ -147,7 +189,7 @@ public struct ReaderSeed: Sendable {
         entryKey: String = "",
         markedDone: Bool = false
     ) {
-        let spoken = SpokenWordNumbering(plan: document.plan)
+        let spoken = effectiveSpokenWordNumbering(plan: document.plan)
         self.document = document
         self.spoken = spoken
         self.blockRoles = BlockRoles(document: document)

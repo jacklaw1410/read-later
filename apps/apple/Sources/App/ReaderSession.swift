@@ -16,7 +16,6 @@ final class ReaderSession {
     let spoken: SpokenWordNumbering
     /// Block roles and counts the reader draws each render. Built once per open by `ReaderSeed`.
     let blockRoles: BlockRoles
-
     let washState = WashState()
     let playbackState = PlaybackState()
     let lookup: LookupController
@@ -78,6 +77,24 @@ final class ReaderSession {
         self.playbackState.speed = speedStore.speed
 
         speech.rate = playbackState.speed
+        // Ordered items speak their number ("3. text"); the adapter maps
+        // the reported ranges back past the prefix so the wash stays on
+        // the word. Both halves live outside Core.
+        if let adapter = speech as? AVSpeechController {
+            let prefixes = Dictionary(
+                uniqueKeysWithValues: SpokenWordNumbering.flatten(document.plan.blocks).compactMap { block in
+                    SpokenPlanBuilder.ordinalPrefix(for: block).map { (block.id, $0) }
+                }
+            )
+            adapter.ordinalPrefixForBlock = { prefixes[$0] }
+        }
+        // Lookup-first: a tap inside a link run still opens the card first.
+        // The card's chip carries the run's URL; nil shows no chip.
+        self.lookup.linkURLProvider = { [weak self] blockID, utf16Index in
+            guard let self else { return nil }
+            return self.document.readingOrder.first { $0.id == blockID }?
+                .linkURL(atUTF16Index: utf16Index, baseURL: self.document.url)
+        }
         speech.onWord = { [weak self] range in self?.advance(to: range) }
         speech.onStateChange = { [weak self] state in self?.speechStateChanged(state) }
         if let startWord = seed.startWord { begin(at: startWord) }
@@ -187,12 +204,12 @@ final class ReaderSession {
             // Rebuild from the sentences, then seek. The restart bumps the
             // epoch, so the speak's deferred fill is stale and only the seek
             // fill runs.
-            speech.speak(sentences: document.spokenSentences)
+            speech.speak(sentences: effectiveSpokenSentences(document: document))
             guard speech.restart(fromWord: wordIndex) else { return false }
             latch.clear()
             return true
         }
-        speech.speak(sentences: document.spokenSentences)
+        speech.speak(sentences: effectiveSpokenSentences(document: document))
         latch.clear()
         return true
     }
@@ -378,6 +395,12 @@ final class ReaderSession {
     /// Speaks the card's word. Leaves playback and the card as they are.
     func pronounce(_ word: String) {
         pronouncer.speak(word)
+    }
+
+    /// The link chip's open: closes the card with the lookup-close restore
+    /// and returns the run's URL for the caller to open.
+    func openLinkURL() -> URL? {
+        lookup.openLinkURL()
     }
 
     // MARK: - Notes

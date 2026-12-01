@@ -63,7 +63,8 @@ if classMode {
 let plan = SpokenPlanBuilder.build(
     blocks: result.blocks,
     source: source,
-    sourceSHA256: digest
+    sourceSHA256: digest,
+    diagnostics: result.footnoteCounts.diagnostics
 )
 
 let encoder = JSONEncoder()
