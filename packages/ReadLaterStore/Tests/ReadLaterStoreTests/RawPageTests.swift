@@ -155,7 +155,7 @@ struct RawPageTests {
         let orphanKey = Store.resumeKey(for: mutated)
         #expect(orphanKey != oldKey)
 
-        let oldRow = try #require(try store.position(contentHash: oldKey))
+        let oldRow = try #require(try storedVersion(store, contentHash: oldKey))
         var plan2 = makeSamplePlan()
         plan2.sourceSHA256 = "def"
         let document2 = Document(url: document.url, title: "Sample v2", plan: plan2)
@@ -191,7 +191,7 @@ struct RawPageTests {
         let newKey = Store.resumeKey(for: mutated)
         #expect(newKey != oldKey)
 
-        let oldRow = try #require(try store.position(contentHash: oldKey))
+        let oldRow = try #require(try storedVersion(store, contentHash: oldKey))
         // Save-before-supersede ordering (production: openAtPlace → open()
         // saves synchronously): the mutated row is live, so the sibling
         // guard keeps the new page while sweeping the old one.
@@ -199,8 +199,8 @@ struct RawPageTests {
 
         #expect(try store.rawPage(contentHash: oldKey) == nil)
         #expect(try store.rawPage(contentHash: newKey) != nil)
-        #expect(try store.position(contentHash: oldKey) == nil)
-        #expect(try store.position(contentHash: newKey)?.wordIndex == 1)
+        #expect(try storedVersion(store, contentHash: oldKey) == nil)
+        #expect(try storedVersion(store, contentHash: newKey)?.wordIndex == 1)
         #expect(try store.document(id: document.id)?.plan.sourceSHA256 == "v2")
     }
 
@@ -235,7 +235,7 @@ struct RawPageTests {
         recorder.record(document: document, wordIndex: 2, source: "test")
         recorder.clearOriginalURL(contentHash: key)
         recorder.wait()
-        let back = try #require(try store.position(contentHash: key))
+        let back = try #require(try storedVersion(store, contentHash: key))
         #expect(back.originalURL == nil)
         #expect(back.wordIndex == 2)
     }

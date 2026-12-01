@@ -58,7 +58,7 @@ struct LibraryEntryReadsTests {
         // Same hash as the newest version: the stored word survives.
         #expect(store.resolve(row: row, newPlan: edited).start == 1)
         // The older bytes still resolve through the anchor, not the list.
-        #expect(try store.position(contentHash: Store.resumeKey(for: first))?.wordIndex == 5)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: first))?.wordIndex == 5)
     }
 
     @Test("Save, Refresh and Remove act on the entry")
@@ -77,21 +77,21 @@ struct LibraryEntryReadsTests {
         // Refresh drops every copy under the entry and keeps the place.
         try store.releaseCopy(entryKey: key)
         #expect(try store.document(id: document.id) == nil)
-        let kept = try #require(try store.position(contentHash: Store.resumeKey(for: document)))
+        let kept = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
         #expect(kept.entryKey == key)
         #expect(kept.wordIndex == 3)
         #expect(kept.saved == true)
 
         // Remove tombstones the entry: no place, no list row, no saved queue.
         try store.forget(entryKey: key)
-        #expect(try store.position(contentHash: Store.resumeKey(for: document)) == nil)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document)) == nil)
         #expect(try store.recentPositions().isEmpty)
         #expect(try store.savedPositions().isEmpty)
 
         // A later save resurrects the same entry with a fresh version at the
         // top; the forgotten place never comes back.
         try store.save(document: document)
-        #expect(try store.position(contentHash: Store.resumeKey(for: document))?.wordIndex == 0)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document))?.wordIndex == 0)
         try store.recordPosition(of: document, wordIndex: 1)
         #expect(try store.recentPositions().map(\.entryKey) == [key])
     }
@@ -136,7 +136,7 @@ struct LibraryEntryReadsTests {
         // The open absorbs it: one version remains under the entry.
         try store.supersedeOnRefetch(
             oldRow: try #require(siblings.first), newDocument: live, startWord: 1)
-        #expect(try store.position(contentHash: "old-bytes") == nil)
+        #expect(try storedVersion(store, contentHash: "old-bytes") == nil)
         #expect(try store.recentPositions().count == 1)
         #expect(try store.recentPositions().first?.saved == true)
     }
@@ -149,7 +149,7 @@ struct LibraryEntryReadsTests {
         let document = makeSampleDocument()
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 5)
-        let oldRow = try #require(try store.position(contentHash: Store.resumeKey(for: document)))
+        let oldRow = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
 
         // Edit: changed bytes resolve through the anchor, then retire the old
         // version and seed the new one.
@@ -221,7 +221,7 @@ struct LibraryEntryReadsTests {
         try store.recordPosition(of: document, wordIndex: 1)
 
         let key = LibraryIdentity.entryKey(for: document)
-        let before = try #require(try store.position(contentHash: Store.resumeKey(for: document)))
+        let before = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
         #expect(before.entryKey == key)
         #expect(before.originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
 
@@ -229,7 +229,7 @@ struct LibraryEntryReadsTests {
         var noLink = document
         noLink.originalURL = nil
         try store.recordPosition(of: noLink, wordIndex: 2)
-        #expect(try store.position(contentHash: Store.resumeKey(for: document))?
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document))?
             .originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
 
         // A release keeps the entry key, so refetch still prefers the pasted

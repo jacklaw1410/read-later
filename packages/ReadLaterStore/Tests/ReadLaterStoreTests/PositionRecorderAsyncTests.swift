@@ -44,7 +44,7 @@ struct PositionRecorderAsyncTests {
         old.plan.sourceSHA256 = "old"
         try store.save(document: old)
         try store.recordPosition(of: old, wordIndex: 2)
-        let oldRow = try #require(try store.position(contentHash: Store.resumeKey(for: old)))
+        let oldRow = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: old)))
 
         var fresh = makeSampleDocument()
         fresh.plan.sourceSHA256 = "new"
@@ -53,8 +53,8 @@ struct PositionRecorderAsyncTests {
         let recorder = PositionRecorder(store: store)
         #expect(await recorder.retireOnRefetch(
             oldRow: oldRow, newDocument: fresh, startWord: 1))
-        #expect(try store.position(contentHash: Store.resumeKey(for: old)) == nil)
-        #expect(try store.position(contentHash: Store.resumeKey(for: fresh)) != nil)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: old)) == nil)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: fresh)) != nil)
     }
 
     /// Synchronous on purpose: inside an async test, GRDB's async `write`

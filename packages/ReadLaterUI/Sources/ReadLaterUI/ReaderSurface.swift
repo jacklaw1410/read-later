@@ -133,12 +133,26 @@ public struct ReaderSeed: Sendable {
     /// Word to start at, clamped to the spoken words. Nil when there is no
     /// saved place or no spoken word, so the wash stays empty.
     public let startWord: Int?
+    /// The entry this document belongs to: canonical URL for a link, or
+    /// `paste:<content_hash>` for pasted text. Empty when no entry was
+    /// stored. The finished write needs it, so the seed carries identity.
+    public let entryKey: String
+    /// The human finished flag read from the entry at open. Seeded here with
+    /// the key, so a session starts from one row, not two sources.
+    public let markedDone: Bool
 
-    public init(document: Document, savedWordIndex: Int?) {
+    public init(
+        document: Document,
+        savedWordIndex: Int?,
+        entryKey: String = "",
+        markedDone: Bool = false
+    ) {
         let spoken = SpokenWordNumbering(plan: document.plan)
         self.document = document
         self.spoken = spoken
         self.blockRoles = BlockRoles(document: document)
+        self.entryKey = entryKey
+        self.markedDone = markedDone
         if let saved = savedWordIndex, spoken.totalWords > 0 {
             self.startWord = min(max(saved, 0), spoken.totalWords - 1)
         } else {

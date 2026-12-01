@@ -14,7 +14,7 @@ struct PositionTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 3)
 
-        let back = try store.position(contentHash: Store.resumeKey(for: document))
+        let back = try storedVersion(store, contentHash: Store.resumeKey(for: document))
         #expect(back?.wordIndex == 3)
         #expect(back?.finished == false)
         #expect(back?.title == document.title)
@@ -35,7 +35,7 @@ struct PositionTests {
         try store.save(document: second)
         try store.recordPosition(of: second, wordIndex: 5)
 
-        let back = try store.position(contentHash: Store.resumeKey(for: first))
+        let back = try storedVersion(store, contentHash: Store.resumeKey(for: first))
         #expect(back?.wordIndex == 5)
         #expect(back?.documentID == second.id)
     }
@@ -65,7 +65,7 @@ struct PositionTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: total - 1)
 
-        let back = try store.position(contentHash: Store.resumeKey(for: document))
+        let back = try storedVersion(store, contentHash: Store.resumeKey(for: document))
         #expect(back?.finished == true)
         #expect(try store.latestUnfinishedPosition() == nil)
     }
@@ -101,19 +101,6 @@ struct PositionTests {
         #expect(try store.latestUnfinishedPosition()?.contentHash == Store.resumeKey(for: fresh))
     }
 
-    @Test("Dismiss removes the offer until the next pause re-records")
-    func dismissRemovesOffer() throws {
-        let (store, dir) = try makeTemporaryStore()
-        defer { removeTemporaryStore(at: dir) }
-
-        let document = makeSampleDocument()
-        try store.save(document: document)
-        try store.recordPosition(of: document, wordIndex: 4)
-        try store.dismissPosition(contentHash: Store.resumeKey(for: document))
-
-        #expect(try store.latestUnfinishedPosition() == nil)
-    }
-
     @Test("Positions survive a reopen without re-running migrations")
     func reopenKeepsPositions() throws {
         let (store, dir) = try makeTemporaryStore()
@@ -125,7 +112,7 @@ struct PositionTests {
 
         let url = dir.appendingPathComponent("store.sqlite")
         let reopened = try Store(databaseURL: url, device: "test-device", telemetry: TelemetryHub())
-        #expect(try reopened.position(contentHash: Store.resumeKey(for: document))?.wordIndex == 6)
+        #expect(try storedVersion(reopened, contentHash: Store.resumeKey(for: document))?.wordIndex == 6)
         #expect(try reopened.syncOplog.entries().count == 1)
     }
 
@@ -185,14 +172,14 @@ struct LibraryTests {
         try store.recordPosition(of: document, wordIndex: 2)
         let key = Store.resumeKey(for: document)
         let entryKey = LibraryIdentity.entryKey(for: document)
-        #expect(try store.position(contentHash: key)?.saved == false)
+        #expect(try storedVersion(store, contentHash: key)?.saved == false)
 
         try store.setSaved(entryKey: entryKey, saved: true)
-        #expect(try store.position(contentHash: key)?.saved == true)
+        #expect(try storedVersion(store, contentHash: key)?.saved == true)
 
         // The reader keeps reading: the flag must not be reset by a write.
         try store.recordPosition(of: document, wordIndex: 4)
-        #expect(try store.position(contentHash: key)?.saved == true)
+        #expect(try storedVersion(store, contentHash: key)?.saved == true)
         #expect(try store.savedPositions().count == 1)
 
         try store.setSaved(entryKey: entryKey, saved: false)
@@ -211,7 +198,7 @@ struct LibraryTests {
         try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document))
 
         #expect(try store.document(id: document.id) == nil)
-        #expect(try store.position(contentHash: Store.resumeKey(for: document))?.wordIndex == 3)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document))?.wordIndex == 3)
     }
 
     @Test("Forget removes the plan and the place")
@@ -226,7 +213,7 @@ struct LibraryTests {
         try store.forget(entryKey: LibraryIdentity.entryKey(for: document))
 
         #expect(try store.document(id: document.id) == nil)
-        #expect(try store.position(contentHash: Store.resumeKey(for: document)) == nil)
+        #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document)) == nil)
         #expect(try store.recentPositions().isEmpty)
     }
 }
@@ -242,7 +229,7 @@ struct PositionOriginTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 2)
 
-        let back = try store.position(contentHash: Store.resumeKey(for: document))
+        let back = try storedVersion(store, contentHash: Store.resumeKey(for: document))
         #expect(back?.url == document.url)
         #expect(back?.totalWords == SpokenWordNumbering(plan: document.plan).totalWords)
     }
@@ -257,7 +244,7 @@ struct PositionOriginTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 0)
 
-        let back = try store.position(contentHash: Store.resumeKey(for: document))
+        let back = try storedVersion(store, contentHash: Store.resumeKey(for: document))
         #expect(back?.url == nil)
     }
 

@@ -21,6 +21,17 @@ final class ReaderSession {
     let playbackState = PlaybackState()
     let lookup: LookupController
 
+    /// The entry this open belongs to, from the seed. Empty when no library
+    /// row could be read; a mark then fails instead of guessing a second key.
+    let entryKey: String
+    /// The human finished flag, read from the row at open and updated after
+    /// each successful mark or undo. The chrome menu and the library
+    /// checkmark both read this one value.
+    private(set) var isMarkedFinished: Bool
+    /// Writes the mark and returns true when it landed. Set by `AppModel`,
+    /// which owns the store path, the library refresh and the failure line.
+    @ObservationIgnored var onMarkFinished: ((Bool) -> Bool)?
+
     private let speech: SpeechController
     private let pronouncer = WordPronouncer()
     private let speedStore: SpeedStore
@@ -51,6 +62,8 @@ final class ReaderSession {
         self.document = seed.document
         self.spoken = seed.spoken
         self.blockRoles = seed.blockRoles
+        self.entryKey = seed.entryKey
+        self.isMarkedFinished = seed.markedDone
         self.speech = speech
         self.telemetry = telemetry
         self.speedStore = speedStore
@@ -72,6 +85,17 @@ final class ReaderSession {
 
     func warmUp() {
         speech.warmUp()
+    }
+
+    // MARK: - Mark finished
+
+    /// Marks the article finished, or undoes that mark. The store write owns
+    /// the value: the label flips only when the write succeeds, so the menu
+    /// and the library checkmark cannot disagree. A no-op on the same value.
+    func setMarkedFinished(_ marked: Bool) {
+        guard marked != isMarkedFinished else { return }
+        guard onMarkFinished?(marked) == true else { return }
+        isMarkedFinished = marked
     }
 
     // MARK: - Resume

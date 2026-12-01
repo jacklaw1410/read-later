@@ -40,6 +40,10 @@ public enum AccessibilityID {
     public static let railSpeedLadder = "rail.speed.ladder"
     public static let followDot = "follow.dot"
     public static let clock = "clock"
+    public static let readerOptions = "reader.options"
+    /// Mark finished, and its undo, in the reading menu. One control, two
+    /// states: the identifier stays while the label flips.
+    public static let readerMarkFinished = "reader.markFinished"
 
     // Legacy aliases. SwiftUI keeps one identifier per view, so the rail
     // carries the canonical rail ID. Tests query through these constants,

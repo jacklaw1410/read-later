@@ -60,6 +60,12 @@ public enum TelemetryName {
     public static let playbackPlay = "playback.play"
     public static let playbackPause = "playback.pause"
     public static let playbackFinished = "playback.finished"
+    /// Human finished signal from the reading menu. `marked_at` carries the
+    /// timestamp the same write stored on the entry; the undo event sends an
+    /// empty one because undo clears the field. Learnings read these events
+    /// and `markedDone`, never mechanical `finished` or `reachedEnd`.
+    public static let finishedMark = "finished.mark"
+    public static let finishedUndo = "finished.undo"
     public static let lookupStart = "lookup.start"
     public static let lookupHit = "lookup.hit"
     public static let lookupMiss = "lookup.miss"

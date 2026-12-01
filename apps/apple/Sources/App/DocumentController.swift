@@ -22,6 +22,7 @@ enum LibraryActionError: Sendable {
     case openFailed
     case needsLink
     case saveFailed
+    case markFailed
     case refreshFailed
     case forgetFailed
     case readFailed
@@ -163,7 +164,17 @@ final class DocumentController {
                 RawPage(html: page.html, status: page.status, finalURL: page.url),
                 for: document)
         }
-        let seed = ReaderSeed(document: document, savedWordIndex: startWord)
+        // The library read is needed twice: the outcome lists it, and the
+        // session seeds its human finished state from the same row, so a
+        // reopened article shows Undo exactly when the checkmark does. Match
+        // by entry key, not document id: a new version of a marked article
+        // must still open with its mark.
+        let library = librarySnapshot()
+        let key = ReadLaterStore.Store.entryKey(for: document)
+        let row = library.rows?.first { $0.entryKey == key }
+        let seed = ReaderSeed(
+            document: document, savedWordIndex: startWord,
+            entryKey: row?.entryKey ?? "", markedDone: row?.markedDone ?? false)
         let next = ReaderSession(
             seed: seed, speech: speech, lookupProvider: lookup, packs: packs,
             connectivity: connectivity, telemetry: telemetry, speedStore: speedStore)
@@ -324,6 +335,41 @@ final class DocumentController {
         }
         let library = librarySnapshot()
         return LibraryUpdate(rows: library.rows, error: failure ?? library.error)
+    }
+
+    /// Writes the human finished mark and records the mark or undo event.
+    /// A mark stores its timestamp on the entry; an undo clears the flag and
+    /// the timestamp together, so the pair never disagrees. The library list
+    /// refreshes here, so the checkmark follows without a relaunch. Local
+    /// only: no sync row, like the rest of the place.
+    func setMarkedFinished(
+        session: ReaderSession, marked: Bool, at date: Date = .now
+    ) -> (applied: Bool, library: LibraryUpdate) {
+        guard let store else {
+            return (false, LibraryUpdate(rows: nil, error: .noStore))
+        }
+        // An empty key means the open could not read its entry. The library
+        // lists entries now, so there is no second handle to guess a mark
+        // from: fail rather than mark some other row.
+        guard !session.entryKey.isEmpty else {
+            return (false, LibraryUpdate(rows: nil, error: .markFailed))
+        }
+        var failure: LibraryActionError?
+        do {
+            try store.setMarkedDone(
+                entryKey: session.entryKey, markedDone: marked, at: date)
+        } catch {
+            failure = .markFailed
+        }
+        if failure == nil {
+            // The row timestamp, not the event clock: a mark and its event
+            // name the same instant. An undo has no stamp to carry.
+            telemetry.record(
+                marked ? TelemetryName.finishedMark : TelemetryName.finishedUndo,
+                fields: ["marked_at": marked ? date.formatted(.iso8601) : ""])
+        }
+        let library = librarySnapshot()
+        return (failure == nil, LibraryUpdate(rows: library.rows, error: failure ?? library.error))
     }
 
     func releaseCopy(_ row: ReadingPosition) -> LibraryUpdate {
