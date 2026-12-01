@@ -54,6 +54,42 @@ final class ReaderSessionLookupTests: XCTestCase {
         XCTAssertNotEqual(speech.state, .speaking, "close must not start a voice that was not live")
     }
 
+    // MARK: - Overlay dismissal
+
+    func test_dismissOverlayClosesCardAndRestoresPlayback() async {
+        let speech = makeSpeech()
+        let session = makeSession(speech: speech, lookup: FakeLookup())
+        session.togglePlay()
+
+        session.lookup.tap(slot: nil, word: "zxqv")
+        await waitUntil { session.lookup.state.card != nil }
+        XCTAssertEqual(speech.state, .paused)
+
+        XCTAssertTrue(session.lookup.dismissOverlay())
+        XCTAssertNil(session.lookup.state.card)
+        XCTAssertEqual(speech.state, .speaking)
+    }
+
+    func test_dismissOverlayClosesNoteAndRestoresPlayback() {
+        let speech = makeSpeech()
+        let session = makeSession(speech: speech, lookup: FakeLookup())
+        session.togglePlay()
+        session.openNote(0)
+        XCTAssertEqual(speech.state, .paused)
+
+        XCTAssertTrue(session.lookup.dismissOverlay())
+        XCTAssertNil(session.lookup.state.note)
+        XCTAssertEqual(speech.state, .speaking)
+    }
+
+    func test_dismissOverlayReportsNoOpenOverlay() {
+        let session = makeSession(speech: makeSpeech(), lookup: FakeLookup())
+
+        XCTAssertFalse(session.lookup.dismissOverlay())
+        XCTAssertNil(session.lookup.state.card)
+        XCTAssertNil(session.lookup.state.note)
+    }
+
     // MARK: - Stale generation
 
     func test_slowEarlierResultIsDroppedAfterNewerTap() async {
