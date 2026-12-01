@@ -172,6 +172,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                         GeometryReader { geo in
                             Color.clear.preference(key: ViewportHeightKey.self, value: geo.size.height)
                         }
+                        // Measurement only. A plain `Color.clear` overlay is
+                        // hit-testable in SwiftUI and covered the whole page,
+                        // so no click reached the text view or a block control.
+                        .allowsHitTesting(false)
                     }
                     .trackUserDriving($userDriving) {
                         holdDetector.endGesture()

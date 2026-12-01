@@ -24,6 +24,10 @@ public enum AccessibilityID {
     public static let readerBack = "reader.back"
     public static let readerWash = "reader.wash"
     public static let readerFootnote = "reader.footnote"
+    public static let readerFootnoteClose = "reader.footnote.close"
+    /// The footnote marker's control. It is a real button, not the drawn
+    /// superscript: VoiceOver and the UI journeys both need a target.
+    public static let readerFootnoteMarker = "reader.footnote.marker"
     /// Session notice (rewrite gate, lost library row). Persists for the
     /// session by design: it explains the starting place, not a moment.
     public static let readerNotice = "reader.notice"

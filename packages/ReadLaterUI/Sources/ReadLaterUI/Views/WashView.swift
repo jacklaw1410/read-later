@@ -18,9 +18,10 @@ public struct WashableText: View {
     private var tone: WashableTextTone
     /// Paragraph alignment. Table cells centre; running text keeps natural.
     private var alignment: NSTextAlignment
-    /// A footnote marker drawn as a superscript at the end of the text. It is
-    /// display only: it never enters `Block.text`, so the wash ranges and the
-    /// spoken plan cannot see it.
+    /// A footnote marker drawn as a superscript at the end of the text. It
+    /// never enters `Block.text`, so the wash ranges and the spoken plan
+    /// cannot see it. SwiftUI places the real control over the drawn run:
+    /// the glyph alone is not an accessibility element.
     private var marker: String?
     /// True when this block holds the word the voice is on and the reader has
     /// not taken the page over. The platform view then keeps that word in view
@@ -28,6 +29,10 @@ public struct WashableText: View {
     private var followsWash: Bool
     private var onTapWord: (WordSlot?, String) -> Void
     private var onTapMarker: (() -> Void)?
+    /// The marker's 44 pt target, reported by the text view in block-local
+    /// coordinates. The button lives in SwiftUI so the click arrives in the
+    /// scrolled coordinate space the reader actually shows.
+    @State private var markerRect: CGRect?
 
     public init(
         text: String,
@@ -58,18 +63,36 @@ public struct WashableText: View {
     }
 
     public var body: some View {
-        _WashableTextView(
-            text: text,
-            slots: slots,
-            marks: washMarks(slots: slots, wash: wash, playback: playback, selectedWordIndex: selectedWordIndex),
-            style: style,
-            tone: tone,
-            alignment: alignment,
-            marker: marker,
-            followsWash: followsWash,
-            onTapWord: onTapWord,
-            onTapMarker: onTapMarker
-        )
+        ZStack(alignment: .topLeading) {
+            _WashableTextView(
+                text: text,
+                slots: slots,
+                marks: washMarks(slots: slots, wash: wash, playback: playback, selectedWordIndex: selectedWordIndex),
+                style: style,
+                tone: tone,
+                alignment: alignment,
+                marker: marker,
+                followsWash: followsWash,
+                onTapWord: onTapWord,
+                onTapMarker: onTapMarker,
+                onMarkerRect: { rect in
+                    DispatchQueue.main.async {
+                        if markerRect != rect { markerRect = rect }
+                    }
+                }
+            )
+            if let rect = markerRect, let onTapMarker {
+                Button(action: onTapMarker) {
+                    Color.clear
+                }
+                .frame(width: rect.width, height: rect.height)
+                .contentShape(Rectangle())
+                .offset(x: rect.minX, y: rect.minY)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Footnote")
+                .accessibilityIdentifier(AccessibilityID.readerFootnoteMarker)
+            }
+        }
     }
 }
 
@@ -204,9 +227,19 @@ func revealWash(in textView: NSTextView) {
 /// untouched, and lets the paused and coincidence states carry an edge rule.
 final class _WashedTextView: NSTextView {
     weak var coordinator: _WashableTextView.Coordinator?
+    /// Reports the marker's 44 pt target in this view's coordinates. SwiftUI
+    /// places the accessible button there, because the click must arrive in
+    /// SwiftUI's scrolled coordinate space rather than AppKit's unscrolled one.
+    var onMarkerRect: ((NSRect?) -> Void)?
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         coordinator?.handleClick(at: point, in: self)
+    }
+
+    override func layout() {
+        super.layout()
+        reportMarkerRect()
     }
     /// UTF-16 length of the block text. Anything past it is the footnote
     /// marker run, which is a target, not a word.
@@ -253,6 +286,19 @@ final class _WashedTextView: NSTextView {
         box.origin.x += textContainerOrigin.x
         box.origin.y += textContainerOrigin.y
         return box
+    }
+
+    /// The prototype's 44 pt target around the drawn run, not the glyph box.
+    func markerHitRect() -> NSRect? {
+        guard let hit = markerRect() else { return nil }
+        return hit.insetBy(
+            dx: -max(0, (44 - hit.width) / 2),
+            dy: -max(0, (44 - hit.height) / 2)
+        )
+    }
+
+    func reportMarkerRect() {
+        onMarkerRect?(markerHitRect())
     }
 
     func revealWash(anchorFraction: CGFloat = 0.5) {
@@ -408,6 +454,8 @@ struct _WashableTextView: NSViewRepresentable {
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
     var onTapMarker: (() -> Void)?
+    /// Called with the marker's 44 pt target in the text view's coordinates.
+    var onMarkerRect: ((CGRect?) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -424,6 +472,7 @@ struct _WashableTextView: NSViewRepresentable {
         let click = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleClick(_:)))
         textView.addGestureRecognizer(click)
         textView.coordinator = context.coordinator
+        textView.onMarkerRect = onMarkerRect
         context.coordinator.onTapWord = onTapWord
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.bodyLength = (text as NSString).length
@@ -436,6 +485,7 @@ struct _WashableTextView: NSViewRepresentable {
         context.coordinator.slots = slots
         textView.setWashMarks(marks)
         context.coordinator.applyMarks(marks, to: textView)
+        textView.reportMarkerRect()
         if followsWash {
             DispatchQueue.main.async { revealWash(in: textView) }
         }
@@ -447,6 +497,7 @@ struct _WashableTextView: NSViewRepresentable {
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.bodyLength = (text as NSString).length
         context.coordinator.slots = slots
+        (textView as? _WashedTextView)?.onMarkerRect = onMarkerRect
         if context.coordinator.lastText != text
             || context.coordinator.lastStyle != style
             || context.coordinator.lastTone != tone
@@ -458,6 +509,9 @@ struct _WashableTextView: NSViewRepresentable {
             context.coordinator.lastTone = tone
             context.coordinator.lastAlignment = alignment
             context.coordinator.lastMarks = []
+            // The marker run moved even when the block kept its height, so a
+            // size change alone cannot be trusted to reposition the control.
+            (textView as? _WashedTextView)?.reportMarkerRect()
         }
         context.coordinator.applyMarks(marks, to: textView)
         if followsWash, marks != context.coordinator.lastRevealedMarks {
@@ -910,6 +964,9 @@ struct _WashableTextView: UIViewRepresentable {
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
     var onTapMarker: (() -> Void)?
+    /// macOS reports the marker target for the SwiftUI control. The iOS path
+    /// taps the marker through the text view, so it has nothing to report.
+    var onMarkerRect: ((CGRect?) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
