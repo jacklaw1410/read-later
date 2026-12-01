@@ -3,7 +3,7 @@ import ReadLaterStore
 import ReadLaterUI
 
 /// Feeds `LibraryView` from the app model. An action maps its row back to the
-/// store position with the same content hash, so it reaches the article shown.
+/// store position with the same entry key, so it reaches the article shown.
 @MainActor
 final class LibraryAdapter: LibraryProvider {
     private let model: AppModel
@@ -49,9 +49,6 @@ final class LibraryAdapter: LibraryProvider {
     }
 
     private func storedPosition(for row: LibraryRow) -> ReadingPosition? {
-        guard !row.entryKey.isEmpty else {
-            return model.library.first { $0.contentHash == row.contentHash }
-        }
-        return model.library.first { $0.entryKey == row.entryKey }
+        model.library.first { $0.entryKey == row.entryKey }
     }
 }

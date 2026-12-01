@@ -4,10 +4,10 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// The Entry/Version expand step: one migration creates both tables and
-/// backfills every started article, and each flat-row write mirrors into
-/// them. Reads still use the flat row (research `spec/library-identity.md`
-/// §§3, 6; `SCOPE.md` §5 2026-11-30).
+/// The Entry/Version tables: one migration creates both and backfills every
+/// started article; v10 drops the flat row after the switch. Reads and writes
+/// use the entry tables only (research `spec/library-identity.md` §§3, 6;
+/// `SCOPE.md` §5 2026-11-30).
 @Suite("Entry and version tables")
 struct LibraryTablesTests {
     @Test("Migration backfills every stored row shape")
@@ -97,6 +97,58 @@ struct LibraryTablesTests {
         #expect(try Self.versions(reopened).count == 4)
     }
 
+    @Test("v10 leaves a populated v9 store on the fresh-install schema")
+    func upgradeMatchesFreshSchema() throws {
+        let upDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ReadLaterStoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: upDir, withIntermediateDirectories: true)
+        defer { removeTemporaryStore(at: upDir) }
+        let upURL = upDir.appendingPathComponent("store.sqlite")
+
+        // A populated previous-schema store: one flat row and the identity
+        // rows v8 would have written beside it.
+        let queue = try DatabaseQueue(path: upURL.path)
+        try makeMigrator().migrate(queue, upTo: "v9_entry_original_url")
+        try queue.write { db in
+            try Self.insertPosition(
+                db, hash: "upgrade-hash", documentID: UUID().uuidString,
+                title: "Upgrade", word: 4, saved: true, markedDone: false,
+                url: "https://example.com/upgrade", originalURL: nil, total: 50,
+                extractor: 1, furthest: 4, updatedAt: 1000.0)
+            try LibraryIdentity.upsertEntry(
+                db, entryKey: "https://example.com/upgrade", kind: "link",
+                title: "Upgrade", saved: true, markedDone: false, originalURL: nil,
+                createdAt: 1000, updatedAt: 1000)
+            try LibraryIdentity.upsertVersion(
+                db, entryKey: "https://example.com/upgrade", contentHash: "upgrade-hash",
+                extractorVersion: 1, documentID: UUID().uuidString,
+                totalWords: 50, wordIndex: 4, furthest: 4,
+                anchorHash: "", anchorHead: "", fetchedAt: 1000, updatedAt: 1000)
+        }
+
+        let upgraded = try Store(
+            databaseURL: upURL, device: "test-device", telemetry: TelemetryHub())
+
+        // The place survives the drop; no query reads the flat row.
+        let row = try #require(try upgraded.position(contentHash: "upgrade-hash"))
+        #expect(row.entryKey == "https://example.com/upgrade")
+        #expect(row.wordIndex == 4)
+        #expect(row.saved == true)
+
+        // A fresh install runs the same chain and lands on the same schema.
+        let freshDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ReadLaterStoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+        defer { removeTemporaryStore(at: freshDir) }
+        let freshURL = freshDir.appendingPathComponent("store.sqlite")
+        _ = try Store(databaseURL: freshURL, device: "test-device", telemetry: TelemetryHub())
+
+        let upgradedSchema = try Self.schema(upURL)
+        let freshSchema = try Self.schema(freshURL)
+        #expect(upgradedSchema == freshSchema)
+        #expect(!upgradedSchema.contains { $0.contains("reading_position") })
+    }
+
     @Test("Saving a document writes one entry and version")
     func saveDocumentWritesIdentity() throws {
         let (store, dir) = try makeTemporaryStore()
@@ -120,8 +172,8 @@ struct LibraryTablesTests {
         #expect(version.extractorVersion == document.plan.extractorVersion)
     }
 
-    @Test("Position writes mirror the flat row")
-    func positionMirrorsFlatRow() throws {
+    @Test("Position writes land on the version and the entry")
+    func positionWritesEntryAndVersion() throws {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
@@ -132,20 +184,16 @@ struct LibraryTablesTests {
         try store.recordPosition(of: document, wordIndex: 5)
         try store.recordPosition(of: document, wordIndex: 2)
 
-        let flat = try #require(try store.position(contentHash: hash))
-        let entry = try #require(try Self.entry(store, key: key))
         let version = try #require(try Self.version(
             store, entryKey: key, contentHash: hash))
-        #expect(version.wordIndex == flat.wordIndex)
-        #expect(version.furthest == flat.furthest)
-        #expect(version.totalWords == flat.totalWords)
-        #expect(version.anchorHash == flat.anchorHash)
-        #expect(entry.updatedAt == flat.updatedAt.timeIntervalSinceReferenceDate)
+        #expect(version.wordIndex == 2)
+        #expect(version.furthest == 5)
+        #expect(version.totalWords == SpokenWordNumbering(plan: document.plan).totalWords)
 
         // The human flag reaches the entry and can be cleared again.
-        try store.setSaved(contentHash: hash, saved: true)
+        try store.setSaved(entryKey: key, saved: true)
         #expect(try Self.entry(store, key: key)?.saved == true)
-        try store.setSaved(contentHash: hash, saved: false)
+        try store.setSaved(entryKey: key, saved: false)
         #expect(try Self.entry(store, key: key)?.saved == false)
     }
 
@@ -254,6 +302,24 @@ struct LibraryTablesTests {
 
     static func version(_ store: Store, entryKey: String, contentHash: String) throws -> VersionRow? {
         try versions(store).first { $0.entryKey == entryKey && $0.contentHash == contentHash }
+    }
+
+    /// Every table, index and trigger with its exact CREATE SQL. A fresh
+    /// install and an upgrade must produce the same text.
+    static func schema(_ databaseURL: URL) throws -> [String] {
+        let queue = try DatabaseQueue(path: databaseURL.path)
+        return try queue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT type, name, sql FROM sqlite_master
+                WHERE name NOT LIKE 'sqlite_%'
+                ORDER BY type, name
+                """).map { row in
+                    let type: String = row["type"]
+                    let name: String = row["name"]
+                    let sql: String? = row["sql"]
+                    return "\(type)|\(name)|\(sql ?? "")"
+                }
+        }
     }
 
     static func insertPosition(

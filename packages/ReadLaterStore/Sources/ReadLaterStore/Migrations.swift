@@ -305,5 +305,15 @@ func makeMigrator() -> DatabaseMigrator {
         }
     }
 
+    // v10 drops the flat row. v8 copied every column into `library_entry`
+    // and `library_version`, and v9 moved the pasted link onto the entry;
+    // from #70 on no query reads `reading_position`. The table is the last
+    // duplicate of identity and place, so the contract step removes it and
+    // the dual-write with it. Fresh installs still create and backfill the
+    // table in v3–v9, then drop it here, so both paths end on one schema.
+    migrator.registerMigration("v10_drop_flat_position") { db in
+        try db.execute(sql: "DROP TABLE reading_position")
+    }
+
     return migrator
 }

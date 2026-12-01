@@ -102,7 +102,7 @@ public struct ReadingPosition: Sendable, Hashable, Equatable {
     public var updatedAt: Date
 
     public init(
-        entryKey: String = "", contentHash: String, documentID: UUID, title: String,
+        entryKey: String, contentHash: String, documentID: UUID, title: String,
         wordIndex: Int, saved: Bool = false,
         url: URL? = nil, originalURL: URL? = nil, totalWords: Int = 0, furthest: Int? = nil,
         markedDone: Bool = false, extractorVersion: Int = 0,
@@ -555,7 +555,7 @@ public final class Store: Sendable {
     /// twice. The canonical URL stays: refetch falls back to it directly.
     public func clearOriginalURL(contentHash: String) throws {
         try timedWrite("position.original_url.clear", fields: ["contentHash": contentHash]) { db in
-            try LibraryIdentity.updateOriginalURL(db, contentHash: contentHash, entryKey: nil)
+            try LibraryIdentity.updateOriginalURL(db, contentHash: contentHash)
         }
     }
 
@@ -583,7 +583,7 @@ public final class Store: Sendable {
         try timedWrite("rescued_link.clear", fields: [
             "contentHash": contentHash, "documentID": documentID.uuidString,
         ]) { db in
-            try LibraryIdentity.updateOriginalURL(db, contentHash: contentHash, entryKey: nil)
+            try LibraryIdentity.updateOriginalURL(db, contentHash: contentHash)
             try db.execute(
                 sql: "UPDATE document SET original_url = NULL WHERE id = ?",
                 arguments: [documentID.uuidString])
@@ -619,14 +619,8 @@ public final class Store: Sendable {
         let createdAt = newDocument.addedAt.timeIntervalSinceReferenceDate
         let originalURL = newDocument.originalURL?.absoluteString ?? oldRow.originalURL?.absoluteString
         try timedWrite("position.supersede") { db in
-            let oldKey: String?
-            if oldRow.entryKey.isEmpty {
-                oldKey = try LibraryIdentity.entryKey(db, forContentHash: oldRow.contentHash)
-            } else {
-                oldKey = oldRow.entryKey
-            }
             try LibraryIdentity.deleteVersion(
-                db, entryKey: oldKey, contentHash: oldRow.contentHash,
+                db, entryKey: oldRow.entryKey, contentHash: oldRow.contentHash,
                 extractorVersion: oldRow.extractorVersion)
             // Id-filed pages read before any delete: a raw page saved with a
             // mutated plan under the old id keys a different hash than the
@@ -735,14 +729,6 @@ public final class Store: Sendable {
         }
     }
 
-    /// Compatibility lookup for callers that still hold a content hash. An
-    /// entry key is the right handle once the library lists entries.
-    public func setSaved(contentHash: String, saved: Bool) throws {
-        try timedWrite("position.saved") { db in
-            try LibraryIdentity.updateSaved(db, contentHash: contentHash, saved: saved)
-        }
-    }
-
     /// Releases the derived bytes for one entry and keeps its place. Every
     /// version's document under the entry goes, so a later open refetches
     /// from the kept URL; the entries and places stay. The document deletes
@@ -755,19 +741,6 @@ public final class Store: Sendable {
         for value in documentIDs {
             guard let id = UUID(uuidString: value) else { continue }
             try deleteDocument(id: id)
-        }
-    }
-
-    /// Compatibility release for a single copy. Prefer `releaseCopy(entryKey:)`
-    /// now that the library lists entries.
-    public func releaseCopy(documentID: UUID) throws {
-        let entryKey = try dbQueue.read { db in
-            try LibraryIdentity.entryKey(db, forDocumentID: documentID.uuidString)
-        }
-        if let entryKey {
-            try releaseCopy(entryKey: entryKey)
-        } else {
-            try deleteDocument(id: documentID)
         }
     }
 
@@ -784,19 +757,6 @@ public final class Store: Sendable {
         }
         try timedWrite("position.forget") { db in
             try LibraryIdentity.tombstoneEntry(db, entryKey: entryKey, at: .now)
-        }
-    }
-
-    /// Compatibility forget for callers that still hold a content hash.
-    public func forget(contentHash: String, documentID: UUID) throws {
-        let entryKey = try dbQueue.read { db in
-            try LibraryIdentity.entryKey(db, forContentHash: contentHash)
-        }
-        if let entryKey {
-            try forget(entryKey: entryKey)
-        } else {
-            try releaseCopy(documentID: documentID)
-            try dismissPosition(contentHash: contentHash)
         }
     }
 

@@ -4,8 +4,8 @@ import ReadLaterCore
 @testable import ReadLaterStore
 
 /// The switch step: the library lists entries, and Save, Refresh, Remove and
-/// the place all read and write the Entry/Version tables. The flat row is a
-/// dual-written mirror only (research `spec/library-identity.md` §§3, 6, 8).
+/// the place all read and write the Entry/Version tables (research
+/// `spec/library-identity.md` §§3, 6, 8).
 @Suite("Library entries are the read path")
 struct LibraryEntryReadsTests {
     @Test("The list shows one row per entry, resolving the newest version")

@@ -524,7 +524,7 @@ struct LibraryIdentityTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 3)
         let oldKey = Store.resumeKey(for: document)
-        try store.setSaved(contentHash: oldKey, saved: true)
+        try store.setSaved(entryKey: LibraryIdentity.entryKey(for: document), saved: true)
         let oldRow = try #require(try store.position(contentHash: oldKey))
 
         var plan2 = makeSamplePlan()
@@ -565,8 +565,8 @@ struct LibraryIdentityTests {
         try store.save(document: document4)
         try store.recordPosition(of: document4, wordIndex: 2)
         let key4 = Store.resumeKey(for: document4)
-        try store.setSaved(contentHash: key4, saved: true)
-        try store.releaseCopy(documentID: document4.id)
+        try store.setSaved(entryKey: LibraryIdentity.entryKey(for: document4), saved: true)
+        try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document4))
         #expect(try store.document(id: document4.id) == nil)
         let presentRow = try #require(try store.position(contentHash: key4))
         #expect(presentRow.saved == true)
@@ -590,7 +590,7 @@ struct LibraryIdentityTests {
     @Test("Negative totalWords heals to zero instead of rendering")
     func negativeTotalHeals() throws {
         let row = ReadingPosition(
-            contentHash: "x", documentID: UUID(), title: "T", wordIndex: 0,
+            entryKey: "paste:x", contentHash: "x", documentID: UUID(), title: "T", wordIndex: 0,
             totalWords: -1, updatedAt: Date(timeIntervalSinceReferenceDate: 0))
         #expect(row.totalWords == 0)
         #expect(row.reachedEnd == false)
@@ -679,33 +679,33 @@ struct LibraryIdentityTests {
     @Test("Explicit furthest cannot overshoot the length")
     func explicitFurthestClamps() {
         let row = ReadingPosition(
-            contentHash: "x", documentID: UUID(), title: "T",
+            entryKey: "paste:x", contentHash: "x", documentID: UUID(), title: "T",
             wordIndex: 0, totalWords: 50, furthest: 999,
             updatedAt: .now)
         #expect(row.furthest == 49)
         #expect(row.reachedEnd == true)
         // Total zero: no length to reach, never reached.
         let empty = ReadingPosition(
-            contentHash: "e", documentID: UUID(), title: "E",
+            entryKey: "paste:e", contentHash: "e", documentID: UUID(), title: "E",
             wordIndex: 5, totalWords: 0, furthest: 999,
             updatedAt: .now)
         #expect(empty.furthest == 0)
         #expect(empty.reachedEnd == false)
         // Negative furthest floors at zero.
         let negative = ReadingPosition(
-            contentHash: "n", documentID: UUID(), title: "N",
+            entryKey: "paste:n", contentHash: "n", documentID: UUID(), title: "N",
             wordIndex: 3, totalWords: 50, furthest: -5,
             updatedAt: .now)
         #expect(negative.furthest == 0)
         // The word clamps too: decode heals the whole row.
         let wild = ReadingPosition(
-            contentHash: "w", documentID: UUID(), title: "W",
+            entryKey: "paste:w", contentHash: "w", documentID: UUID(), title: "W",
             wordIndex: 999, totalWords: 50,
             updatedAt: .now)
         #expect(wild.wordIndex == 49)
         #expect(wild.furthest == 49)
         let before = ReadingPosition(
-            contentHash: "b", documentID: UUID(), title: "B",
+            entryKey: "paste:b", contentHash: "b", documentID: UUID(), title: "B",
             wordIndex: -3, totalWords: 50,
             updatedAt: .now)
         #expect(before.wordIndex == 0)
@@ -868,16 +868,19 @@ struct LibraryIdentityTests {
 
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
 
-        // Schema: both indexes and the raw-page table exist after one pass.
+        // Schema: the flat row is gone after the contract step; the
+        // remaining indexes and the raw-page table exist after one pass.
         let artifacts: [String] = try store.dbQueue.read { db in
             try String.fetchAll(db, sql: """
                 SELECT name FROM sqlite_master
-                WHERE name IN ('idx_reading_position_url', 'idx_document_sha', 'idx_raw_page_document', 'raw_page')
+                WHERE name IN (
+                    'reading_position', 'idx_reading_position_url',
+                    'idx_document_sha', 'idx_raw_page_document', 'raw_page')
                 ORDER BY name
                 """)
         }
         #expect(artifacts == [
-            "idx_document_sha", "idx_raw_page_document", "idx_reading_position_url", "raw_page",
+            "idx_document_sha", "idx_raw_page_document", "raw_page",
         ])
 
         // Source hash backfills from the plan; a corrupt plan leaves NULL.
@@ -969,35 +972,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document2, wordIndex: 0)
         let key2 = Store.resumeKey(for: document2)
         #expect(try store.siblingRows(url: "https://example.com/article", excluding: key2).map(\.contentHash) == ["released-old"])
-    }
-
-    @Test("A flat-only row is no longer a library entry")
-    func flatOnlyRowIsNotRead() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ReadLaterStoreTests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { removeTemporaryStore(at: dir) }
-        let databaseURL = dir.appendingPathComponent("store.sqlite")
-
-        let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
-        // A row written straight to the old shape after the migration: no
-        // entry, no version. Reads use the entry tables now, so the row is
-        // invisible until a migration or a real write makes identity rows.
-        try store.dbQueue.write { db in
-            try db.execute(sql: """
-                INSERT INTO reading_position(
-                    content_hash, document_id, title, word_index, finished, saved, url, original_url, total_words,
-                    extractor_version, furthest, marked_done, anchor_hash, anchor_head, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [
-                    "flat-only", UUID().uuidString, "Flat only", 3, 0, 1,
-                    "", "HTTPS://EXAMPLE.COM/article?utm_source=x#frag",
-                    14, 0, 3, 0, "", "", 1000.0,
-                ])
-        }
-
-        #expect(try store.position(contentHash: "flat-only") == nil)
-        #expect(try store.recentPositions().isEmpty)
     }
 
     @Test("Sibling fallback never selects a live URL-less row")

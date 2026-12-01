@@ -13,7 +13,6 @@ enum Schema {
     /// Pre-v6 table name. Only the v1 creation and the v6 rename use it.
     static let legacyChangelog = "changelog"
     static let phraseFTS = "phrase_ft"
-    static let readingPosition = "reading_position"
     static let libraryEntry = "library_entry"
     static let libraryVersion = "library_version"
 
@@ -91,9 +90,9 @@ enum Schema {
             """)
     }
 
-    /// One row per started article: where the reader stopped. Keyed by content
-    /// hash so a re-pasted article resumes at the same word; the document id
-    /// is kept alongside as fallback for plans with an empty hash.
+    /// Creates the v3 flat position table. Migrations v3–v9 use it: v8
+    /// backfills the identity tables from it, v9 moves the pasted link, and
+    /// v10 drops it. No current code writes it.
     static func createReadingPositionTable(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE reading_position(

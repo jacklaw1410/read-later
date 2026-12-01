@@ -318,7 +318,7 @@ struct AnchorResolverTests {
     @Test("Row without an anchor resumes by proportion, skipping the anchor steps")
     func noAnchorUsesProportion() {
         let legacy = ReadingPosition(
-            contentHash: "legacy", documentID: UUID(), title: "Legacy",
+            entryKey: "paste:legacy", contentHash: "legacy", documentID: UUID(), title: "Legacy",
             wordIndex: 22, totalWords: 50, updatedAt: .now)
         #expect(AnchorResolver.resolveWordIndex(old: legacy, newPlan: makePlan(articleSentences)) == 22)
     }
