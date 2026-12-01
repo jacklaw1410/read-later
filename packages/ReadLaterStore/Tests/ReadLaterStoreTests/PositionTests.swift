@@ -184,9 +184,10 @@ struct LibraryTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 2)
         let key = Store.resumeKey(for: document)
+        let entryKey = LibraryIdentity.entryKey(for: document)
         #expect(try store.position(contentHash: key)?.saved == false)
 
-        try store.setSaved(contentHash: key, saved: true)
+        try store.setSaved(entryKey: entryKey, saved: true)
         #expect(try store.position(contentHash: key)?.saved == true)
 
         // The reader keeps reading: the flag must not be reset by a write.
@@ -194,7 +195,7 @@ struct LibraryTests {
         #expect(try store.position(contentHash: key)?.saved == true)
         #expect(try store.savedPositions().count == 1)
 
-        try store.setSaved(contentHash: key, saved: false)
+        try store.setSaved(entryKey: entryKey, saved: false)
         #expect(try store.savedPositions().isEmpty)
     }
 
@@ -207,7 +208,7 @@ struct LibraryTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 3)
 
-        try store.releaseCopy(documentID: document.id)
+        try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document))
 
         #expect(try store.document(id: document.id) == nil)
         #expect(try store.position(contentHash: Store.resumeKey(for: document))?.wordIndex == 3)
@@ -222,7 +223,7 @@ struct LibraryTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 3)
 
-        try store.forget(contentHash: Store.resumeKey(for: document), documentID: document.id)
+        try store.forget(entryKey: LibraryIdentity.entryKey(for: document))
 
         #expect(try store.document(id: document.id) == nil)
         #expect(try store.position(contentHash: Store.resumeKey(for: document)) == nil)
@@ -269,7 +270,7 @@ struct PositionOriginTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 1)
 
-        try store.releaseCopy(documentID: document.id)
+        try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document))
 
         let rows = try store.recentPositions()
         #expect(rows.count == 1)

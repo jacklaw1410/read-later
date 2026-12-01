@@ -2,13 +2,13 @@ import Foundation
 import GRDB
 import ReadLaterCore
 
-/// The Entry/Version layer beside the flat `reading_position` row.
+/// The Entry/Version layer that owns library identity and place.
 ///
 /// Entry identity is settled (research `spec/library-identity.md` §§3, 6,
 /// `SCOPE.md` §5 2026-11-30): a link keys by its canonical URL, a paste by
-/// `paste:<content_hash>`. Every read now projects the newest version under
-/// an entry, and every action writes the entry. The flat row stays as a
-/// dual-written mirror until the contract step drops it.
+/// `paste:<content_hash>`. Every read projects the newest version under an
+/// entry, and every action writes the entry. The flat `reading_position` row
+/// was a dual-written mirror until v10 dropped it; nothing here touches it.
 enum LibraryIdentity {
     /// Keeps paste keys out of the URL namespace. Byte-identical text can
     /// never share an entry with a link (research `spec/library-identity.md`
@@ -255,8 +255,6 @@ enum LibraryIdentity {
             extractorVersion: document.plan.extractorVersion,
             documentID: document.id.uuidString, totalWords: total,
             fetchedAt: fetched, updatedAt: fetched)
-        try updateFlatMirror(db, entryKey: key, contentHash: hash,
-                             extractorVersion: document.plan.extractorVersion)
     }
 
     /// Writes one reading tick. Entry identity prefers the version already
@@ -299,8 +297,6 @@ enum LibraryIdentity {
             totalWords: totalWords, wordIndex: wordIndex,
             anchorHash: anchor.hash, anchorHead: anchor.head,
             fetchedAt: updated, updatedAt: updated)
-        try upsertFlatMirror(db, entryKey: key, contentHash: contentHash,
-                             extractorVersion: extractorVersion)
     }
 
     /// Mirrors the human saved flag on the entry. The flag has no timestamp
@@ -309,60 +305,23 @@ enum LibraryIdentity {
         try db.execute(
             sql: "UPDATE library_entry SET saved = ? WHERE entry_key = ?",
             arguments: [saved, entryKey])
-        try db.execute(sql: """
-            UPDATE reading_position SET saved = ?
-            WHERE content_hash IN (
-                SELECT content_hash FROM library_version WHERE entry_key = ?
-            )
-            """, arguments: [saved, entryKey])
     }
 
-    /// Legacy hash lookup for callers that still hold a content hash.
-    static func updateSaved(_ db: Database, contentHash: String, saved: Bool) throws {
-        guard let key = try entryKey(db, forContentHash: contentHash) else {
-            try db.execute(
-                sql: "UPDATE reading_position SET saved = ? WHERE content_hash = ?",
-                arguments: [saved, contentHash])
-            return
-        }
-        try updateSaved(db, entryKey: key, saved: saved)
-    }
-
-    /// Sets the pasted link as provenance on the newest entry for this hash
-    /// and on its flat mirror.
-    static func updateOriginalURL(_ db: Database, contentHash: String, entryKey: String?) throws {
-        let key: String?
-        if let entryKey {
-            key = entryKey
-        } else {
-            key = try self.entryKey(db, forContentHash: contentHash)
-        }
-        if let key {
-            try db.execute(
-                sql: "UPDATE library_entry SET original_url = ? WHERE entry_key = ?",
-                arguments: [nil, key])
-        }
+    /// Sets the pasted link as provenance on the newest entry for this hash.
+    static func updateOriginalURL(_ db: Database, contentHash: String) throws {
+        guard let key = try entryKey(db, forContentHash: contentHash) else { return }
         try db.execute(
-            sql: "UPDATE reading_position SET original_url = NULL WHERE content_hash = ?",
-            arguments: [contentHash])
+            sql: "UPDATE library_entry SET original_url = ? WHERE entry_key = ?",
+            arguments: [nil, key])
     }
 
-    /// Entry key for a content hash. Nil when the hash only exists in the
-    /// legacy flat row.
+    /// Entry key for a content hash. Nil when no version carries the hash.
     static func entryKey(_ db: Database, forContentHash contentHash: String) throws -> String? {
         try String.fetchOne(db, sql: """
             SELECT entry_key FROM library_version
             WHERE content_hash = ?
             ORDER BY updated_at DESC, rowid DESC LIMIT 1
             """, arguments: [contentHash])
-    }
-
-    static func entryKey(_ db: Database, forDocumentID documentID: String) throws -> String? {
-        try String.fetchOne(db, sql: """
-            SELECT entry_key FROM library_version
-            WHERE document_id = ?
-            ORDER BY updated_at DESC, rowid DESC LIMIT 1
-            """, arguments: [documentID])
     }
 
     static func documentIDs(_ db: Database, entryKey: String) throws -> [String] {
@@ -372,25 +331,14 @@ enum LibraryIdentity {
     }
 
     /// Retires one version after a changed-content refetch. The version row
-    /// and its flat mirror go; versions under another entry with the same
-    /// hash are not touched.
+    /// goes; versions under another entry with the same hash are not touched.
     static func deleteVersion(
-        _ db: Database, entryKey: String?, contentHash: String, extractorVersion: Int
+        _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int
     ) throws {
-        if let entryKey {
-            try db.execute(sql: """
-                DELETE FROM library_version
-                WHERE entry_key = ? AND content_hash = ? AND extractor_version = ?
-                """, arguments: [entryKey, contentHash, extractorVersion])
-        } else {
-            try db.execute(sql: """
-                DELETE FROM library_version
-                WHERE content_hash = ? AND extractor_version = ?
-                """, arguments: [contentHash, extractorVersion])
-        }
-        try db.execute(
-            sql: "DELETE FROM reading_position WHERE content_hash = ?",
-            arguments: [contentHash])
+        try db.execute(sql: """
+            DELETE FROM library_version
+            WHERE entry_key = ? AND content_hash = ? AND extractor_version = ?
+            """, arguments: [entryKey, contentHash, extractorVersion])
     }
 
     /// Seeds the new version after a refetch. A raced first tick must keep
@@ -428,8 +376,6 @@ enum LibraryIdentity {
                 entryKey, contentHash, extractorVersion, documentID, totalWords,
                 wordIndex, furthest, anchorHash, anchorHead, updated, updated,
             ])
-        try upsertFlatMirror(db, entryKey: entryKey, contentHash: contentHash,
-                             extractorVersion: extractorVersion)
     }
 
     /// Drops the launch offer. The newest version for this hash goes; an
@@ -452,25 +398,16 @@ enum LibraryIdentity {
                     """, arguments: [date.timeIntervalSinceReferenceDate, key])
             }
         }
-        try db.execute(
-            sql: "DELETE FROM reading_position WHERE content_hash = ?",
-            arguments: [contentHash])
     }
 
     /// Remove: one tombstone on the entry covers every version under it.
-    /// Locally the flat mirrors go so no query reads a live-looking row.
+    /// Locally the version rows go so no query reads a live-looking row.
     static func tombstoneEntry(_ db: Database, entryKey: String, at date: Date) throws {
         try db.execute(sql: """
             UPDATE library_entry
             SET deleted_at = COALESCE(deleted_at, ?), updated_at = max(updated_at, ?)
             WHERE entry_key = ?
             """, arguments: [date.timeIntervalSinceReferenceDate, date.timeIntervalSinceReferenceDate, entryKey])
-        try db.execute(sql: """
-            DELETE FROM reading_position
-            WHERE content_hash IN (
-                SELECT content_hash FROM library_version WHERE entry_key = ?
-            )
-            """, arguments: [entryKey])
         // A version whose document already went can still leave an orphan
         // raw page. Drop it unless another live document reads the bytes.
         try db.execute(sql: """
@@ -622,83 +559,6 @@ enum LibraryIdentity {
             """, arguments: [
                 entryKey, contentHash, extractorVersion, documentID, totalWords,
                 wordIndex, furthest, anchorHash, anchorHead, fetchedAt, updatedAt,
-            ])
-    }
-
-    // MARK: - Flat mirror
-
-    /// Updates an existing flat row after a save or page write. It never
-    /// creates one: a save with no tick yet has no place to mirror.
-    private static func updateFlatMirror(
-        _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int
-    ) throws {
-        let exists = try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(SELECT 1 FROM reading_position WHERE content_hash = ?)
-            """, arguments: [contentHash]) ?? false
-        guard exists else { return }
-        try writeFlatMirror(db, entryKey: entryKey, contentHash: contentHash,
-                            extractorVersion: extractorVersion)
-    }
-
-    /// Writes the flat row for one version. Every tick and seed calls this:
-    /// the flat row is the compatibility mirror until the contract step.
-    private static func upsertFlatMirror(
-        _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int
-    ) throws {
-        try writeFlatMirror(db, entryKey: entryKey, contentHash: contentHash,
-                            extractorVersion: extractorVersion)
-    }
-
-    private static func writeFlatMirror(
-        _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int
-    ) throws {
-        guard let row = try Row.fetchOne(db, sql: """
-            SELECT \(projection)
-            FROM library_entry e
-            JOIN library_version v ON v.entry_key = e.entry_key
-            LEFT JOIN document d ON d.id = v.document_id
-            WHERE e.entry_key = ? AND v.content_hash = ? AND v.extractor_version = ?
-            LIMIT 1
-            """, arguments: [entryKey, contentHash, extractorVersion])
-        else { return }
-        let projected = try position(from: row)
-        try db.execute(sql: """
-            INSERT INTO reading_position(
-                content_hash, document_id, title, word_index, finished, saved, url, original_url,
-                total_words, extractor_version, furthest, marked_done, anchor_hash, anchor_head,
-                updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(content_hash) DO UPDATE SET
-                document_id = excluded.document_id,
-                title = excluded.title,
-                word_index = excluded.word_index,
-                finished = excluded.finished,
-                saved = excluded.saved,
-                url = excluded.url,
-                original_url = excluded.original_url,
-                total_words = excluded.total_words,
-                extractor_version = excluded.extractor_version,
-                furthest = excluded.furthest,
-                marked_done = excluded.marked_done,
-                anchor_hash = excluded.anchor_hash,
-                anchor_head = excluded.anchor_head,
-                updated_at = excluded.updated_at
-            """, arguments: [
-                projected.contentHash,
-                projected.documentID.uuidString,
-                projected.title,
-                projected.wordIndex,
-                projected.finished,
-                projected.saved,
-                projected.url?.absoluteString,
-                projected.originalURL?.absoluteString,
-                projected.totalWords,
-                projected.extractorVersion,
-                projected.furthest,
-                projected.markedDone,
-                projected.anchorHash,
-                projected.anchorHead,
-                projected.updatedAt.timeIntervalSinceReferenceDate,
             ])
     }
 

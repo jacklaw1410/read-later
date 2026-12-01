@@ -238,7 +238,7 @@ The link exactly as the reader pasted it, kept beside the canonical URL. A refet
 _Avoid_: source link, raw link
 
 **Reading position**:
-Where reading stands in an article: its place, saved flag, and finished flag. Seeded into the wash on reopen. The place is the spoken word index. One Entry holds the article identity and one Version holds each extraction's place, so a later copy of the same link finds the earlier place. The flat `reading_position` row is a dual-written mirror until the contract step.
+Where reading stands in an article: its place, saved flag, and finished flag. Seeded into the wash on reopen. The place is the spoken word index. One Entry holds the article identity and one Version holds each extraction's place, so a later copy of the same link finds the earlier place.
 _Avoid_: row, record, entry
 
 **Anchor**:

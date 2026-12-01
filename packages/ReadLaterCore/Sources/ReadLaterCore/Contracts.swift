@@ -192,10 +192,10 @@ public struct LibraryRow: Sendable, Hashable, Identifiable {
     public var finished: Bool
     public var saved: Bool
 
-    public var id: String { entryKey.isEmpty ? contentHash : entryKey }
+    public var id: String { entryKey }
 
     public init(
-        entryKey: String = "", contentHash: String, title: String, wordIndex: Int,
+        entryKey: String, contentHash: String, title: String, wordIndex: Int,
         totalWords: Int, finished: Bool, saved: Bool
     ) {
         self.entryKey = entryKey

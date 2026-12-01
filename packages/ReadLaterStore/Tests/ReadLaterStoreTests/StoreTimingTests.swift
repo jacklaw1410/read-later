@@ -19,7 +19,7 @@ struct StoreTimingTests {
 
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 3, source: "test")
-        try store.setSaved(contentHash: hash, saved: true)
+        try store.setSaved(entryKey: LibraryIdentity.entryKey(for: document), saved: true)
         // Changed-content refetch retires the old row and seeds the new one.
         var plan2 = makeSamplePlan()
         plan2.sourceSHA256 = "def"
@@ -33,8 +33,8 @@ struct StoreTimingTests {
             for: document)
         try store.clearRescuedLink(contentHash: hash, documentID: document.id)
         try store.dismissPosition(contentHash: hash)
-        try store.releaseCopy(documentID: document.id)
-        try store.forget(contentHash: hash, documentID: document.id)
+        try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document))
+        try store.forget(entryKey: LibraryIdentity.entryKey(for: document))
         try store.deleteDocument(id: document.id)
         // Last: the old row is already dismissed above, so this only seeds
         // the new hash row (saved carried from the captured old row).
