@@ -1,6 +1,6 @@
 # Reader presentation — PR screenshots
 
-Simulator screenshots from 2026-12-01, code at `2684040`, iPhone 16 (iOS 27.2), produced by `ReaderPresentationJourneyTests`. The figure and pixel captures were regenerated with their own frames before merge. They show the changed treatments requested in review:
+Simulator screenshots from 2026-12-01, code at `2684040`; capture fixes in `3f3156d`, iPhone 16 (iOS 27.2), produced by `ReaderPresentationJourneyTests`. The figure and pixel captures were regenerated with their own frames before merge. They show the changed treatments requested in review:
 
 | File | Treatment |
 |---|---|
