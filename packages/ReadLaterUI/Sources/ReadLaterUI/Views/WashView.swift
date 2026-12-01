@@ -16,6 +16,8 @@ public struct WashableText: View {
     private var selectedWordIndex: Int?
     private var style: WashableTextStyle
     private var tone: WashableTextTone
+    /// Paragraph alignment. Table cells centre; running text keeps natural.
+    private var alignment: NSTextAlignment
     /// A footnote marker drawn as a superscript at the end of the text. It is
     /// display only: it never enters `Block.text`, so the wash ranges and the
     /// spoken plan cannot see it.
@@ -35,6 +37,7 @@ public struct WashableText: View {
         selectedWordIndex: Int? = nil,
         style: WashableTextStyle = .body,
         tone: WashableTextTone = .ink,
+        alignment: NSTextAlignment = .natural,
         marker: String? = nil,
         followsWash: Bool = false,
         onTapWord: @escaping (WordSlot?, String) -> Void,
@@ -47,6 +50,7 @@ public struct WashableText: View {
         self.selectedWordIndex = selectedWordIndex
         self.style = style
         self.tone = tone
+        self.alignment = alignment
         self.marker = marker
         self.followsWash = followsWash
         self.onTapWord = onTapWord
@@ -60,6 +64,7 @@ public struct WashableText: View {
             marks: washMarks(slots: slots, wash: wash, playback: playback, selectedWordIndex: selectedWordIndex),
             style: style,
             tone: tone,
+            alignment: alignment,
             marker: marker,
             followsWash: followsWash,
             onTapWord: onTapWord,
@@ -398,6 +403,7 @@ struct _WashableTextView: NSViewRepresentable {
     var marks: [WashMark]
     var style: WashableTextStyle
     var tone: WashableTextTone
+    var alignment: NSTextAlignment
     var marker: String?
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
@@ -426,6 +432,7 @@ struct _WashableTextView: NSViewRepresentable {
         context.coordinator.lastText = text
         context.coordinator.lastStyle = style
         context.coordinator.lastTone = tone
+        context.coordinator.lastAlignment = alignment
         context.coordinator.slots = slots
         textView.setWashMarks(marks)
         context.coordinator.applyMarks(marks, to: textView)
@@ -443,11 +450,13 @@ struct _WashableTextView: NSViewRepresentable {
         if context.coordinator.lastText != text
             || context.coordinator.lastStyle != style
             || context.coordinator.lastTone != tone
+            || context.coordinator.lastAlignment != alignment
         {
             applyBaseStyle(to: textView)
             context.coordinator.lastText = text
             context.coordinator.lastStyle = style
             context.coordinator.lastTone = tone
+            context.coordinator.lastAlignment = alignment
             context.coordinator.lastMarks = []
         }
         context.coordinator.applyMarks(marks, to: textView)
@@ -464,6 +473,7 @@ struct _WashableTextView: NSViewRepresentable {
 
     private func applyBaseStyle(to textView: NSTextView) {
         let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment
         if style == .body {
         // Fixed 31 pt line box, no extra line spacing on top of it.
         paragraph.lineSpacing = 0
@@ -501,6 +511,7 @@ struct _WashableTextView: NSViewRepresentable {
         var lastText: String?
         var lastStyle: WashableTextStyle?
         var lastTone: WashableTextTone?
+        var lastAlignment: NSTextAlignment?
         var lastMarks: [WashMark] = []
         var lastRevealedMarks: [WashMark] = []
 
@@ -894,6 +905,7 @@ struct _WashableTextView: UIViewRepresentable {
     var marks: [WashMark]
     var style: WashableTextStyle
     var tone: WashableTextTone
+    var alignment: NSTextAlignment
     var marker: String?
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
@@ -915,7 +927,7 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.onTapWord = onTapWord
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.slots = slots
-        context.coordinator.rebuildBase(text: text, style: style, tone: tone, marker: marker)
+        context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
         textView.attributedText = context.coordinator.baseText
         context.coordinator.applyMarks(marks)
         (textView as? _WashedTextView)?.setWashMarks(marks)
@@ -935,9 +947,10 @@ struct _WashableTextView: UIViewRepresentable {
         if context.coordinator.lastText != text
             || context.coordinator.lastStyle != style
             || context.coordinator.lastTone != tone
+            || context.coordinator.lastAlignment != alignment
             || context.coordinator.lastMarker != marker
         {
-            context.coordinator.rebuildBase(text: text, style: style, tone: tone, marker: marker)
+            context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
             textView.attributedText = context.coordinator.baseText
             context.coordinator.lastMarks = []
         }
@@ -967,6 +980,7 @@ struct _WashableTextView: UIViewRepresentable {
         var lastText: String?
         var lastStyle: WashableTextStyle?
         var lastTone: WashableTextTone?
+        var lastAlignment: NSTextAlignment?
         var lastMarker: String?
         var lastMarks: [WashMark] = []
         var lastRevealedMarks: [WashMark] = []
@@ -975,10 +989,12 @@ struct _WashableTextView: UIViewRepresentable {
             text: String,
             style: WashableTextStyle,
             tone: WashableTextTone,
+            alignment: NSTextAlignment,
             marker: String?
         ) {
             defer { bodyLength = (text as NSString).length }
             let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = alignment
             if style == .body {
             // The line box is fixed at 31 pt, so the leading is the
             // difference between the type size and that box. Setting
@@ -1006,6 +1022,7 @@ struct _WashableTextView: UIViewRepresentable {
             lastText = text
             lastStyle = style
             lastTone = tone
+            lastAlignment = alignment
             lastMarker = marker
         }
 

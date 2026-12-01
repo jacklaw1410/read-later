@@ -268,7 +268,6 @@ struct ReaderScreen: View {
                 session.lookup.tap(blockID: blockID, slot: slot, word: word)
             },
             onTapNote: { session.openNote($0) },
-            pullQuotePolicy: session.pullQuotePolicy,
             onOpenExternal: { openURL($0) },
             onHold: {
                 // Programmatic scroll guard (spec: 500 ms). A reveal
@@ -447,7 +446,7 @@ struct ReaderScreen: View {
             CardSheet(onDismiss: { session.lookup.closeCard() }) {
                 Group {
                     switch card {
-                    case let .hit(result, wordIndex, wasPlaying, linkURL):
+                    case let .hit(result, wordIndex, wasPlaying):
                         LookupCard(
                             telemetry: telemetry,
                             result: result,
@@ -455,13 +454,13 @@ struct ReaderScreen: View {
                             wordIndex: wordIndex,
                             isCurrentWashWord: wordIndex != nil && wordIndex == session.washState.wordIndex,
                             onPronounce: { session.pronounce(result.word) },
-                            linkURL: linkURL,
+                            linkURL: session.lookup.linkURL,
                             onOpenLink: {
                                 if let url = session.openLinkURL() { openURL(url) }
                             },
                             onClose: { session.lookup.closeCard() }
                         )
-                    case let .miss(word, kind, wordIndex, wasPlaying, linkURL):
+                    case let .miss(word, kind, wordIndex, wasPlaying):
                         MissCardView(
                             telemetry: telemetry,
                             word: word,
@@ -473,7 +472,7 @@ struct ReaderScreen: View {
                             wasPlayingBeforeLookup: wasPlaying,
                             wordIndex: wordIndex,
                             onPronounce: { session.pronounce(word) },
-                            linkURL: linkURL,
+                            linkURL: session.lookup.linkURL,
                             onOpenLink: {
                                 if let url = session.openLinkURL() { openURL(url) }
                             },

@@ -1,38 +1,18 @@
 import Foundation
 import ReadLaterCore
 
-/// Pull-quote voice policy (`spec/fidelity-rebuild.md` §11, active path).
-///
-/// The research contract (`spec/inline-content-rules.md`) says pull quotes
-/// are never spoken, and `fidelity-rebuild.md` §0 says the contract wins
-/// until amended. This enum is the one-line veto: the default speaks the
-/// pull quote where it stands (read-twice: the body occurrence and the
-/// pull-quote occurrence each read once, in document order); flipping one
-/// call site to `.neverSpoken` restores the contract without touching `Core`.
-public enum PullQuotePolicy: Sendable, Hashable {
-    /// The pull-quote block speaks its text where it stands.
-    case readTwice
-    /// The pull-quote block contributes zero utterances (contract default).
-    case neverSpoken
-
-    /// The active path until the owner vetoes: read twice.
-    public static let `default`: PullQuotePolicy = .readTwice
-}
-
+/// Pull-quote voice (`spec/fidelity-rebuild.md` §11): a pull quote reads
+/// where it stands. The body occurrence and the pull-quote occurrence each
+/// read once, in document order.
 public extension Block {
-    /// Spoken sentences under a pull-quote policy. Every other kind returns
-    /// `spoken` untouched; only `.pullQuote` is policy-gated, and `Core`
-    /// leaves it empty, so read-twice fills it from the block text with the
-    /// public sentence splitter (offsets stay exact slices by construction).
-    func resolvedSpokenSentences(policy: PullQuotePolicy) -> [Sentence] {
+    /// Sentences the voice speaks for this block. Every other kind returns
+    /// `spoken` untouched; only `.pullQuote` needs filling, because `Core`
+    /// leaves it empty and this reads it from the block text with the public
+    /// sentence splitter (offsets stay exact slices by construction).
+    var resolvedSpokenSentences: [Sentence] {
         guard kind == .pullQuote else { return spoken }
-        switch policy {
-        case .readTwice:
-            if !spoken.isEmpty { return spoken }
-            return SpokenPlanBuilder.sentences(in: text)
-        case .neverSpoken:
-            return []
-        }
+        if !spoken.isEmpty { return spoken }
+        return SpokenPlanBuilder.sentences(in: text)
     }
 
     /// The tapped word's link target, or nil when the tap is not inside a
@@ -91,31 +71,30 @@ public extension Block {
     }
 }
 
-/// The same blocks with pull-quote `spoken` resolved under a policy.
-/// Recursive, so a nested pull quote resolves too.
-public func effectiveBlocks(_ blocks: [Block], policy: PullQuotePolicy) -> [Block] {
+/// The same blocks with every pull quote's `spoken` resolved. Recursive, so
+/// a nested pull quote resolves too.
+public func effectiveBlocks(_ blocks: [Block]) -> [Block] {
     blocks.map { block in
         var resolved = block
-        resolved.children = effectiveBlocks(block.children, policy: policy)
+        resolved.children = effectiveBlocks(block.children)
         if block.kind == .pullQuote {
-            resolved.spoken = block.resolvedSpokenSentences(policy: policy)
+            resolved.spoken = block.resolvedSpokenSentences
         }
         return resolved
     }
 }
 
-/// Wash/scrub index that honours the pull-quote policy. Built from resolved
-/// blocks, so read-twice visits the pull-quote position in document order
-/// and never-spoken skips it exactly like `Core` does.
-public func effectiveSpokenWordNumbering(plan: BlockPlan, policy: PullQuotePolicy) -> SpokenWordNumbering {
-    SpokenWordNumbering(blocks: effectiveBlocks(plan.blocks, policy: policy))
+/// Wash/scrub index built from resolved blocks, so the pull-quote position
+/// is visited in document order.
+public func effectiveSpokenWordNumbering(plan: BlockPlan) -> SpokenWordNumbering {
+    SpokenWordNumbering(blocks: effectiveBlocks(plan.blocks))
 }
 
-/// Sentences the voice speaks under a policy, in document order. The speech
-/// controllers take bare sentences, so this is what the session passes to
-/// `speak` instead of `Document.spokenSentences`.
-public func effectiveSpokenSentences(document: Document, policy: PullQuotePolicy) -> [(blockID: Int, sentence: Sentence)] {
-    SpokenWordNumbering.flatten(effectiveBlocks(document.plan.blocks, policy: policy))
+/// Sentences the voice speaks, in document order. The speech controllers
+/// take bare sentences, so this is what the session passes to `speak`
+/// instead of `Document.spokenSentences`.
+public func effectiveSpokenSentences(document: Document) -> [(blockID: Int, sentence: Sentence)] {
+    SpokenWordNumbering.flatten(effectiveBlocks(document.plan.blocks))
         .flatMap { block in block.spoken.map { (block.id, $0) } }
 }
 

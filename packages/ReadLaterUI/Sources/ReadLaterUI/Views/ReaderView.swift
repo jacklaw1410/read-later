@@ -22,9 +22,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     private let source: EntrySource
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
-    /// Pull-quote policy shared by the wash, the counts and the shells.
-    /// Default is read-twice; the owner veto is one argument here.
-    private let pullQuotePolicy: PullQuotePolicy
     /// Opens an external URL (link chip is separate; this is the embed
     /// open-original action). Nil keeps embed shells inert.
     private let onOpenExternal: ((URL) -> Void)?
@@ -59,7 +56,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         source: EntrySource,
         onTapWord: @escaping (_ blockID: Int, _ slot: WordSlot?, _ word: String) -> Void,
         onTapNote: @escaping (Int) -> Void,
-        pullQuotePolicy: PullQuotePolicy = .default,
         onOpenExternal: ((URL) -> Void)? = nil,
         onHold: @escaping () -> Void = {},
         onWashVisibilityChanged: @escaping (Bool) -> Void = { _ in },
@@ -79,7 +75,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         self.source = source
         self.onTapWord = onTapWord
         self.onTapNote = onTapNote
-        self.pullQuotePolicy = pullQuotePolicy
         self.onOpenExternal = onOpenExternal
         self.onHold = onHold
         self.onWashVisibilityChanged = onWashVisibilityChanged
@@ -139,7 +134,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                                     spoken: spoken,
                                     footnote: blockRoles.footnotes[block.id],
                                     followsWash: autoScroll && holdsWash(block.id),
-                                    pullQuotePolicy: pullQuotePolicy,
                                     onTapWord: onTapWord,
                                     onTapNote: onTapNote,
                                     onOpenOriginal: openOriginalAction(for: block)

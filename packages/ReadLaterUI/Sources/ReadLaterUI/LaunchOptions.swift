@@ -18,6 +18,7 @@ import Foundation
 ///     --debug.locale=zh_HK
 ///     --debug.reset=all
 ///     --debug.seedPasteboard=https://example.com/article
+///     --debug.article=reader-presentation-fixture
 ///     --debug.autoplay=3000
 ///     --debug.telemetryDir=/tmp/telemetry
 ///     --debug.interactions=23
@@ -43,6 +44,11 @@ public struct LaunchOptions: Equatable, Sendable {
         case firstFrame
     }
 
+    /// A seeded article a debug run opens instead of a user-saved one.
+    public enum ArticleFixture: String, Equatable, Sendable {
+        case readerPresentationFixture = "reader-presentation-fixture"
+    }
+
     public static let flagPrefix = "--debug."
     public static let defaultScriptedPace = 80
     public static let scriptedPaceRange = 20 ... 1_000
@@ -61,6 +67,9 @@ public struct LaunchOptions: Equatable, Sendable {
     /// text. The app saves it to the store with its place at word zero, so
     /// the test opens the resume offer instead of typing the raw text.
     public private(set) var seedTextB64: String?
+    /// Debug article fixture, saved to the store before the library reads.
+    /// Nil = no fixture.
+    public private(set) var articleFixture: ArticleFixture?
     /// Debug seed for the pasteboard (paste journeys): plain text, no `=`.
     /// Set at launch inside the app process, because a UI test runner
     /// cannot reach the simulator's board from the host.
@@ -158,6 +167,14 @@ public struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["article"] {
+            if let parsed = ArticleFixture(rawValue: raw) {
+                articleFixture = parsed
+            } else {
+                warnings.append("ignored article=\(raw): expected reader-presentation-fixture")
+            }
+        }
+
         if let raw = values["seedPasteboard"] {
             if raw.isEmpty {
                 warnings.append("ignored seedPasteboard: the value is empty")
@@ -218,7 +235,7 @@ public struct LaunchOptions: Equatable, Sendable {
 
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
-        "seedTextB64", "seedPasteboard", "autoplay",
+        "seedTextB64", "seedPasteboard", "article", "autoplay",
         "interactions", "telemetryDir", "benchmarkExit",
     ]
 

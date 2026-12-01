@@ -320,7 +320,17 @@ public struct BlockPlan: Codable, Sendable, Hashable {
     public var validationFailures: Int
     public var blocks: [Block]
     public var skipped: [SkippedBlock]
-    /// Optional telemetry counters (footnote orphans today). Never blocks.
+    /// Extractor counters that explain a plan, for troubleshooting only.
+    ///
+    /// Today the footnote pass writes three keys: `footnote-orphan-marker`
+    /// (a marker with no body), `footnote-orphan-body` (a body with no
+    /// marker) and `footnote-ambiguous` (a marker that could bind to more
+    /// than one body). The counts ride along in the stored plan so a
+    /// diagnostics export can report them after the fact.
+    ///
+    /// Nil when the extractor recorded nothing. The value never changes
+    /// which blocks speak, which sentences exist, or whether a plan opens:
+    /// it is observation, not contract.
     public var diagnostics: [String: Int]?
 
     public init(

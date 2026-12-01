@@ -22,26 +22,17 @@ final class FidelityPolicyTests: XCTestCase {
 
     private var quoteText: String { "To read slowly is to refuse the attention economy." }
 
-    // MARK: - Pull-quote policy: read twice by default
+    // MARK: - Pull quote reads where it stands
 
-    func testDefaultPolicyIsReadTwice() {
-        XCTAssertEqual(PullQuotePolicy.default, .readTwice)
-    }
-
-    func testReadTwiceFillsSpokenFromText() {
+    func testPullQuoteFillsSpokenFromText() {
         let block = pullQuoteBlock(id: 14, text: quoteText)
-        let resolved = block.resolvedSpokenSentences(policy: .readTwice)
+        let resolved = block.resolvedSpokenSentences
         XCTAssertFalse(resolved.isEmpty)
         // Exact slices: the filled sentences tile the block text.
         XCTAssertEqual(resolved.map(\.text).joined(separator: " "), quoteText)
     }
 
-    func testNeverSpokenKeepsZeroUtterances() {
-        let block = pullQuoteBlock(id: 14, text: quoteText)
-        XCTAssertTrue(block.resolvedSpokenSentences(policy: .neverSpoken).isEmpty)
-    }
-
-    func testReadTwiceVisitsBothPositionsInOrderExactlyOnce() {
+    func testPullQuoteVisitsBothPositionsInOrderExactlyOnce() {
         // The D17 gate: body occurrence and pull-quote occurrence each read
         // once, in document order — twice total for the shared text.
         let shared = "Attention is a practice."
@@ -49,37 +40,23 @@ final class FidelityPolicyTests: XCTestCase {
             url: nil, title: "T",
             plan: plan(blocks: [proseBlock(id: 1, text: shared), pullQuoteBlock(id: 2, text: shared)])
         )
-        let index = effectiveSpokenWordNumbering(plan: doc.plan, policy: .readTwice)
+        let index = effectiveSpokenWordNumbering(plan: doc.plan)
         let perBlock = [index.byBlock[1]?.count ?? 0, index.byBlock[2]?.count ?? 0]
         XCTAssertEqual(perBlock, [4, 4])
         XCTAssertEqual(index.words.map(\.blockID), [1, 1, 1, 1, 2, 2, 2, 2])
         // Document order preserved through the helper the session hands to the voice.
-        let sentences = effectiveSpokenSentences(document: doc, policy: .readTwice)
+        let sentences = effectiveSpokenSentences(document: doc)
         XCTAssertEqual(sentences.map(\.blockID), [1, 2])
     }
 
-    func testNeverSpokenSkipsPullQuotePosition() {
-        let shared = "Attention is a practice."
-        let doc = Document(
-            url: nil, title: "T",
-            plan: plan(blocks: [proseBlock(id: 1, text: shared), pullQuoteBlock(id: 2, text: shared)])
-        )
-        let index = effectiveSpokenWordNumbering(plan: doc.plan, policy: .neverSpoken)
-        XCTAssertNil(index.byBlock[2])
-        XCTAssertEqual(index.words.map(\.blockID), [1, 1, 1, 1])
-        XCTAssertTrue(effectiveSpokenSentences(document: doc, policy: .neverSpoken).map(\.blockID) == [1])
-    }
-
-    func testCountsAgreeWithPolicy() {
+    func testCountsIncludePullQuote() {
         let doc = Document(
             url: nil, title: "T",
             plan: plan(blocks: [proseBlock(id: 1, text: "Hello world."), pullQuoteBlock(id: 2, text: quoteText)])
         )
-        XCTAssertGreaterThan(doc.spokenWordCount(policy: .readTwice), doc.spokenWordCount(policy: .neverSpoken))
-        XCTAssertEqual(doc.skippedRegionCount(policy: .readTwice), 0)
-        XCTAssertEqual(doc.skippedRegionCount(policy: .neverSpoken), 1)
-        XCTAssertFalse(pullQuoteBlock(id: 2, text: quoteText).isSkippedByAudio(policy: .readTwice))
-        XCTAssertTrue(pullQuoteBlock(id: 2, text: quoteText).isSkippedByAudio(policy: .neverSpoken))
+        XCTAssertGreaterThan(doc.spokenWordCount, 0)
+        XCTAssertEqual(doc.skippedRegionCount, 0)
+        XCTAssertFalse(pullQuoteBlock(id: 2, text: quoteText).isSkippedByAudio)
     }
 
     // MARK: - Ordinal wash offset

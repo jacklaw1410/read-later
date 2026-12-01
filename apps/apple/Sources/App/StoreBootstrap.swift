@@ -34,7 +34,14 @@ enum StoreBootstrap {
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
         #if DEBUG
-        guard let store, let b64 = DebugLaunch.options.seedTextB64,
+        guard let store else { return }
+        if let fixture = DebugLaunch.options.articleFixture {
+            let document = ReaderPresentationFixture.makeDocument()
+            try? store.save(document: document)
+            try? store.recordPosition(of: document, wordIndex: 0, source: "seed")
+            return
+        }
+        guard let b64 = DebugLaunch.options.seedTextB64,
               let data = Data(base64Encoded: b64),
               let text = String(data: data, encoding: .utf8),
               let document = PasteLoader.document(from: text, title: nil) else { return }

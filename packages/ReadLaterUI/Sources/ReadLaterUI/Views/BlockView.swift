@@ -19,10 +19,7 @@ public struct BlockView: View {
     /// closure only when the block carries an `embedURL`, so the button
     /// never shows for a shell with nowhere to go.
     private let onOpenOriginal: (() -> Void)?
-    /// Pull-quote voice policy. `.readTwice` renders the quote visual with
-    /// the wash; `.neverSpoken` keeps the skip shell. One-line owner veto.
-    private let pullQuotePolicy: PullQuotePolicy
-    /// V4 table scroll hint. True only when the grid overflows its viewport,
+    /// Table scroll hint. True only when the grid overflows its viewport,
     /// measured by paired width preferences in `gridBody`.
     @State private var showsTableHint = false
 
@@ -34,7 +31,6 @@ public struct BlockView: View {
         spoken: SpokenWordNumbering,
         footnote: FootnoteAttachment? = nil,
         followsWash: Bool = false,
-        pullQuotePolicy: PullQuotePolicy = .default,
         onTapWord: @escaping (Int, WordSlot?, String) -> Void,
         onTapNote: @escaping (Int) -> Void,
         onOpenOriginal: (() -> Void)? = nil
@@ -46,7 +42,6 @@ public struct BlockView: View {
         self.spoken = spoken
         self.footnote = footnote
         self.followsWash = followsWash
-        self.pullQuotePolicy = pullQuotePolicy
         self.onTapWord = onTapWord
         self.onTapNote = onTapNote
         self.onOpenOriginal = onOpenOriginal
@@ -64,19 +59,24 @@ public struct BlockView: View {
         case .code:
             SkipShell(label: BlockKind.code.skipChipLabel) { codeBody }
         case .table:
-            // V4: the grid scrolls in place with its caption below. No
+            // The grid scrolls in place with its caption below. No
             // shell box and no chip — the scroll region's accessibility
             // label carries the skipped-by-audio mark keeping order.
             tableBody
         case .figure, .image:
-            // V4: a tappable placeholder with its caption below. No shell.
-            figureBody
+            // Tracking pixels draw nothing at all. A real image gets the
+            // tappable placeholder with its caption below. No shell.
+            if block.isTrackingPixel {
+                EmptyView()
+            } else {
+                figureBody
+            }
         case .math:
             SkipShell(label: BlockKind.math.skipChipLabel) { mathBody }
         case .embed:
             SkipShell(label: BlockKind.embed.skipChipLabel) { embedBody }
         case .pullQuote:
-            if block.resolvedSpokenSentences(policy: pullQuotePolicy).isEmpty {
+            if block.resolvedSpokenSentences.isEmpty {
                 SkipShell(label: BlockKind.pullQuote.skipChipLabel) { pullQuoteBody }
             } else {
                 pullQuoteRead
@@ -190,7 +190,7 @@ public struct BlockView: View {
     }
 
     private var tableBody: some View {
-        // V4: the grid first, the caption below it and OUTSIDE the scroll
+        // The grid first, the caption below it and OUTSIDE the scroll
         // area, so media meets the eye before the meta line. The caption
         // ships inside the table text (slice invariant), so the grid would
         // repeat it: `tableDisplay` prefers the `caption` field and drops
@@ -223,7 +223,7 @@ public struct BlockView: View {
         .accessibilityLabel(BlockKind.table.skipChipLabel ?? "Table")
     }
 
-    /// Width keys for the V4 trailing-edge scroll hint. The grid reports
+    /// Width keys for the trailing-edge scroll hint. The grid reports
     /// its width, the viewport reports its own; the hint shows only when
     /// the grid overflows.
     private struct TableWidths: PreferenceKey, Equatable {
@@ -247,10 +247,18 @@ public struct BlockView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                     HStack(spacing: 0) {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            WashableText(text: cell, slots: [], wash: WashState(), playback: PlaybackState(), style: .small, tone: .skip) { _, word in
+                            WashableText(
+                                text: cell,
+                                slots: [],
+                                wash: WashState(),
+                                playback: PlaybackState(),
+                                style: .small,
+                                tone: .skip,
+                                alignment: .center
+                            ) { _, word in
                                 tap(nil, word)
                             }
-                            .frame(minWidth: 88, alignment: .leading)
+                            .frame(width: 120)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                         }
@@ -295,6 +303,11 @@ public struct BlockView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Theme.line, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .accessibilityIdentifier(AccessibilityID.tableScroll)
     }
 
@@ -420,7 +433,7 @@ public struct BlockView: View {
     }
 }
 
-/// Shell L: a transparent ghost indent, not a box. One solid 2 pt hairline
+/// A skip shell: transparent ghost indent, not a box. One solid 2 pt hairline
 /// on the leading edge, content 16 pt in, and a 20 pt stroked mute badge
 /// sitting on the hairline that carries the skip — so the text stays clean
 /// with no uppercase chip. The `label` names the skip to accessibility.

@@ -16,10 +16,6 @@ final class ReaderSession {
     let spoken: SpokenWordNumbering
     /// Block roles and counts the reader draws each render. Built once per open by `ReaderSeed`.
     let blockRoles: BlockRoles
-    /// Pull-quote voice policy (read-twice default; one-line owner veto).
-    /// Shared by the wash index, the speech sentences and the reader view.
-    let pullQuotePolicy: PullQuotePolicy
-
     let washState = WashState()
     let playbackState = PlaybackState()
     let lookup: LookupController
@@ -67,7 +63,6 @@ final class ReaderSession {
         self.blockRoles = seed.blockRoles
         self.entryKey = seed.entryKey
         self.isMarkedFinished = seed.markedDone
-        self.pullQuotePolicy = seed.pullQuotePolicy
         self.speech = speech
         self.telemetry = telemetry
         self.speedStore = speedStore
@@ -209,12 +204,12 @@ final class ReaderSession {
             // Rebuild from the sentences, then seek. The restart bumps the
             // epoch, so the speak's deferred fill is stale and only the seek
             // fill runs.
-            speech.speak(sentences: effectiveSpokenSentences(document: document, policy: pullQuotePolicy))
+            speech.speak(sentences: effectiveSpokenSentences(document: document))
             guard speech.restart(fromWord: wordIndex) else { return false }
             latch.clear()
             return true
         }
-        speech.speak(sentences: effectiveSpokenSentences(document: document, policy: pullQuotePolicy))
+        speech.speak(sentences: effectiveSpokenSentences(document: document))
         latch.clear()
         return true
     }
@@ -520,36 +515,27 @@ final class ReaderSession {
 /// One rendered lookup card. The word index and the pre-tap playback state travel with
 /// it, because the card prints both and the close path needs the second.
 enum PaperCard: Identifiable {
-    case hit(LookupResult, wordIndex: Int?, wasPlaying: Bool, linkURL: URL? = nil)
-    case miss(word: String, kind: MissKind, wordIndex: Int?, wasPlaying: Bool, linkURL: URL? = nil)
+    case hit(LookupResult, wordIndex: Int?, wasPlaying: Bool)
+    case miss(word: String, kind: MissKind, wordIndex: Int?, wasPlaying: Bool)
 
     var id: String {
         switch self {
-        case let .hit(result, _, _, _): return "hit-\(result.word)"
-        case let .miss(word, kind, _, _, _): return "miss-\(kind)-\(word)"
+        case let .hit(result, _, _): return "hit-\(result.word)"
+        case let .miss(word, kind, _, _): return "miss-\(kind)-\(word)"
         }
     }
 
     var wasPlaying: Bool {
         switch self {
-        case let .hit(_, _, wasPlaying, _): return wasPlaying
-        case let .miss(_, _, _, wasPlaying, _): return wasPlaying
+        case let .hit(_, _, wasPlaying): return wasPlaying
+        case let .miss(_, _, _, wasPlaying): return wasPlaying
         }
     }
 
     var wordIndex: Int? {
         switch self {
-        case let .hit(_, index, _, _): return index
-        case let .miss(_, _, index, _, _): return index
-        }
-    }
-
-    /// The link run's URL when the tapped word sits inside one. Nil shows
-    /// no chip (plain-word tap).
-    var linkURL: URL? {
-        switch self {
-        case let .hit(_, _, _, linkURL): return linkURL
-        case let .miss(_, _, _, _, linkURL): return linkURL
+        case let .hit(_, index, _): return index
+        case let .miss(_, _, index, _): return index
         }
     }
 }

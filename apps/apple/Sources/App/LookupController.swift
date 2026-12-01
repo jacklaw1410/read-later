@@ -28,6 +28,8 @@ final class LookupController {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Resolves the link run under a tapped word. Nil for a plain-word tap.
     @ObservationIgnored var linkURLProvider: ((_ blockID: Int, _ utf16Index: Int) -> URL?)?
+    /// The link run's URL for the card on screen. Nil shows no chip.
+    private(set) var linkURL: URL?
 
     init(
         speech: SpeechController,
@@ -60,7 +62,7 @@ final class LookupController {
         playback.isPlaying = false
         // Lookup-first: a tap inside a link run still opens the card first.
         // The chip inside the card carries the run's URL; nil shows no chip.
-        let linkURL = blockID.flatMap { id in
+        self.linkURL = blockID.flatMap { id in
             slot.flatMap { linkURLProvider?(id, $0.range.location) }
         }
         telemetry.record(TelemetryName.lookupStart, fields: ["word": token])
@@ -82,7 +84,7 @@ final class LookupController {
                         "lines": String(result.gloss.split(separator: "\n").count),
                     ]
                 )
-                self.state.card = .hit(result, wordIndex: slot?.index, wasPlaying: wasPlaying, linkURL: linkURL)
+                self.state.card = .hit(result, wordIndex: slot?.index, wasPlaying: wasPlaying)
             case let .miss(kind):
                 let refined = self.refine(kind)
                 self.telemetry.record(
@@ -93,8 +95,7 @@ final class LookupController {
                     word: token,
                     kind: refined,
                     wordIndex: slot?.index,
-                    wasPlaying: wasPlaying,
-                    linkURL: linkURL
+                    wasPlaying: wasPlaying
                 )
             }
         }
@@ -108,6 +109,7 @@ final class LookupController {
         telemetry.record(TelemetryName.cardClose)
         state.card = nil
         selectedWordIndex = nil
+        linkURL = nil
         closeSession()
     }
 
@@ -120,7 +122,7 @@ final class LookupController {
     /// lookup close (`wasPlaying`, hold, scroll position stand) and returns
     /// the URL for the caller to open. Nil when no card carries a link.
     func openLinkURL() -> URL? {
-        guard let url = state.card?.linkURL else { return nil }
+        guard let url = linkURL else { return nil }
         closeCard()
         return url
     }
@@ -160,6 +162,7 @@ final class LookupController {
         state.card = nil
         state.note = nil
         selectedWordIndex = nil
+        linkURL = nil
         wasPlayingAtOpen = nil
     }
 
@@ -172,9 +175,9 @@ final class LookupController {
         }
 
         // The lookup card becomes the answer in place. The reader does not tap again.
-        if case let .miss(word, _, wordIndex, wasPlaying, linkURL) = state.card {
+        if case let .miss(word, _, wordIndex, wasPlaying) = state.card {
             if case let .hit(result) = await lookupProvider.lookup(word) {
-                state.card = .hit(result, wordIndex: wordIndex, wasPlaying: wasPlaying, linkURL: linkURL)
+                state.card = .hit(result, wordIndex: wordIndex, wasPlaying: wasPlaying)
             }
         }
     }

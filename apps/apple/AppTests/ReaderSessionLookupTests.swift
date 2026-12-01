@@ -165,7 +165,7 @@ final class ReaderSessionLookupTests: XCTestCase {
     }
 
     private func missKind(_ session: ReaderSession) -> MissKind? {
-        if case let .miss(_, kind, _, _, _)? = session.lookup.state.card { return kind }
+        if case let .miss(_, kind, _, _)? = session.lookup.state.card { return kind }
         return nil
     }
 
@@ -195,8 +195,8 @@ private final class FakeLookup: LookupProvider {
 private extension PaperCard {
     var word: String? {
         switch self {
-        case let .hit(result, _, _, _): return result.word
-        case let .miss(word, _, _, _, _): return word
+        case let .hit(result, _, _): return result.word
+        case let .miss(word, _, _, _): return word
         }
     }
 }

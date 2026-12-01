@@ -11,7 +11,7 @@ import AppKit
 /// only if bytes arrive. Image load never blocks the wash: the loader runs
 /// async and the caption below is tappable from the first frame.
 ///
-/// V4: the short placeholder is a tappable button with a zoom-in
+/// The short placeholder is a tappable button with a zoom-in
 /// affordance; the figcaption sits below it. Tap enlarges into a fixed-height
 /// dialog (viewport 88%, capped at 700 pt) with layout-width zoom — `+`/`-`
 /// controls plus Close, each a 44 pt target — and a pinch gesture where the

@@ -51,18 +51,19 @@ public extension BlockKind {
 public extension Block {
     /// A block is skipped when it has no utterances. That is the same
     /// test the voice uses, so the ink and the audio cannot disagree.
-    /// Pull quotes resolve under the policy: read-twice speaks where the
-    /// block stands, never-spoken keeps the skip shell.
+    /// A pull quote resolves to its own text, so it never draws the shell.
     var isSkippedByAudio: Bool {
-        isSkippedByAudio(policy: .default)
-    }
-
-    func isSkippedByAudio(policy: PullQuotePolicy) -> Bool {
-        resolvedSpokenSentences(policy: policy).isEmpty && kind != .footnoteMarker && kind != .footnoteBody
+        resolvedSpokenSentences.isEmpty && kind != .footnoteMarker && kind != .footnoteBody
     }
 
     /// Notes render below the body, never inline.
     var isNote: Bool { kind == .footnoteBody }
+
+    /// A tracking/beacon image. The reader draws nothing for it: no
+    /// placeholder, no caption, no tap target.
+    var isTrackingPixel: Bool {
+        ArticleImageFilter.isTrackingPixel(url: imageURL, alt: alt, pixelHint: pixelHint)
+    }
 }
 
 // MARK: - Reading order with notes removed
@@ -79,30 +80,21 @@ public extension Document {
     }
 
     /// Word count the voice will speak. Used by the reader subhead.
-    /// Pull-quote words count under the read-twice default, matching the
-    /// wash; pass `.neverSpoken` for the veto path.
+    /// Pull-quote words count, matching the wash.
     var spokenWordCount: Int {
-        spokenWordCount(policy: .default)
-    }
-
-    func spokenWordCount(policy: PullQuotePolicy) -> Int {
-        effectiveBlocks(readingOrder, policy: policy).reduce(0) { total, block in
+        effectiveBlocks(readingOrder).reduce(0) { total, block in
             total + block.spoken.reduce(0) { $0 + SpokenWordNumbering.wordRanges(in: $1.text, base: 0).count }
         }
     }
 
     /// Number of reduced-ink blocks, excluding notes and markers.
     var skippedRegionCount: Int {
-        skippedRegionCount(policy: .default)
-    }
-
-    func skippedRegionCount(policy: PullQuotePolicy) -> Int {
         // Count top-level body blocks only: a table's row and cell children
         // are one visual region, not one skipped region each. A caption
         // table still counts as skipped by audio even though its caption
         // speaks (`spec/inline-content-rules.md` §4: M counts tables).
         let audioSkipped: Set<BlockKind> = [.code, .table, .image, .figure, .math, .embed, .nav]
-        return effectiveBlocks(plan.blocks, policy: policy).filter { block in
+        return effectiveBlocks(plan.blocks).filter { block in
             guard block.kind != .footnoteMarker, block.kind != .footnoteBody else { return false }
             if audioSkipped.contains(block.kind) { return true }
             return block.spoken.isEmpty
@@ -110,7 +102,7 @@ public extension Document {
     }
 }
 
-// MARK: - reader presentation figure and table helpers (prototype V4, shell L)
+// MARK: - reader presentation figure and table helpers (compact table, fixed-height enlarge dialog)
 
 /// Accessibility label for a tappable figure placeholder. Names the enlarge
 /// action and the alt text, so the zoom affordance survives VoiceOver.
@@ -147,7 +139,7 @@ public struct BlockRoles: Sendable {
     public let spokenWordCount: Int
     public let skippedRegionCount: Int
 
-    public init(document: Document, policy: PullQuotePolicy = .default) {
+    public init(document: Document) {
         let body = document.bodyBlocks
         let notes = document.noteBlocks
         var attachments: [Int: FootnoteAttachment] = [:]
@@ -166,8 +158,8 @@ public struct BlockRoles: Sendable {
         self.readableBlocks = body.filter { $0.kind != .footnoteMarker }
         self.noteBlocks = notes
         self.footnotes = attachments
-        self.spokenWordCount = document.spokenWordCount(policy: policy)
-        self.skippedRegionCount = document.skippedRegionCount(policy: policy)
+        self.spokenWordCount = document.spokenWordCount
+        self.skippedRegionCount = document.skippedRegionCount
     }
 }
 
@@ -180,8 +172,6 @@ public struct ReaderSeed: Sendable {
     public let document: Document
     public let spoken: SpokenWordNumbering
     public let blockRoles: BlockRoles
-    /// Pull-quote voice policy for this open (read-twice default).
-    public let pullQuotePolicy: PullQuotePolicy
     /// Word to start at, clamped to the spoken words. Nil when there is no
     /// saved place or no spoken word, so the wash stays empty.
     public let startWord: Int?
@@ -197,16 +187,14 @@ public struct ReaderSeed: Sendable {
         document: Document,
         savedWordIndex: Int?,
         entryKey: String = "",
-        markedDone: Bool = false,
-        pullQuotePolicy: PullQuotePolicy = .default
+        markedDone: Bool = false
     ) {
-        let spoken = effectiveSpokenWordNumbering(plan: document.plan, policy: pullQuotePolicy)
+        let spoken = effectiveSpokenWordNumbering(plan: document.plan)
         self.document = document
         self.spoken = spoken
-        self.blockRoles = BlockRoles(document: document, policy: pullQuotePolicy)
+        self.blockRoles = BlockRoles(document: document)
         self.entryKey = entryKey
         self.markedDone = markedDone
-        self.pullQuotePolicy = pullQuotePolicy
         if let saved = savedWordIndex, spoken.totalWords > 0 {
             self.startWord = min(max(saved, 0), spoken.totalWords - 1)
         } else {

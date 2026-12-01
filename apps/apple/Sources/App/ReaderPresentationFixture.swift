@@ -9,13 +9,13 @@ import UniformTypeIdentifiers
 /// DEBUG-only seeded article for the reader presentation revamp journey tests.
 ///
 /// The demo article carries no figure alt text and no table caption, so the
-/// V4 assertions (alt-named placeholder, caption below the grid) cannot run
-/// against it. This fixture supplies one figure with alt text, one wide table
-/// with a caption, one code block and one formula shell, built through the
-/// same `SpokenPlanBuilder` the demo uses. Requested with
-/// `--debug.reader-presentation-fixture`; production never sees the flag.
+/// presentation assertions (alt-named placeholder, caption below the grid)
+/// cannot run against it. This fixture supplies one figure with alt text,
+/// one wide table with a caption, one code block, one formula shell and one
+/// tracking pixel, built through the same `SpokenPlanBuilder` the demo uses.
+/// `--debug.article=reader-presentation-fixture` seeds it into the store;
+/// production never sees the flag.
 enum ReaderPresentationFixture {
-    static let flag = "--debug.reader-presentation-fixture"
     static let title = "Reader Presentation Fixture"
     static let figureAlt = "Loss curves over three seeds"
     static let figureCaption = "Figure 1 — Training loss falls fast, then levels off."
@@ -25,10 +25,6 @@ enum ReaderPresentationFixture {
     /// screenshot evidence would otherwise show only the placeholder. Draw
     /// a small three-seed loss chart once and serve it through `file://`.
     private static let figureImageURL: String = drawFigure()
-
-    static var isRequested: Bool {
-        ProcessInfo.processInfo.arguments.contains(flag)
-    }
 
     static func makeDocument() -> ReadLaterCore.Document {
         let blocks: [Block] = [

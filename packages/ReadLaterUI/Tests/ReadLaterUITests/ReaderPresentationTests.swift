@@ -3,8 +3,8 @@ import ReadLaterUI
 import XCTest
 import Foundation
 
-/// reader presentation revamp: shell L, V4 tables, V4 figures. Pure contracts only — view
-/// structure (shell-L badge on the hairline, caption below the table grid,
+/// reader presentation revamp: skip shells, compact tables, figures. Pure contracts only — view
+/// structure (skip-shell badge on the hairline, caption below the table grid,
 /// fixed-height enlarge dialog with zoom controls) is verified by inspection
 /// and by the `swift test` compile; VoiceOver order needs a device pass.
 final class ReaderPresentationTests: XCTestCase {
@@ -43,7 +43,7 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertEqual(BlockKind.cjk.skipChipLabel, "Skipped by audio")
     }
 
-    // MARK: - Shell-L structure markers
+    // MARK: - Skip-shell structure markers
 
     func testShellAndTableFigureIDsAreDistinct() {
         let ids: Set<String> = [
@@ -60,7 +60,7 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertTrue(ids.allSatisfy { !$0.isEmpty })
     }
 
-    // MARK: - Table V4: caption below, outside the scroll
+    // MARK: - Table: caption below, outside the scroll
 
     func testCaptionStaysOutOfGridRows() {
         // The renderer places `caption` below the grid and the rows carry
@@ -85,7 +85,7 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertFalse(tableContentOverflows(contentWidth: 390.5, viewportWidth: 390))
     }
 
-    // MARK: - Figure V4: enlarge dialog
+    // MARK: - Figure: enlarge dialog
 
     func testEnlargeLabelNamesAlt() {
         XCTAssertEqual(figureEnlargeLabel(alt: "Loss curves"), "Enlarge image: Loss curves")

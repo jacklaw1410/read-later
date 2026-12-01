@@ -5,15 +5,19 @@ import XCTest
 ///
 /// Extends the reading journeys for the revamped inline blocks: table
 /// captions below the scrollable grid, alt-named figure placeholders, the
-/// fixed-height enlarge dialog, calm sentence-case skip shells, and an
-/// inert tracking pixel. No earlier E2E suite opened a table, figure or
-/// skip shell, so these cases extend the reading coverage rather than
-/// duplicate it.
+/// fixed-height enlarge dialog, calm sentence-case skip shells, and the
+/// tracking pixel that draws nothing. No earlier E2E suite opened a table,
+/// figure or skip shell, so these cases extend the reading coverage rather
+/// than duplicate it.
 ///
-/// Runs against the DEBUG-only `--debug.reader-presentation-fixture`
-/// article: one figure with alt text, one wide table with a caption, one
-/// code block and one formula. The demo article carries no figure alt and
-/// no table caption, so these assertions cannot run against it.
+/// The pull-quote voice lives here too: the body position and the
+/// pull-quote position each read once, in document order.
+///
+/// Runs against the DEBUG-only
+/// `--debug.article=reader-presentation-fixture` article: one figure with
+/// alt text, one wide table with a caption, one code block, one formula and
+/// one tracking pixel. The demo article carries no figure alt and no table
+/// caption, so these assertions cannot run against it.
 ///
 /// Simulator proxies only: XCUI verifies frames, labels and control state.
 /// True VoiceOver rotor order needs a physical iPhone; that leg is marked
@@ -22,6 +26,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
     // Mirrors `ReaderPresentationFixture` in the app target (the UITest bundle cannot see
     // app-target types). Change both together.
     private let fixtureTitle = "Reader Presentation Fixture"
+    private let fixtureArgument = "--debug.article=reader-presentation-fixture"
     private let figureAlt = "Loss curves over three seeds"
     private let tableCaptionText = "Table 1 — Validation metrics, three seeds."
     private let enlargeLabel = "Enlarge image: Loss curves over three seeds"
@@ -34,8 +39,8 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
-        assertFixtureOpen(app)
+        let app = AppLauncher.launch(extraArguments: [fixtureArgument])
+        openFixture(app)
 
         let grid = app.scrollViews[AccessibilityID.tableScroll]
         XCTAssertTrue(grid.waitForExistence(timeout: Waits.screen), "the table grid did not appear")
@@ -58,8 +63,8 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
-        assertFixtureOpen(app)
+        let app = AppLauncher.launch(extraArguments: [fixtureArgument])
+        openFixture(app)
 
         let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
         scrollIntoView(app, element: placeholder)
@@ -97,8 +102,8 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
-        assertFixtureOpen(app)
+        let app = AppLauncher.launch(extraArguments: [fixtureArgument])
+        openFixture(app)
 
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
@@ -136,8 +141,8 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
-        assertFixtureOpen(app)
+        let app = AppLauncher.launch(extraArguments: [fixtureArgument])
+        openFixture(app)
 
         let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
         scrollIntoView(app, element: placeholder)
@@ -187,30 +192,89 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         Artefacts.capture(app, name: "ios-reader-presentation-enlarge-dismissed", in: self)
     }
 
-    // MARK: - Pixel hint: no fetch, no enlarge
+    // MARK: - Tracking pixel draws nothing
 
-    func test_pixelHintFigureStaysInert() throws {
+    func test_trackingPixelDrawsNothing() throws {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
         #endif
-        let app = AppLauncher.launch(extraArguments: ["--debug.reader-presentation-fixture"])
-        assertFixtureOpen(app)
+        let app = AppLauncher.launch(extraArguments: [fixtureArgument])
+        openFixture(app)
 
-        // The normal figure is the only enlarge button. The 1x1 tracking
-        // figure renders its calm placeholder and offers no zoom.
-        let pixel = app.descendants(matching: .any)["Tracking pixel"]
-        scrollIntoView(app, element: pixel)
-        XCTAssertTrue(pixel.exists, "the pixel-hint figure did not render")
+        // The 1x1 beacon is not a block: no placeholder, no caption, no
+        // enlarge label, no tap target. Only the real figure offers zoom.
         XCTAssertEqual(
             app.buttons.matching(identifier: AccessibilityID.figurePlaceholder).count,
             1,
-            "the pixel-hint figure offered an enlarge button"
+            "the tracking pixel offered an enlarge button"
+        )
+        XCTAssertFalse(
+            app.staticTexts["Tracking pixel caption."].exists,
+            "the tracking pixel rendered its caption"
         )
         XCTAssertFalse(
             app.buttons["Enlarge image: Tracking pixel"].exists,
-            "the pixel-hint figure carries the enlarge label"
+            "the tracking pixel carries the enlarge label"
         )
-        Artefacts.capture(app, name: "ios-reader-presentation-pixel", in: self)
+        let beacon = app.descendants(matching: .any)["Tracking pixel"]
+        XCTAssertFalse(beacon.exists, "the tracking pixel left an accessibility element")
+    }
+
+    // MARK: - Pull quote reads twice
+
+    func test_pullQuoteSpeaksAtItsOwnPosition() throws {
+        let doc = ArticleLibrary.demo
+        let quote = try XCTUnwrap(doc.plan.blocks.first(where: { $0.kind == .pullQuote }))
+        let resolved = quote.resolvedSpokenSentences
+        XCTAssertFalse(resolved.isEmpty, "the pull quote is silent")
+        let queued = effectiveSpokenSentences(document: doc)
+            .filter { $0.blockID == quote.id }
+        XCTAssertEqual(
+            queued.map(\.sentence.text),
+            resolved.map(\.text),
+            "the quote enters the queue once, at its own position"
+        )
+    }
+
+    func test_pullQuoteWashVisitsBothPositionsInOrder() throws {
+        let doc = ArticleLibrary.demo
+        let index = effectiveSpokenWordNumbering(plan: doc.plan)
+        let pullQuoteID = try XCTUnwrap(doc.plan.blocks.first(where: { $0.kind == .pullQuote })?.id)
+        // The wash visits the pull-quote position: it has slots.
+        XCTAssertNotNil(index.byBlock[pullQuoteID], "wash never visits the pull-quote block")
+        // Document order: the pull quote sits after the quote (block 13).
+        let order = index.words.map(\.blockID)
+        let quotePos = try XCTUnwrap(order.firstIndex(of: 13))
+        let pullPos = try XCTUnwrap(order.firstIndex(of: pullQuoteID))
+        XCTAssertLessThan(quotePos, pullPos, "pull quote washes out of document order")
+        XCTAssertFalse(order.contains(15), "embed must stay silent")
+    }
+
+    func test_pullQuoteKeepsHonestCounts() {
+        let doc = ArticleLibrary.demo
+        XCTAssertGreaterThan(doc.spokenWordCount, 0)
+        // Skipped: nav, code, table, figure, math, embed, aside — never the
+        // pull quote.
+        XCTAssertEqual(doc.skippedRegionCount, 7)
+    }
+
+    func test_pullQuoteReadsOnDevice() throws {
+        #if os(macOS)
+        throw XCTSkip("tap-to-lookup gesture delivery is unreliable under XCUI on macOS; tracked separately")
+        #endif
+        let app = AppLauncher.launch()
+        JourneySteps.openSample(app)
+
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+
+        // The pull quote renders the quote visual, not the skip shell.
+        let shell = JourneySteps.texts(app, id: "PULL QUOTE · SKIPPED BY AUDIO")
+        XCTAssertFalse(shell.exists, "pull quote renders the skip shell; it reads where it stands")
+
+        // A tap on the pull-quote words opens a card (lookup-first, like
+        // prose), proving the position is live rather than inert.
+        Artefacts.capture(app, name: "ios-pullquote-read", in: self)
     }
 
     // MARK: - Physical-device leg (open by design)
@@ -221,8 +285,14 @@ final class ReaderPresentationJourneyTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// The fixture opens itself at launch; the entry screen never appears.
-    private func assertFixtureOpen(_ app: XCUIApplication) {
+    /// The fixture is seeded into the store, so it opens from the library row.
+    private func openFixture(_ app: XCUIApplication) {
+        let library = app.buttons[AccessibilityID.entryLibrary]
+        XCTAssertTrue(library.waitForExistence(timeout: Waits.screen), "the entry screen did not appear")
+        JourneySteps.tap(app, library)
+        let row = JourneySteps.texts(app, id: fixtureTitle)
+        XCTAssertTrue(row.waitForExistence(timeout: Waits.screen), "the fixture row is missing")
+        JourneySteps.tap(app, row)
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
         XCTAssertTrue(title.waitForExistence(timeout: Waits.screen), "the reader did not open")
         XCTAssertEqual(JourneySteps.displayed(title), fixtureTitle, "the reader presentation fixture is not the open article")

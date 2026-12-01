@@ -21,19 +21,25 @@ public enum ArticleImageFilter {
     /// URL plus the alt text, lowercased.
     static let pixelTokens = ["trans_1x1", "trans1x1", "spacer", "pixel", "beacon", "1x1"]
 
-    /// True when the block should attempt a fetch. False for a missing URL,
-    /// for pixel/beacon names, and for the three structural hints the
-    /// extractor records: a 1x1 size, `aria-hidden`, or hidden CSS.
+    /// True when the block should attempt a fetch. False for a missing URL
+    /// and for every tracking pixel.
     public static func shouldFetch(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) -> Bool {
         guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty
         else { return false }
+        return !isTrackingPixel(url: raw, alt: alt, pixelHint: pixelHint)
+    }
+
+    /// True for a tracking/beacon image: a pixel/beacon name, or one of the
+    /// three structural hints the extractor records (a 1x1 size,
+    /// `aria-hidden`, or hidden CSS). The reader draws nothing for these.
+    public static func isTrackingPixel(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) -> Bool {
         if let hint = pixelHint {
-            if hint.hidden == true || hint.ariaHidden == true { return false }
-            if hint.width == 1 && hint.height == 1 { return false }
+            if hint.hidden == true || hint.ariaHidden == true { return true }
+            if hint.width == 1 && hint.height == 1 { return true }
         }
-        let haystack = (raw + " " + (alt ?? "")).lowercased()
-        return !pixelTokens.contains(where: { haystack.contains($0) })
+        let haystack = ((urlString ?? "") + " " + (alt ?? "")).lowercased()
+        return pixelTokens.contains(where: { haystack.contains($0) })
     }
 }
 
