@@ -130,7 +130,7 @@ struct LibraryTablesTests {
             databaseURL: upURL, device: "test-device", telemetry: TelemetryHub())
 
         // The place survives the drop; no query reads the flat row.
-        let row = try #require(try upgraded.position(contentHash: "upgrade-hash"))
+        let row = try #require(try storedVersion(upgraded, contentHash: "upgrade-hash"))
         #expect(row.entryKey == "https://example.com/upgrade")
         #expect(row.wordIndex == 4)
         #expect(row.saved == true)

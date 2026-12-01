@@ -93,22 +93,6 @@ enum LibraryIdentity {
           )
         """
 
-    /// One version by its content hash. A hash can appear under more than
-    /// one entry only for byte-identical link and paste text; the newest
-    /// version wins so a caller holding a hash still lands somewhere sane.
-    static func position(_ db: Database, contentHash: String) throws -> ReadingPosition? {
-        let row = try Row.fetchOne(db, sql: """
-            SELECT \(projection)
-            FROM library_version v
-            JOIN library_entry e ON e.entry_key = v.entry_key AND e.deleted_at IS NULL
-            LEFT JOIN document d ON d.id = v.document_id
-            WHERE v.deleted_at IS NULL AND v.content_hash = ?
-            ORDER BY v.updated_at DESC, v.rowid DESC
-            LIMIT 1
-            """, arguments: [contentHash])
-        return try row.map { try position(from: $0) }
-    }
-
     static func position(_ db: Database, documentID: UUID) throws -> ReadingPosition? {
         let row = try Row.fetchOne(db, sql: """
             SELECT \(projection)
@@ -307,6 +291,20 @@ enum LibraryIdentity {
             arguments: [saved, entryKey])
     }
 
+    /// Writes the human finished signal and its timestamp on the entry.
+    /// A mark stores `at`; an undo clears both fields, so null always means
+    /// "not marked" (research `spec/library-identity.md` §5). The entry upsert
+    /// writes `marked_done = max(...)`, so the place write can neither set nor
+    /// clear the mark: this setter owns it.
+    static func updateMarkedDone(
+        _ db: Database, entryKey: String, markedDone: Bool, at date: Date
+    ) throws {
+        let markedAt: Double? = markedDone ? date.timeIntervalSinceReferenceDate : nil
+        try db.execute(
+            sql: "UPDATE library_entry SET marked_done = ?, marked_at = ? WHERE entry_key = ?",
+            arguments: [markedDone, markedAt, entryKey])
+    }
+
     /// Sets the pasted link as provenance on the newest entry for this hash.
     static func updateOriginalURL(_ db: Database, contentHash: String) throws {
         guard let key = try entryKey(db, forContentHash: contentHash) else { return }
@@ -376,28 +374,6 @@ enum LibraryIdentity {
                 entryKey, contentHash, extractorVersion, documentID, totalWords,
                 wordIndex, furthest, anchorHash, anchorHead, updated, updated,
             ])
-    }
-
-    /// Drops the launch offer. The newest version for this hash goes; an
-    /// entry with no versions left takes an entry tombstone so the list and
-    /// the offer agree. The next tick resurrects the entry.
-    static func dismiss(_ db: Database, contentHash: String, at date: Date) throws {
-        let keys = try String.fetchAll(db, sql: """
-            SELECT DISTINCT entry_key FROM library_version WHERE content_hash = ?
-            """, arguments: [contentHash])
-        for key in keys {
-            try db.execute(sql: """
-                DELETE FROM library_version WHERE entry_key = ? AND content_hash = ?
-                """, arguments: [key, contentHash])
-            let remaining = try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM library_version WHERE entry_key = ?
-                """, arguments: [key]) ?? 0
-            if remaining == 0 {
-                try db.execute(sql: """
-                    UPDATE library_entry SET deleted_at = ? WHERE entry_key = ?
-                    """, arguments: [date.timeIntervalSinceReferenceDate, key])
-            }
-        }
     }
 
     /// Remove: one tombstone on the entry covers every version under it.

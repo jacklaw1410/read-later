@@ -24,7 +24,7 @@ struct StoreTimingTests {
         var plan2 = makeSamplePlan()
         plan2.sourceSHA256 = "def"
         let document2 = Document(url: document.url, title: "Sample v2", plan: plan2)
-        let oldRow = try #require(try store.position(contentHash: hash))
+        let oldRow = try #require(try storedVersion(store, contentHash: hash))
         try store.save(phrase: phrase)
         try store.recordOccurrence(phraseID: phrase.id, documentID: document.id, blockID: 0, charOffset: 0)
         try store.syncOplog.append(op: "test.op", payload: "{}")
@@ -32,15 +32,13 @@ struct StoreTimingTests {
             RawPage(html: "<p>x</p>", status: 200, finalURL: URL(string: "https://example.com/a")!),
             for: document)
         try store.clearRescuedLink(contentHash: hash, documentID: document.id)
-        try store.dismissPosition(contentHash: hash)
         try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document))
         try store.forget(entryKey: LibraryIdentity.entryKey(for: document))
         try store.deleteDocument(id: document.id)
-        // Last: the old row is already dismissed above, so this only seeds
-        // the new hash row (saved carried from the captured old row).
+        // Last: the old row is gone above, so this only seeds the new hash
+        // row (saved carried from the captured old row).
         try store.supersedeOnRefetch(oldRow: oldRow, newDocument: document2, startWord: 1)
-        // Entry remove writes the tombstone; it replaces the old hash-only
-        // dismiss on the production path.
+        // Entry remove writes the tombstone; it covers every version.
         try store.forget(entryKey: LibraryIdentity.entryKey(for: document2))
         // The single-row primitives stay covered: production routes through
         // the combined clear, but the primitives still log their own ops.
@@ -53,7 +51,7 @@ struct StoreTimingTests {
             "store.migrate", "save.document", "record.position", "position.saved", "phrase.save",
             "occurrence.record", "oplog.append", "raw_page.save", "rescued_link.clear",
             "position.original_url.clear", "document.original_url.clear",
-            "position.dismiss", "position.forget", "document.delete", "position.supersede",
+            "position.forget", "document.delete", "position.supersede",
         ])
         #expect(events.allSatisfy { $0.fields["ms"] != nil && $0.fields["main"] != nil })
         // The `main` flag only ever carries "1" (caller thread) or "0"
@@ -82,7 +80,7 @@ struct StoreTimingTests {
         recorder.wait()
 
         let hash = Store.resumeKey(for: document)
-        #expect(try store.position(contentHash: hash)?.wordIndex == 5)
+        #expect(try storedVersion(store, contentHash: hash)?.wordIndex == 5)
         let events = hub.telemetryLog.tail(10).filter { $0.event == TelemetryName.storeWrite }
         let position = events.first { $0.fields["write"] == "record.position" }
         #expect(position?.fields["word"] == "5")
@@ -107,7 +105,7 @@ struct StoreTimingTests {
 
         let hash = Store.resumeKey(for: document)
         #expect(try store.document(id: document.id)?.plan == document.plan)
-        #expect(try store.position(contentHash: hash)?.wordIndex == 4)
+        #expect(try storedVersion(store, contentHash: hash)?.wordIndex == 4)
 
         let events = hub.telemetryLog.tail(20).filter { $0.event == TelemetryName.storeWrite }
         let save = events.first { $0.fields["write"] == "save.document" }

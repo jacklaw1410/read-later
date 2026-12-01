@@ -142,6 +142,19 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertNil(ReaderSeed(document: doc, savedWordIndex: 3).startWord)
     }
 
+    func testSeedCarriesEntryIdentityAndMark() {
+        let doc = document(blocks: [proseBlock(id: 1, text: "Hello world.")])
+        let plain = ReaderSeed(document: doc, savedWordIndex: nil)
+        XCTAssertEqual(plain.entryKey, "")
+        XCTAssertFalse(plain.markedDone)
+
+        let marked = ReaderSeed(
+            document: doc, savedWordIndex: nil,
+            entryKey: "https://example.com/article", markedDone: true)
+        XCTAssertEqual(marked.entryKey, "https://example.com/article")
+        XCTAssertTrue(marked.markedDone)
+    }
+
     // MARK: - Spoken word numbering gaps
 
     func testCodeBlockHasNoSpokenEntryAndGapTapReturnsNil() {

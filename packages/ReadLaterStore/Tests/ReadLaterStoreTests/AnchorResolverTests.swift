@@ -42,7 +42,7 @@ struct AnchorResolverTests {
         let document = Document(url: url, title: "Anchor fixture", plan: plan)
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: wordIndex)
-        return try #require(try store.position(contentHash: Store.resumeKey(for: document)))
+        return try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
     }
 
     /// Changes the seventh word ("seven" becomes "sevn"). Word count is unchanged.
@@ -345,7 +345,7 @@ struct AnchorResolverTests {
         }
 
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
-        let back = try store.position(contentHash: "v6hash")
+        let back = try storedVersion(store, contentHash: "v6hash")
         #expect(back?.wordIndex == 4)
         #expect(back?.anchorHash == "")
         #expect(back?.anchorHead == "")

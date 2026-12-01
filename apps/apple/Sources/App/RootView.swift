@@ -404,6 +404,7 @@ struct ReaderScreen: View {
             title: session.document.title,
             isFollowing: isFollowing,
             isFinished: session.playbackState.isFinished,
+            isMarkedFinished: session.isMarkedFinished,
             onExit: onExit,
             onRestart: {
                 session.scrub(toFraction: 0)
@@ -416,7 +417,8 @@ struct ReaderScreen: View {
                     leaveHold()
                 }
             },
-            onReplay: { session.togglePlay() }
+            onReplay: { session.togglePlay() },
+            onToggleMarked: { session.setMarkedFinished(!session.isMarkedFinished) }
         )
     }
 
@@ -523,15 +525,21 @@ struct ReaderChrome: View, Equatable {
     let title: String
     let isFollowing: Bool
     let isFinished: Bool
+    /// The human signal only: true while `markedDone` is set. Keeping it apart
+    /// from `isFinished` is what lets undo appear exactly when there is a mark
+    /// to undo.
+    let isMarkedFinished: Bool
     let onExit: () -> Void
     let onRestart: () -> Void
     let onToggleFollow: () -> Void
     let onReplay: () -> Void
+    let onToggleMarked: () -> Void
 
     nonisolated static func == (lhs: ReaderChrome, rhs: ReaderChrome) -> Bool {
         lhs.title == rhs.title
             && lhs.isFollowing == rhs.isFollowing
             && lhs.isFinished == rhs.isFinished
+            && lhs.isMarkedFinished == rhs.isMarkedFinished
     }
 
     var body: some View {
@@ -569,6 +577,15 @@ struct ReaderChrome: View, Equatable {
                 Button("Restart from the first word") {
                     onRestart()
                 }
+                // The label names the action, never the state: the derived
+                // end-of-article finish and the human mark must not share a
+                // word. Undo appears only while a mark exists, so the checkmark
+                // that stays from `reachedEnd` never gets a control that
+                // cannot clear it.
+                Button(isMarkedFinished ? "Undo mark finished" : "Mark finished") {
+                    onToggleMarked()
+                }
+                .accessibilityIdentifier(AccessibilityID.readerMarkFinished)
                 if isFinished {
                     Button("Replay") { onReplay() }
                 }
@@ -578,6 +595,7 @@ struct ReaderChrome: View, Equatable {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .accessibilityLabel("Reader options")
+            .accessibilityIdentifier(AccessibilityID.readerOptions)
         }
         .padding(.horizontal, 8)
         .frame(height: 44)

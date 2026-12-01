@@ -104,6 +104,21 @@ final class AppModel {
         apply(controller.forget(row))
     }
 
+    /// Marks or unmarks the open article finished. Returns the applied value:
+    /// the session flips its label only on true, so the menu and the library
+    /// checkmark read the same write. A failure names itself under the
+    /// chrome, where the reader is looking.
+    @discardableResult
+    func setMarkedFinished(_ marked: Bool) -> Bool {
+        guard let session else { return false }
+        let result = controller.setMarkedFinished(session: session, marked: marked)
+        apply(result.library)
+        if !result.applied {
+            readerNotice = LibraryCopy.markFailed
+        }
+        return result.applied
+    }
+
     func flushPosition() {
         controller.flushPosition(session: session)
     }
@@ -131,6 +146,12 @@ final class AppModel {
     private func apply(_ outcome: OpenOutcome, forceError: Bool = false) {
         if let session = outcome.session {
             self.session = session
+            // The session names the intent; the model owns the store write,
+            // the library refresh and the failure line. Wired on every open so
+            // a new session cannot inherit a stale closure.
+            session.onMarkFinished = { [weak self] marked in
+                self?.setMarkedFinished(marked) ?? false
+            }
             openToken += 1
             readerSource = outcome.source
             // open() clears the notice, and this open's own notice replaces
@@ -184,6 +205,7 @@ final class AppModel {
         case .openFailed: LibraryCopy.openFailed
         case .needsLink: LibraryCopy.needsLink
         case .saveFailed: LibraryCopy.saveFailed
+        case .markFailed: LibraryCopy.markFailed
         case .refreshFailed: LibraryCopy.refreshFailed
         case .forgetFailed: LibraryCopy.forgetFailed
         case .readFailed: LibraryCopy.readFailed

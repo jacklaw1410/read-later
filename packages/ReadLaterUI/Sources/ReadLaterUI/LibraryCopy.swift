@@ -26,6 +26,7 @@ public enum LibraryCopy {
     public static let libraryRowLost = "opened, but the library could not keep this article"
     public static let needsLink = "no stored copy — open the link again"
     public static let saveFailed = "could not change the save"
+    public static let markFailed = "could not change the mark"
     public static let refreshFailed = "could not refresh this article"
     public static let forgetFailed = "could not remove this article"
     public static let articleUpdated = "article updated since your last read — starting at the top"

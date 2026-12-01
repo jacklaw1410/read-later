@@ -254,8 +254,12 @@ A reader-chosen flag on a reading position, shown as the filled icon on the libr
 _Avoid_: bookmark, starred
 
 **Finished**:
-An article whose furthest reached spoken word is the last one (`reachedEnd`), or one the reader marked done (`markedDone`). The library checkmark shows either. Skipped regions add no spoken words. No UI sets `markedDone` yet.
+An article whose furthest reached spoken word is the last one (`reachedEnd`), or one the reader marked done (`markedDone`). The library checkmark shows either. Skipped regions add no spoken words. The `Mark finished` control sets the human signal, and undo clears it. The derived signal stays.
 _Avoid_: completed, done
+
+**Mark finished**:
+The reading-menu control that sets the human finished signal. It is one item beside `Restart from the first word`, and it reads `Undo mark finished` while `markedDone` is set. Undo clears `markedDone` and sets `marked_at` to null. It does not clear a checkmark that `reachedEnd` supplies. `marked_at` holds the latest mark, or null when the article is not marked.
+_Avoid_: done, complete, archive
 
 **Raw page**:
 The fetched HTML an article was planned from, gzipped with its status and final URL. Local only: it holds no headers or cookies, and it is deleted with the article. Nothing re-plans from it yet; it is kept for the parser-change path.

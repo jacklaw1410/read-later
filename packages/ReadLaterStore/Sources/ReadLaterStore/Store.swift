@@ -86,9 +86,9 @@ public struct ReadingPosition: Sendable, Hashable, Equatable {
     /// never regresses it. Version-level signal (research
     /// `spec/library-identity.md` §5).
     public var furthest: Int
-    /// Human done signal (tap Done). Placeholder now; learnings read this,
-    /// never the mechanical flag. Entry-level: a changed article keeps the
-    /// mark.
+    /// Human done signal, set by Mark finished in the reading menu and
+    /// cleared by its undo. Learnings read this, never the mechanical flag.
+    /// Entry-level: a changed article keeps the mark.
     public var markedDone: Bool
     /// Parser build that produced the plan. Same hash plus a new parser is a
     /// new version (research `spec/library-identity.md` §3).
@@ -405,6 +405,14 @@ public final class Store: Sendable {
         document.plan.sourceSHA256.isEmpty ? "doc:\(document.id.uuidString)" : document.plan.sourceSHA256
     }
 
+    /// The entry key this document belongs to: the canonical URL for a link,
+    /// or `paste:<content_hash>` for pasted text. Open paths seed the session
+    /// from this key, so the menu label and the library checkmark read the
+    /// same entry even when a new version carries a new document id.
+    public static func entryKey(for document: Document) -> String {
+        LibraryIdentity.entryKey(for: document)
+    }
+
     // MARK: - Phrases
 
     // MARK: - Reading position
@@ -450,12 +458,6 @@ public final class Store: Sendable {
                 db, document: document, contentHash: hash, totalWords: total,
                 wordIndex: clamped, extractorVersion: document.plan.extractorVersion,
                 anchor: anchor, at: date)
-        }
-    }
-
-    public func position(contentHash: String) throws -> ReadingPosition? {
-        try dbQueue.read { db in
-            try LibraryIdentity.position(db, contentHash: contentHash)
         }
     }
 
@@ -534,10 +536,9 @@ public final class Store: Sendable {
     }
 
     /// Fallback for plans with an empty hash, where the key is the document id.
-    /// Test and debug helper: callers with a hash must prefer
-    /// `position(contentHash:)`. Two hashes can share one document id after
-    /// a mutated-plan save, and this returns the newest (`ORDER BY
-    /// updatedAt`), which may be the sibling's row.
+    /// Test and debug helper: the library lists entries, so production reads
+    /// `recentPositions`. A document id names one version, which is what a
+    /// test holding a stored document wants.
     public func position(documentID: UUID) throws -> ReadingPosition? {
         try dbQueue.read { db in
             try LibraryIdentity.position(db, documentID: documentID)
@@ -705,14 +706,6 @@ public final class Store: Sendable {
         }
     }
 
-    /// Dismisses the launch affordance. The next pause re-records, so this
-    /// only silences the current offer.
-    public func dismissPosition(contentHash: String) throws {
-        try timedWrite("position.dismiss") { db in
-            try LibraryIdentity.dismiss(db, contentHash: contentHash, at: .now)
-        }
-    }
-
     /// The browse list: one row per entry, newest first. A visit row is a
     /// side effect of reading, so the list needs no consent and no save.
     public func recentPositions(limit: Int = 50) throws -> [ReadingPosition] {
@@ -734,6 +727,18 @@ public final class Store: Sendable {
     public func setSaved(entryKey: String, saved: Bool) throws {
         try timedWrite("position.saved") { db in
             try LibraryIdentity.updateSaved(db, entryKey: entryKey, saved: saved)
+        }
+    }
+
+    /// Sets or clears the human finished flag on the entry and writes its
+    /// timestamp. A mark stores `at`; an undo clears the flag and the
+    /// timestamp together. Local-only, like the rest of the place: learnings
+    /// read the mark from the export, not from a sync row
+    /// (research `spec/library-identity.md` §5).
+    public func setMarkedDone(entryKey: String, markedDone: Bool, at date: Date = .now) throws {
+        try timedWrite("position.marked") { db in
+            try LibraryIdentity.updateMarkedDone(
+                db, entryKey: entryKey, markedDone: markedDone, at: date)
         }
     }
 
