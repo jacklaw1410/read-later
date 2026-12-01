@@ -251,7 +251,11 @@ final class DocumentController {
         }
         var failure: LibraryActionError?
         do {
-            try store.setSaved(contentHash: row.contentHash, saved: saved)
+            if row.entryKey.isEmpty {
+                try store.setSaved(contentHash: row.contentHash, saved: saved)
+            } else {
+                try store.setSaved(entryKey: row.entryKey, saved: saved)
+            }
         } catch {
             failure = .saveFailed
         }
@@ -271,7 +275,11 @@ final class DocumentController {
         recorder?.wait()
         var failure: LibraryActionError?
         do {
-            try store.releaseCopy(documentID: row.documentID)
+            if row.entryKey.isEmpty {
+                try store.releaseCopy(documentID: row.documentID)
+            } else {
+                try store.releaseCopy(entryKey: row.entryKey)
+            }
         } catch {
             failure = .refreshFailed
         }
@@ -290,7 +298,11 @@ final class DocumentController {
         recorder?.wait()
         var failure: LibraryActionError?
         do {
-            try store.forget(contentHash: row.contentHash, documentID: row.documentID)
+            if row.entryKey.isEmpty {
+                try store.forget(contentHash: row.contentHash, documentID: row.documentID)
+            } else {
+                try store.forget(entryKey: row.entryKey)
+            }
         } catch {
             failure = .forgetFailed
         }

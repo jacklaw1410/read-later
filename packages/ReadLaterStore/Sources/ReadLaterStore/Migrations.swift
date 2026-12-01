@@ -269,7 +269,7 @@ func makeMigrator() -> DatabaseMigrator {
                 db, sql: "SELECT added_at FROM document WHERE id = ?", arguments: [documentID])
             let key = LibraryIdentity.entryKey(
                 urlString: urlString, originalURLString: originalURLString, contentHash: hash)
-            try LibraryIdentity.upsertEntry(
+            try LibraryIdentity.upsertEntryForBackfill(
                 db, entryKey: key,
                 kind: LibraryIdentity.kind(urlString: urlString, originalURLString: originalURLString),
                 title: title, saved: saved, markedDone: markedDone,
@@ -279,6 +279,29 @@ func makeMigrator() -> DatabaseMigrator {
                 documentID: documentID, totalWords: totalWords, wordIndex: wordIndex,
                 furthest: furthest, anchorHash: anchorHash, anchorHead: anchorHead,
                 fetchedAt: addedAt ?? updatedAt, updatedAt: updatedAt)
+        }
+    }
+
+    // v9 moves the pasted link onto the entry. The canonical URL is the
+    // entry key for a link, but the exact link the reader pasted is
+    // provenance the refetch path prefers. It now belongs to the entry, not
+    // to the version, so the switch can read identity rows only.
+    migrator.registerMigration("v9_entry_original_url") { db in
+        try db.execute(sql: "ALTER TABLE library_entry ADD COLUMN original_url TEXT")
+        let keys = try String.fetchAll(db, sql: "SELECT entry_key FROM library_entry")
+        for key in keys {
+            let original: String? = try String.fetchOne(db, sql: """
+                SELECT rp.original_url
+                FROM library_version v
+                JOIN reading_position rp ON rp.content_hash = v.content_hash
+                WHERE v.entry_key = ?
+                ORDER BY COALESCE(v.fetched_at, 0) DESC, v.updated_at DESC
+                LIMIT 1
+                """, arguments: [key])
+            guard let original, !original.isEmpty else { continue }
+            try db.execute(
+                sql: "UPDATE library_entry SET original_url = ? WHERE entry_key = ?",
+                arguments: [original, key])
         }
     }
 

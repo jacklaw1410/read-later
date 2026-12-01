@@ -182,6 +182,9 @@ public protocol CapabilityPacks: AnyObject {
 // over its store; `ReadLaterUI` shows the rows and sends actions back.
 
 public struct LibraryRow: Sendable, Hashable, Identifiable {
+    /// Canonical URL for a link, `paste:<content_hash>` for pasted text.
+    /// One list row is one entry; `contentHash` names the live version.
+    public var entryKey: String
     public var contentHash: String
     public var title: String
     public var wordIndex: Int
@@ -189,12 +192,13 @@ public struct LibraryRow: Sendable, Hashable, Identifiable {
     public var finished: Bool
     public var saved: Bool
 
-    public var id: String { contentHash }
+    public var id: String { entryKey.isEmpty ? contentHash : entryKey }
 
     public init(
-        contentHash: String, title: String, wordIndex: Int, totalWords: Int,
-        finished: Bool, saved: Bool
+        entryKey: String = "", contentHash: String, title: String, wordIndex: Int,
+        totalWords: Int, finished: Bool, saved: Bool
     ) {
+        self.entryKey = entryKey
         self.contentHash = contentHash
         self.title = title
         self.wordIndex = wordIndex

@@ -39,6 +39,9 @@ struct StoreTimingTests {
         // Last: the old row is already dismissed above, so this only seeds
         // the new hash row (saved carried from the captured old row).
         try store.supersedeOnRefetch(oldRow: oldRow, newDocument: document2, startWord: 1)
+        // Entry remove writes the tombstone; it replaces the old hash-only
+        // dismiss on the production path.
+        try store.forget(entryKey: LibraryIdentity.entryKey(for: document2))
         // The single-row primitives stay covered: production routes through
         // the combined clear, but the primitives still log their own ops.
         try store.clearOriginalURL(contentHash: Store.resumeKey(for: document2))
@@ -50,7 +53,7 @@ struct StoreTimingTests {
             "store.migrate", "save.document", "record.position", "position.saved", "phrase.save",
             "occurrence.record", "oplog.append", "raw_page.save", "rescued_link.clear",
             "position.original_url.clear", "document.original_url.clear",
-            "position.dismiss", "document.delete", "position.supersede",
+            "position.dismiss", "position.forget", "document.delete", "position.supersede",
         ])
         #expect(events.allSatisfy { $0.fields["ms"] != nil && $0.fields["main"] != nil })
         // The `main` flag only ever carries "1" (caller thread) or "0"

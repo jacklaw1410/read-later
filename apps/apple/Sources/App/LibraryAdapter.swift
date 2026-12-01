@@ -15,6 +15,7 @@ final class LibraryAdapter: LibraryProvider {
     var rows: [LibraryRow] {
         model.library.map { position in
             LibraryRow(
+                entryKey: position.entryKey,
                 contentHash: position.contentHash,
                 title: position.title,
                 wordIndex: position.wordIndex,
@@ -48,6 +49,9 @@ final class LibraryAdapter: LibraryProvider {
     }
 
     private func storedPosition(for row: LibraryRow) -> ReadingPosition? {
-        model.library.first { $0.contentHash == row.contentHash }
+        guard !row.entryKey.isEmpty else {
+            return model.library.first { $0.contentHash == row.contentHash }
+        }
+        return model.library.first { $0.entryKey == row.entryKey }
     }
 }

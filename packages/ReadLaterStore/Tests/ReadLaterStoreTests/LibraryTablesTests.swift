@@ -84,11 +84,14 @@ struct LibraryTablesTests {
         // Released row keeps link identity; pasted row keys on the hash.
         let released = try #require(entries.first { $0.entryKey == "https://example.com/b" })
         #expect(released.kind == "link")
+        // v9 moves the pasted link onto the entry as provenance.
+        #expect(released.originalURL == "HTTPS://EXAMPLE.COM/b?utm_source=x#frag")
         let pasted = try #require(entries.first { $0.entryKey == "paste:hash-paste" })
         #expect(pasted.markedDone == true)
         #expect(pasted.createdAt == 400.0)
 
-        // Re-running the app is idempotent: no second v8 pass, no duplicates.
+        // Re-running the app is idempotent: no second migration pass, no
+        // duplicates.
         let reopened = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
         #expect(try Self.entries(reopened).count == 3)
         #expect(try Self.versions(reopened).count == 4)
@@ -196,6 +199,7 @@ struct LibraryTablesTests {
         var title: String
         var saved: Bool
         var markedDone: Bool
+        var originalURL: String?
         var createdAt: Double
         var updatedAt: Double
     }
@@ -215,12 +219,13 @@ struct LibraryTablesTests {
     static func entries(_ store: Store) throws -> [EntryRow] {
         try store.dbQueue.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT entry_key, kind, title, saved, marked_done, created_at, updated_at
+                SELECT entry_key, kind, title, saved, marked_done, original_url, created_at, updated_at
                 FROM library_entry ORDER BY entry_key
                 """).map { row in
                     EntryRow(
                         entryKey: row["entry_key"], kind: row["kind"], title: row["title"],
                         saved: row["saved"], markedDone: row["marked_done"],
+                        originalURL: row["original_url"],
                         createdAt: row["created_at"], updatedAt: row["updated_at"])
                 }
         }
