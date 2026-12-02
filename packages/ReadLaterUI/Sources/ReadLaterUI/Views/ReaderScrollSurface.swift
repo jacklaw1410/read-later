@@ -193,7 +193,9 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
                     context.duration = 0.25
                     clip.animator().setBoundsOrigin(target)
                 } completionHandler: {
-                    scrollView.reflectScrolledClipView(clip)
+                    Task { @MainActor in
+                        scrollView.reflectScrolledClipView(clip)
+                    }
                 }
             } else {
                 clip.setBoundsOrigin(target)

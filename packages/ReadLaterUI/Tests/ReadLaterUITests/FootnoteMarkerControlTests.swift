@@ -47,8 +47,7 @@ final class FootnoteMarkerControlTests: XCTestCase {
     func test_clearingMarkerActionRemovesTheControl() {
         let textView = makeTextView()
         textView.onTapMarker = {}
-        textView.updateMarkerButton()
-        XCTAssertFalse(textView.subviews.contains { $0 is NSButton })
+        XCTAssertTrue(textView.subviews.contains { $0 is NSButton })
 
         textView.onTapMarker = nil
 
