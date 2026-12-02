@@ -16,9 +16,6 @@ import XCTest
 /// that lands inside a token (not a space) opens the card.
 final class LookupExtendedTests: XCTestCase {
     func test_missCardAndDecline() throws {
-#if os(macOS)
-        throw XCTSkip("tap-to-lookup gesture delivery is unreliable under XCUI on macOS; tracked separately")
-#endif
         let app = AppLauncher.launch()
 
         let open = app.buttons[AccessibilityID.entryOpen]

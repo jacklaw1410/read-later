@@ -3,10 +3,10 @@ import AppKit
 @testable import ReadLaterUI
 import XCTest
 
-/// #94: the footnote marker needs a real 44 pt target that SwiftUI can place
-/// as a control over the drawn superscript. A control added inside
-/// `NSTextView` never reaches the accessibility tree, and a SwiftUI overlay
-/// left the glyph untappable. These pin the target the SwiftUI button uses.
+/// #94: the footnote marker needs a real 44 pt target over the drawn
+/// superscript. The control is an AppKit subview of the text view, so it is
+/// hit-tested in the same coordinate space that draws the run. These pin the
+/// target and the control the text view installs for it.
 @MainActor
 final class FootnoteMarkerControlTests: XCTestCase {
     func test_markerHitRectIsTheGrownTarget() {
@@ -29,14 +29,30 @@ final class FootnoteMarkerControlTests: XCTestCase {
         XCTAssertNil(textView.markerHitRect(), "no marker run means no target")
     }
 
-    func test_reportSendsTheHitRect() {
+    func test_markerControlPinsTheHitRect() {
         let textView = makeTextView()
-        var reported: NSRect?
-        textView.onMarkerRect = { reported = $0 }
+        var tapped = false
+        textView.onTapMarker = { tapped = true }
 
-        textView.reportMarkerRect()
+        textView.updateMarkerButton()
 
-        XCTAssertEqual(reported, textView.markerHitRect())
+        let button = textView.subviews.compactMap { $0 as? NSButton }.first
+        XCTAssertNotNil(button, "the text view installs the marker control")
+        XCTAssertEqual(button?.frame, textView.markerHitRect())
+        XCTAssertEqual(button?.accessibilityIdentifier(), AccessibilityID.readerFootnoteMarker)
+        button?.performClick(nil)
+        XCTAssertTrue(tapped, "the control runs the footnote action")
+    }
+
+    func test_clearingMarkerActionRemovesTheControl() {
+        let textView = makeTextView()
+        textView.onTapMarker = {}
+        textView.updateMarkerButton()
+        XCTAssertFalse(textView.subviews.contains { $0 is NSButton })
+
+        textView.onTapMarker = nil
+
+        XCTAssertFalse(textView.subviews.contains { $0 is NSButton })
     }
 
     private func makeTextView() -> _WashedTextView {
