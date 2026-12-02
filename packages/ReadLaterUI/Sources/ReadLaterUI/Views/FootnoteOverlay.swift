@@ -43,11 +43,15 @@ public struct FootnoteOverlay: View {
 
             Button("Close", action: onClose)
                 .buttonStyle(SecondaryActionButtonStyle())
+                .accessibilityIdentifier(AccessibilityID.readerFootnoteClose)
         }
         .padding(Theme.screenGutter)
         .frame(maxWidth: 400)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+        // Keep the card as one group while the Close button keeps its own
+        // identifier. A plain container identifier would overwrite it.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.readerFootnote)
     }
 }
