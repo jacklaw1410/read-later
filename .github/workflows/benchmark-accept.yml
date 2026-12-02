@@ -1,0 +1,263 @@
+name: benchmark-accept
+
+# Accepts one measured regression for one pull-request head SHA.
+#
+# Triggered by a comment on a pull request. The job checks out `main`, never the
+# pull request. It verifies the newest completed benchmark artefact for the
+# current head SHA, then writes `records/accepted/<sha>.json`. A later commit
+# has a different SHA, so it is judged on its own numbers.
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: benchmark-accept-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+env:
+  BUCKET: read-later-dev
+  PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
+  PREFIX: benchmarks/v1
+  REPO: ${{ github.repository }}
+  PR: ${{ github.event.issue.number }}
+  LOGIN: ${{ github.event.comment.user.login }}
+
+jobs:
+  resolve-head:
+    name: resolve-head
+    # Read-only, no environment: pin the head SHA before the write.
+    if: >-
+      github.event.issue.pull_request != null &&
+      startsWith(github.event.comment.body, '/benchmark accept') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+               github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+    steps:
+      - name: read the current head
+        id: head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sha="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  accept-pr:
+    name: accept-pr
+    needs: [resolve-head]
+    if: >-
+      github.event.issue.pull_request != null &&
+      startsWith(github.event.comment.body, '/benchmark accept') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+               github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      # The environment is the secret boundary: the R2 token exists only here
+      # and in benchmark-write, so no pull_request job can read it. It has no
+      # required reviewers. Authorization is the comment author's association
+      # (OWNER, MEMBER or COLLABORATOR) plus the protected-branch review policy.
+      name: benchmark-accept
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-accept-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
+          restore-keys: cargo-accept-${{ runner.os }}-
+      - name: build the benchmark tool
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
+      - name: verify, accept and publish
+        id: accept
+        continue-on-error: true
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          message() { echo "message=$*" >> "$GITHUB_OUTPUT"; }
+
+          STATE="$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)"
+          if [ "$STATE" != "OPEN" ]; then
+            message "Not accepted: pull request #$PR is $STATE."
+            exit 1
+          fi
+
+          SHA="${{ needs.resolve-head.outputs.sha }}"
+          HEAD_NOW="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+          if [ "$HEAD_NOW" != "$SHA" ]; then
+            message "Not accepted: the head moved from \`$SHA\` to \`$HEAD_NOW\` while the acceptance ran. Comment again on the new head."
+            exit 1
+          fi
+          RUN="$(gh run list --repo "$REPO" --workflow benchmark.yml \
+            --commit "$SHA" --limit 50 \
+            --json databaseId,conclusion,createdAt,event,url |
+            jq -c '[.[]
+                   | select(.event == "pull_request")
+                   | select(.conclusion != "" and .conclusion != "cancelled")]
+                  | sort_by(.createdAt) | last')"
+          if [ "$RUN" = "null" ] || [ -z "$RUN" ]; then
+            message "Not accepted: no completed \`benchmark\` run for head \`$SHA\`. Push a commit and let the gate run."
+            exit 1
+          fi
+          RUN_ID="$(jq -r .databaseId <<<"$RUN")"
+          RUN_URL="$(jq -r .url <<<"$RUN")"
+
+          rm -rf artifacts/bench artifacts/baseline
+          mkdir -p artifacts/bench artifacts/baseline
+          gh run download "$RUN_ID" --repo "$REPO" \
+            --name benchmark-result --dir artifacts/bench
+
+          STATUS="$(jq -r .status artifacts/bench/result.json)"
+          case "$STATUS" in
+            regression|rebaseline) ;;
+            *)
+              message "Nothing to accept: run #$RUN_ID for head \`$SHA\` has status \`$STATUS\`."
+              exit 1
+              ;;
+          esac
+          REASON="${COMMENT_BODY#/benchmark accept}"
+          if [ -z "${REASON//[[:space:]]/}" ]; then
+            message "Not accepted: add a reason after \`/benchmark accept\`."
+            exit 1
+          fi
+
+          code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
+            -o artifacts/baseline/latest.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/latest.json" || true)"
+          case "$code" in
+            200) LATEST=(--latest artifacts/baseline/latest.json) ;;
+            404)
+              rm -f artifacts/baseline/latest.json
+              message "Nothing to accept: there is no baseline pointer yet."
+              exit 1
+              ;;
+            *)
+              message "Not accepted: cannot read the baseline pointer (HTTP $code)."
+              exit 1
+              ;;
+          esac
+
+          # Re-judge with the tool from main against the pointer that exists
+          # now. The artefact's own verdict may be stale or produced by a
+          # different judge.
+          set +e
+          tools/telemetrybench/target/debug/telemetrybench compare \
+            --current artifacts/bench/current.json \
+            --baseline artifacts/baseline/latest.json \
+            --mode gate \
+            --markdown artifacts/baseline/regraded.md \
+            --result-out artifacts/baseline/regraded.json
+          CODE=$?
+          set -e
+          if [ ! -f artifacts/baseline/regraded.json ]; then
+            message "Not accepted: the verifier could not re-judge the run."
+            exit 1
+          fi
+          STATUS="$(jq -r .status artifacts/baseline/regraded.json)"
+          case "$STATUS" in
+            regression|rebaseline) ;;
+            *)
+              message "Nothing to accept: against the current pointer the run is \`$STATUS\`."
+              exit 1
+              ;;
+          esac
+          if [ "$CODE" -eq 0 ]; then
+            message "Nothing to accept: the run passes against the current pointer."
+            exit 1
+          fi
+
+          tools/telemetrybench/target/debug/telemetrybench verify \
+            --result artifacts/baseline/regraded.json \
+            "${LATEST[@]}" \
+            --head-sha "$SHA" \
+            --allow-accept
+
+          tools/telemetrybench/target/debug/telemetrybench accept \
+            --result artifacts/baseline/regraded.json \
+            --accepted-by "$LOGIN" \
+            --reason "$REASON" \
+            --run "$RUN_URL" \
+            --out artifacts/baseline/accepted.json
+
+          remote="$PUBLIC/$PREFIX/records/accepted/$SHA.json"
+          code="$(curl -sSL -o /dev/null -w '%{http_code}' "$remote" || true)"
+          case "$code" in
+            200)
+              message "Accepted already: \`records/accepted/$SHA.json\` exists; the first reason stands."
+              exit 0
+              ;;
+            404) ;;
+            *)
+              message "Not accepted: cannot check the accepted record (HTTP $code)."
+              exit 1
+              ;;
+          esac
+          npx --yes wrangler@4 r2 object put \
+            "$BUCKET/$PREFIX/records/accepted/$SHA.json" \
+            --file artifacts/baseline/accepted.json \
+            --content-type application/json \
+            --cache-control "public, max-age=31536000, immutable" \
+            --remote
+          if gh run rerun "$RUN_ID" --repo "$REPO"; then
+            message "Accepted head \`$SHA\` for run #$RUN_ID by @$LOGIN and reran the gate. The new gate run reads the waiver; a new commit does not."
+          else
+            message "Accepted head \`$SHA\` for run #$RUN_ID by @$LOGIN. The rerun failed; push a commit to run the gate again."
+          fi
+      - name: comment the outcome
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BODY: ${{ steps.accept.outputs.message }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BODY:-}" ]; then
+            BODY="Acceptance failed before it produced a message. See the run log for the verifier error."
+          fi
+          gh pr comment "$PR" --repo "$REPO" --body "$BODY"
+      - name: fail when the acceptance did not happen
+        if: steps.accept.outcome != 'success'
+        run: |
+          echo "::error::the acceptance did not complete"
+          exit 1
+
+  reject-untrusted:
+    name: reject-untrusted
+    if: >-
+      github.event.issue.pull_request != null &&
+      startsWith(github.event.comment.body, '/benchmark accept') &&
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+                github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: explain who can accept
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh pr comment "$PR" --repo "$REPO" --body \
+            "Not accepted: @$LOGIN is not an owner, member or collaborator of this repository. Nothing was written."

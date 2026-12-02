@@ -9,8 +9,12 @@
 //!                        --mode gate|record [--markdown <file>] [--latest-out <file>]
 //!                        [--result-out <file>]
 //! telemetrybench verify  --result <json> [--latest <json>] --head-sha <sha> [--allow-accept]
+//! telemetrybench accept  --result <json> --accepted-by <login> --reason <text>
+//!                        --run <url> --out <file>
+//! telemetrybench schema  [--out <file>]
 //! ```
 
+mod accept;
 mod args;
 mod compare;
 mod events;
@@ -18,6 +22,7 @@ mod fingerprint;
 mod result;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod run;
+mod schema;
 mod stats;
 mod verify;
 
@@ -38,6 +43,9 @@ usage:
                      [--mode gate|record] [--markdown <file>] [--latest-out <file>]
                      [--result-out <file>]
   telemetrybench verify --result <json> [--latest <json>] --head-sha <sha> [--allow-accept]
+  telemetrybench accept --result <json> --accepted-by <login> --reason <text>
+                     --run <url> --out <file>
+  telemetrybench schema [--out <file>]
 ";
 
 fn main() -> ExitCode {
@@ -51,6 +59,8 @@ fn main() -> ExitCode {
         "result" => command_result(rest),
         "compare" => command_compare(rest),
         "verify" => command_verify(rest),
+        "accept" => command_accept(rest),
+        "schema" => command_schema(rest),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -249,6 +259,12 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
         ],
         &[],
     )?;
+    let mode = Mode::parse(args.value("mode").unwrap_or("gate"))?;
+    if mode == Mode::Record && args.value("accepted").is_some() {
+        // An acceptance waives one pull-request failure. Record mode folds
+        // numbers into the rolling baseline, so a waiver there would poison it.
+        return Err("--accepted is only valid in gate mode".to_string());
+    }
     let current = result::Record::load(&PathBuf::from(args.required("current")?))?;
     let baseline = args
         .value("baseline")
@@ -262,7 +278,6 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
         .map(|path| compare::load_accepted(&path))
         .transpose()?
         .flatten();
-    let mode = Mode::parse(args.value("mode").unwrap_or("gate"))?;
     let outcome = compare::judge(&current, baseline.as_ref(), accepted.as_ref());
     let table = compare::markdown(&outcome, mode, &current);
 
@@ -290,7 +305,10 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
             .ok_or_else(|| "record mode needs --latest-out".to_string())?;
         let append = baseline.is_some() && outcome.status != Status::Bootstrap;
         let mut latest = compare::latest_after(&current, baseline.as_ref(), append);
-        latest.status = outcome.status.as_str().to_string();
+        // The pointer describes the numbers, not the waiver. An acceptance is
+        // scoped to one head SHA; writing `accepted` here would let the next
+        // reader mistake a suppressed regression for the baseline's state.
+        latest.status = outcome.record_status.as_str().to_string();
         latest.write(&PathBuf::from(path))?;
     }
 
@@ -315,11 +333,43 @@ fn command_verify(raw: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+fn command_accept(raw: &[String]) -> Result<u8, String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["result", "accepted-by", "reason", "run", "out"], &[])?;
+    let result = result::Record::load(&PathBuf::from(args.required("result")?))?;
+    let acceptance = accept::build(
+        &result,
+        args.required("accepted-by")?,
+        args.required("reason")?,
+        args.required("run")?,
+    )?;
+    let path = PathBuf::from(args.required("out")?);
+    acceptance.write(&path)?;
+    println!("accepted {}", acceptance.head_sha);
+    Ok(0)
+}
+
+fn command_schema(raw: &[String]) -> Result<u8, String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["out"], &[])?;
+    match args.value("out") {
+        Some(path) => schema::write(&PathBuf::from(path))?,
+        None => {
+            let text = serde_json::to_string_pretty(&schema::document())
+                .map_err(|error| format!("serialise schema: {error}"))?;
+            println!("{text}");
+        }
+    }
+    Ok(0)
+}
+
 fn announce(outcome: &compare::Outcome) {
     match outcome.status {
         Status::Bootstrap => println!("::notice::benchmark bootstrap: {}", outcome.note),
         Status::Regression => eprintln!("::error::benchmark regression: {}", outcome.note),
-        Status::Rebaseline => eprintln!("::error::benchmark set changed: {}", outcome.note),
+        Status::Rebaseline => {
+            eprintln!("::error::benchmark coverage is empty: {}", outcome.note)
+        }
         Status::Unstable => eprintln!("::error::benchmark unstable: {}", outcome.note),
         Status::Insufficient => eprintln!("::error::{}", outcome.note),
         Status::Accepted => println!("::notice::benchmark accepted: {}", outcome.note),

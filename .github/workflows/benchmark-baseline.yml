@@ -1,0 +1,220 @@
+name: benchmark-baseline
+
+# Records the main-branch baseline after a successful benchmark run.
+#
+# The measurement workflow holds no write credential. This workflow runs from
+# the default branch, downloads that run's combined record, re-judges it in
+# record mode against the freshest pointer, verifies it, and only then writes
+# the R2 objects. The pointer is always the last write, so a failed record
+# upload cannot leave `latest.json` pointing at a record that does not exist.
+
+on:
+  workflow_run:
+    workflows: [benchmark]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  # A baseline write is a read-modify-write of latest.json. Serialise it and
+  # never cancel a writer that has already uploaded its immutable record.
+  group: benchmark-baseline
+  cancel-in-progress: false
+
+env:
+  BUCKET: read-later-dev
+  PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
+  PREFIX: benchmarks/v1
+  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+  RUN_ID: ${{ github.event.workflow_run.id }}
+
+jobs:
+  record-main:
+    name: record-main
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      # The only place, beside benchmark-accept, that can read the R2 token.
+      name: benchmark-write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.HEAD_SHA }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: benchmark-result
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/bench
+      - name: restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-baseline-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
+          restore-keys: cargo-baseline-${{ runner.os }}-
+      - name: build the benchmark tool
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
+      - name: fetch the current pointer
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/baseline
+          code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
+            -o artifacts/baseline/latest.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/latest.json" || true)"
+          case "$code" in
+            200) echo "pointer fetched" ;;
+            404)
+              rm -f artifacts/baseline/latest.json
+              echo "::notice::no pointer yet; this run seeds the baseline"
+              ;;
+            *)
+              echo "::error::cannot read the pointer: HTTP $code"
+              exit 1
+              ;;
+          esac
+      - name: re-judge in record mode
+        id: record
+        run: |
+          set -euo pipefail
+          ARGS=(
+            compare
+            --current artifacts/bench/current.json
+            --mode record
+            --markdown artifacts/baseline/table.md
+            --result-out artifacts/baseline/record.json
+            --latest-out artifacts/baseline/latest.next.json
+          )
+          if [ -f artifacts/baseline/latest.json ]; then
+            ARGS+=(--baseline artifacts/baseline/latest.json)
+          fi
+          # An unstable or short measurement writes neither file. Keep the
+          # exit code so the job can report it without publishing anything.
+          set +e
+          tools/telemetrybench/target/debug/telemetrybench "${ARGS[@]}"
+          CODE=$?
+          set -e
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" -ne 0 ]; then
+            echo "::error::record mode refused this measurement; no pointer written"
+          fi
+      - name: verify the record and the next pointer
+        if: steps.record.outputs.code == '0'
+        run: |
+          set -euo pipefail
+          tools/telemetrybench/target/debug/telemetrybench verify \
+            --result artifacts/baseline/record.json \
+            --latest artifacts/baseline/latest.next.json \
+            --head-sha "$HEAD_SHA"
+      - name: render the published schema
+        run: |
+          set -euo pipefail
+          tools/telemetrybench/target/debug/telemetrybench schema \
+            --out artifacts/baseline/schema.json
+          jq -e '.stage.arms | index("total")' artifacts/baseline/schema.json >/dev/null
+      - name: publish the schema
+        if: steps.record.outputs.code == '0'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          key="$PREFIX/schema.json"
+          npx --yes wrangler@4 r2 object put "$BUCKET/$key" \
+            --file artifacts/baseline/schema.json \
+            --content-type application/json \
+            --cache-control "public, max-age=300" \
+            --remote
+      - name: publish the immutable record
+        if: steps.record.outputs.code == '0'
+        id: record-publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          key="$PREFIX/records/main/$HEAD_SHA.json"
+          code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
+          case "$code" in
+            200)
+              # A rerun of the same commit must not rewrite its record.
+              echo "already=true" >> "$GITHUB_OUTPUT"
+              echo "record already present at $key"
+              exit 0
+              ;;
+            404) ;;
+            *)
+              echo "::error::cannot check $key: HTTP $code"
+              exit 1
+              ;;
+          esac
+          npx --yes wrangler@4 r2 object put "$BUCKET/$key" \
+            --file artifacts/baseline/record.json \
+            --content-type application/json \
+            --cache-control "public, max-age=31536000, immutable" \
+            --remote
+          echo "already=false" >> "$GITHUB_OUTPUT"
+      - name: publish the pointer last
+        if: steps.record.outputs.code == '0'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.record-publish.outputs.already }}" = "true" ] &&
+             [ -f artifacts/baseline/latest.json ]; then
+            echo "::notice::record already existed; the pointer is left unchanged"
+            exit 0
+          fi
+          if [ -f artifacts/baseline/latest.json ]; then
+            prev="$(jq -r .recorded_at artifacts/baseline/latest.json)"
+            next="$(jq -r .recorded_at artifacts/baseline/latest.next.json)"
+            # A delayed or replayed workflow_run must not move the pointer
+            # backwards. RFC3339 UTC strings order lexicographically.
+            if [[ "$prev" > "$next" || "$prev" == "$next" ]]; then
+              echo "::notice::pointer is already at or past $next; skipping"
+              exit 0
+            fi
+          fi
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/latest.json" \
+            --file artifacts/baseline/latest.next.json \
+            --content-type application/json \
+            --cache-control "public, max-age=60" \
+            --remote
+      - name: append the record summary
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            if [ -f artifacts/baseline/table.md ]; then
+              sed -n '/^\*\*Status/,$p' artifacts/baseline/table.md
+              echo
+            fi
+            if [ -f artifacts/baseline/schema.json ] &&
+               [ "${{ steps.record.outputs.code }}" = "0" ]; then
+              echo "- schema published for \`$(jq -r '.schema' artifacts/baseline/schema.json)\`"
+            fi
+            if [ "${{ steps.record-publish.outputs.already }}" = "true" ]; then
+              echo "- record \`records/main/$HEAD_SHA.json\` already existed; pointer unchanged"
+            elif [ -f artifacts/baseline/record.json ] && [ ! -f artifacts/baseline/latest.next.json ]; then
+              echo "- no pointer written: the measurement was not clean"
+            elif [ -f artifacts/baseline/latest.next.json ]; then
+              echo "- record \`records/main/$HEAD_SHA.json\` published, then the pointer"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: fail when nothing was recorded
+        if: steps.record.outputs.code != '0'
+        run: |
+          echo "::error::this measurement was not recorded; latest.json is unchanged"
+          exit 1
