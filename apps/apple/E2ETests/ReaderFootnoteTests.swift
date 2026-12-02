@@ -24,7 +24,7 @@ final class ReaderFootnoteTests: XCTestCase {
 
         JourneySteps.tap(app, marker)
 
-        let note = app.otherElements[AccessibilityID.readerFootnote]
+        let note = app.descendants(matching: .any)[AccessibilityID.readerFootnote]
         XCTAssertTrue(note.waitForExistence(timeout: Waits.state), "the footnote did not open")
         let close = app.buttons[AccessibilityID.readerFootnoteClose]
         XCTAssertTrue(close.exists, "the footnote has no Close control")
