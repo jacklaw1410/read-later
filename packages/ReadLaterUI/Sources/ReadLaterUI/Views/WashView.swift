@@ -266,6 +266,18 @@ final class _WashedTextView: NSTextView {
         super.layout()
         updateMarkerButton()
     }
+
+    /// `NSTextView` reports its text as the accessible content and ignores
+    /// subviews. The marker control must still reach the accessibility tree, so
+    /// append it explicitly.
+    override func accessibilityChildren() -> [Any]? {
+        var children = super.accessibilityChildren() ?? []
+        guard let markerButton else { return children }
+        if !children.contains(where: { ($0 as AnyObject) === markerButton }) {
+            children.append(markerButton)
+        }
+        return children
+    }
     /// UTF-16 length of the block text. Anything past it is the footnote
     /// marker run, which is a target, not a word.
     var bodyLength = 0 {

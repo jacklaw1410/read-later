@@ -40,6 +40,10 @@ final class FootnoteMarkerControlTests: XCTestCase {
         XCTAssertNotNil(button, "the text view installs the marker control")
         XCTAssertEqual(button?.frame, textView.markerHitRect())
         XCTAssertEqual(button?.accessibilityIdentifier(), AccessibilityID.readerFootnoteMarker)
+        XCTAssertTrue(
+            textView.accessibilityChildren()?.contains { ($0 as AnyObject) === button } == true,
+            "the text view exposes the marker control to the accessibility tree"
+        )
         button?.performClick(nil)
         XCTAssertTrue(tapped, "the control runs the footnote action")
     }
