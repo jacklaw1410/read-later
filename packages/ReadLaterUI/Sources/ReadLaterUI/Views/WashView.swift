@@ -1088,6 +1088,7 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
         textView.attributedText = context.coordinator.baseText
         context.coordinator.applyMarks(marks)
+        (textView as? _WashedTextView)?.bodyLength = (text as NSString).length
         (textView as? _WashedTextView)?.setWashMarks(marks)
         if followsWash {
             context.coordinator.lastRevealedMarks = marks
@@ -1111,6 +1112,7 @@ struct _WashableTextView: UIViewRepresentable {
         {
             context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
             textView.attributedText = context.coordinator.baseText
+            (textView as? _WashedTextView)?.bodyLength = (text as NSString).length
             context.coordinator.lastMarks = []
         }
         context.coordinator.applyMarks(marks)
