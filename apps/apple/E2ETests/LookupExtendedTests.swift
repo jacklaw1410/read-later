@@ -30,22 +30,29 @@ final class LookupExtendedTests: XCTestCase {
         JourneySteps.tap(app, field)
         // "zxqv" is word-shaped but in neither the system dictionary (which
         // never answers on iOS) nor the demo pack, so every tap is a miss.
-        // Eighty repetitions wrap a paragraph tall enough to cover the tap.
-        let paragraph = String(repeating: "zxqv ", count: 80)
 #if os(macOS)
         // Per-keystroke synthesis costs about half a second on macOS, so a
-        // typed paragraph times out. Select the prefilled link, then paste the
-        // same text over it.
+        // typed paragraph times out. Click the field to give it the focus the
+        // key events need, clear the prefilled link, then paste a paragraph
+        // tall enough that the mid-surface tap lands inside it.
+        let tall = String(repeating: "zxqv ", count: 200)
+        field.click()
         field.typeKey("a", modifierFlags: .command)
+        field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(paragraph, forType: .string)
+        NSPasteboard.general.setString(tall, forType: .string)
         field.typeKey("v", modifierFlags: .command)
+        let pasted = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS %@", "zxqv"),
+            object: field
+        )
         XCTAssertTrue(
-            (field.value as? String)?.contains("zxqv") == true,
-            "the paste did not replace the entry text"
+            XCTWaiter().wait(for: [pasted], timeout: Waits.state) == .completed,
+            "the paste did not fill the entry field, got: \(JourneySteps.displayedValue(field))"
         )
 #else
-        field.typeText(paragraph)
+        // Eighty repetitions wrap a paragraph tall enough to cover the tap.
+        field.typeText(String(repeating: "zxqv ", count: 80))
 #endif
 
         JourneySteps.dismissKeyboardIfPresent(app)
