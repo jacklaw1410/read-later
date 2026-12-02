@@ -110,6 +110,7 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
         private var offset: CGFloat = 0
         private var viewportHeight: CGFloat = 0
         private var lastVisible = true
+        private var keyMonitor: Any?
 
         init(_ parent: ReaderScrollSurface) {
             self.parent = parent
@@ -139,11 +140,23 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
                 name: NSScrollView.didEndLiveScrollNotification,
                 object: scrollView
             )
+            // Escape closes the open card or note wherever focus sits in the
+            // reader. Clicking the text view moves AppKit's first responder, so
+            // the scroll view's own `keyDown` cannot be the only path.
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.keyCode == 53 else { return event }
+                self.parent.onEscape()
+                return nil
+            }
             readMetrics()
         }
 
         func dismantle() {
             NotificationCenter.default.removeObserver(self)
+            if let keyMonitor {
+                NSEvent.removeMonitor(keyMonitor)
+                self.keyMonitor = nil
+            }
             scrollView?.onLayout = nil
         }
 
