@@ -53,6 +53,7 @@ final class LookupExtendedTests: XCTestCase {
 
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+        print("PROBE wash.frame=\(wash.frame) app.frame=\(app.frame)")
 
         let miss = app.otherElements[AccessibilityID.missCard]
         var opened = false

@@ -31,10 +31,14 @@ struct ReaderDocument<Content: View>: View {
         content
             .coordinateSpace(name: "readerContent")
             .onPreferenceChange(ReaderBlockFrameKey.self) { frames in
-                if frames != blockFrames { blockFrames = frames }
+                DispatchQueue.main.async {
+                    if frames != blockFrames { blockFrames = frames }
+                }
             }
             .onPreferenceChange(WashAnchorKey.self) { midY in
-                if midY != washMidY { washMidY = midY }
+                DispatchQueue.main.async {
+                    if midY != washMidY { washMidY = midY }
+                }
             }
     }
 }
@@ -227,6 +231,14 @@ final class ReaderScrollView: NSScrollView {
     /// The scroll view owns the reader's keyboard focus so Escape reaches
     /// `keyDown` while the reader is open.
     override var acceptsFirstResponder: Bool { true }
+
+    /// Report the surface's real window rect. AppKit's default scroll-area
+    /// frame can arrive empty when the document view is taller than the clip
+    /// view, which leaves coordinate taps with no usable target.
+    override func accessibilityFrame() -> NSRect {
+        guard let window else { return super.accessibilityFrame() }
+        return window.convertToScreen(convert(bounds, to: nil))
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
