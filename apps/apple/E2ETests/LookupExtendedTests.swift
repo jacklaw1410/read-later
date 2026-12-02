@@ -34,10 +34,16 @@ final class LookupExtendedTests: XCTestCase {
         let paragraph = String(repeating: "zxqv ", count: 80)
 #if os(macOS)
         // Per-keystroke synthesis costs about half a second on macOS, so a
-        // typed paragraph times out. Paste the same text instead.
+        // typed paragraph times out. Select the prefilled link, then paste the
+        // same text over it.
+        field.typeKey("a", modifierFlags: .command)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(paragraph, forType: .string)
         field.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(
+            (field.value as? String)?.contains("zxqv") == true,
+            "the paste did not replace the entry text"
+        )
 #else
         field.typeText(paragraph)
 #endif
@@ -53,7 +59,6 @@ final class LookupExtendedTests: XCTestCase {
 
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
-        print("PROBE wash.frame=\(wash.frame) app.frame=\(app.frame)")
 
         let miss = app.otherElements[AccessibilityID.missCard]
         var opened = false
