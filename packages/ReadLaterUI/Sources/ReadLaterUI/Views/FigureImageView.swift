@@ -53,7 +53,7 @@ public struct FigureImageView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             placeholder
-            WashableText(text: caption, slots: [], wash: WashState(), playback: PlaybackState(), style: .note, tone: .meta) { _, word in
+            WashableText(text: caption, slots: [], washCursor: BlockWashState(), playback: PlaybackState(), style: .note, tone: .meta) { _, word in
                 onTapCaptionWord(word)
             }
         }

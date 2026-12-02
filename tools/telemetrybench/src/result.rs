@@ -170,6 +170,10 @@ pub struct Record {
     pub metrics: BTreeMap<String, ArticleMetrics>,
     #[serde(default)]
     pub interactions: BTreeMap<String, StatBlock>,
+    /// Non-gated reader diagnostics from the scripted scrub, such as body
+    /// evaluations per view type. Empty for a run that did not emit them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub diagnostics: BTreeMap<String, String>,
     #[serde(default)]
     pub launch: BTreeMap<String, StatBlock>,
     #[serde(default)]
@@ -488,6 +492,7 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         &interaction_events,
         &launch_events,
     );
+    let diagnostics = scrub_diagnostics(&interaction_events);
 
     Ok(Record {
         schema: SCHEMA.to_string(),
@@ -500,6 +505,7 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         fingerprints,
         metrics,
         interactions,
+        diagnostics,
         launch,
         baseline: BTreeMap::new(),
         history: Vec::new(),
@@ -707,6 +713,32 @@ fn required_number(event: &Event, key: &str, article: &str, arm: &str) -> Result
         return Err(format!("{article}/{arm} {key} is not finite"));
     }
     Ok(value)
+}
+
+/// Reader body counts from the last successful scripted scrub. These are
+/// diagnostics, not gate inputs: the run reports them, the comparison ignores
+/// them.
+fn scrub_diagnostics(events: &[Event]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(scrub) = events.iter().rev().find(|event| {
+        event.event == "benchmark.interaction"
+            && event.text("kind") == Some("scrub")
+            && event.text("outcome") == Some("ok")
+    }) {
+        out.extend(scrub.fields.iter().filter_map(|(key, value)| {
+            key.strip_prefix("body.")
+                .map(|view| (view.to_string(), value.clone()))
+        }));
+    }
+    if let Some(event) = events
+        .iter()
+        .rev()
+        .find(|event| event.event == "benchmark.telemetry_format")
+        && let Some(ms) = event.text("ms")
+    {
+        out.insert("telemetry.format".to_string(), ms.to_string());
+    }
+    out
 }
 
 fn interaction_metrics(

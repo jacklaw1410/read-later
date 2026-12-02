@@ -220,6 +220,7 @@ struct ReaderScreen: View {
     @State private var lastProgrammaticFollow = Date.distantPast
 
     var body: some View {
+        let _ = ReaderBodyProbe.hit("screen")
         ZStack {
             VStack(spacing: 0) {
                 chrome
@@ -253,12 +254,9 @@ struct ReaderScreen: View {
 
     private var reader: some View {
         ReaderView(
-            document: session.document,
-            blockRoles: session.blockRoles,
-            wash: session.washState,
+            input: session.readerInput,
             playback: session.playbackState,
             selectedWordIndex: session.lookup.selectedWordIndex,
-            spoken: session.spoken,
             autoScroll: session.playbackState.autoScroll && !session.playbackState.isScrubbing,
             isScrubbing: session.playbackState.isScrubbing,
             returnToken: returnToken,
@@ -309,6 +307,7 @@ struct ReaderScreen: View {
         let arrowHandler: (KeyPress) -> KeyPress.Result
 
         var body: some View {
+            let _ = ReaderBodyProbe.hit("readerRail")
             RailView(
                 progress: session.progress,
                 onSpeed: { session.setSpeed($0) },
@@ -377,6 +376,7 @@ struct ReaderScreen: View {
         @Binding var mode: Int
 
         var body: some View {
+            let _ = ReaderBodyProbe.hit("clock")
             Button {
                 mode = (mode + 1) % 3
             } label: {
@@ -527,10 +527,9 @@ struct ReaderScreen: View {
 /// state, and neither reads per-word state. The dot now follows follow state
 /// alone; an off-screen wash is the wash resume control's job.
 ///
-/// Equatable (data-only, closures ignored): the parent rebuilds every tick
-/// with identical values, and without this the bar, menu and icon buttons
-/// re-evaluate per wash word (M7).
-struct ReaderChrome: View, Equatable {
+/// No `Equatable`: a tick no longer reaches the parent, and no measurement
+/// showed a skip win on the play, pause or lookup rows.
+struct ReaderChrome: View {
     let title: String
     let isFollowing: Bool
     let isFinished: Bool
@@ -544,14 +543,8 @@ struct ReaderChrome: View, Equatable {
     let onReplay: () -> Void
     let onToggleMarked: () -> Void
 
-    nonisolated static func == (lhs: ReaderChrome, rhs: ReaderChrome) -> Bool {
-        lhs.title == rhs.title
-            && lhs.isFollowing == rhs.isFollowing
-            && lhs.isFinished == rhs.isFinished
-            && lhs.isMarkedFinished == rhs.isMarkedFinished
-    }
-
     var body: some View {
+        let _ = ReaderBodyProbe.hit("chrome")
         HStack(spacing: 8) {
             IconButton(systemName: "chevron.left", label: "Back to library") {
                 onExit()

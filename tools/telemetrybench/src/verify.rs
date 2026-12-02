@@ -487,6 +487,7 @@ mod tests {
             },
             metrics,
             interactions: BTreeMap::new(),
+            diagnostics: BTreeMap::new(),
             launch: BTreeMap::new(),
             baseline: BTreeMap::new(),
             history: Vec::new(),

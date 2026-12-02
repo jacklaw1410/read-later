@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import ReadLaterCore
+import ReadLaterUI
 #if os(macOS)
 import AppKit
 #endif
@@ -34,6 +35,7 @@ enum DebugBenchmark {
         guard let count = DebugLaunch.options.interactionIterations, count > 0,
               !SnapshotHarness.isEnabled
         else { return }
+        ReaderBodyProbe.enable()
         await run(app: app, telemetry: telemetry, iterations: count)
     }
 
@@ -74,6 +76,22 @@ enum DebugBenchmark {
             return
         }
         try? await Task.sleep(nanoseconds: 200_000_000)
+
+        // One main-thread telemetry write, measured where the reader pays it.
+        // Moving formatting off the main thread is only worth it if this number
+        // is a material share of an interaction row.
+        var writeSamples: [Double] = []
+        for _ in 0 ..< 20 {
+            let start = ProcessInfo.processInfo.systemUptime
+            telemetry.record(
+                "benchmark.format_probe",
+                fields: ["kind": "lookup.hit", "note": "benchmark"])
+            writeSamples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+        }
+        writeSamples.sort()
+        telemetry.record(
+            "benchmark.telemetry_format",
+            fields: ["ms": String(format: "%.4f", writeSamples[writeSamples.count / 2])])
 
         for index in 0 ..< iterations {
             if Task.isCancelled { return }
@@ -117,6 +135,16 @@ enum DebugBenchmark {
             session.scrub(toFraction: 0.5)
             let scrubMs = (ProcessInfo.processInfo.systemUptime - scrubStart) * 1000
             session.finishScrubbing()
+            // Count a pure wash tick after the timed commit. Preview moves
+            // only the wash, so the counts cannot include a playback or
+            // speech state change. Prime one block first so the counted tick
+            // crosses into a different block and shows both sides.
+            session.previewScrub(toFraction: 0.2)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            ReaderBodyProbe.reset()
+            session.previewScrub(toFraction: 0.8)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            let bodyFields = ReaderBodyProbe.fields()
             let scrubFrame = await waitForEvent(
                 TelemetryName.frameScrubWindow, telemetry: telemetry, after: scrubSince,
                 timeout: frameTimeout)
@@ -125,6 +153,9 @@ enum DebugBenchmark {
             scrubFields["ms"] = String(format: "%.3f", scrubMs)
             scrubFields["outcome"] = "ok"
             scrubFields["frame"] = scrubFrame ? "present" : "missing"
+            for (view, count) in bodyFields {
+                scrubFields["body.\(view)"] = count
+            }
             telemetry.record(TelemetryName.benchmarkInteraction, fields: scrubFields)
 
             // A card resumes the voice only when one was live at open.

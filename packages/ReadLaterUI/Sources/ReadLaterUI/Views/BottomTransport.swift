@@ -4,11 +4,10 @@ import SwiftUI
 /// right for previous and next sentence. The identifiers are the canonical
 /// rail IDs, so each control keeps one identifier for the tests.
 ///
-/// Data-only `Equatable`: the parent rebuilds per wash tick, but the glyphs
-/// only change on play/finish transitions. The action closures are recreated
-/// on every parent evaluation yet capture stable targets, so they never
-/// distinguish a tick (M7 second cut).
-public struct BottomTransport: View, Equatable {
+/// No `Equatable`: after the wash moved to per-block cursors, a wash tick no
+/// longer re-evaluates the reader screen, so this view is not on the tick path
+/// and the old conformance only claimed a skip it did not perform.
+public struct BottomTransport: View {
     private let isPlaying: Bool
     private let isFinished: Bool
     private let onPlayPause: () -> Void
@@ -26,11 +25,8 @@ public struct BottomTransport: View, Equatable {
         self.onStepUtterance = onStepUtterance
     }
 
-    nonisolated public static func == (lhs: BottomTransport, rhs: BottomTransport) -> Bool {
-        lhs.isPlaying == rhs.isPlaying && lhs.isFinished == rhs.isFinished
-    }
-
     public var body: some View {
+        let _ = ReaderBodyProbe.hit("transport")
         HStack(spacing: 0) {
             IconButton(systemName: "chevron.left", label: "Previous sentence") { onStepUtterance(-1) }
                 .accessibilityIdentifier(AccessibilityID.railPrevSentence)

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Strip above the player during playback while auto-scroll is held. One
 /// pill, one button.
-public struct HoldResumeControl: View, Equatable {
+public struct HoldResumeControl: View {
     private let isHeld: Bool
     private let isPlaying: Bool
     private let onResume: () -> Void
@@ -11,12 +11,6 @@ public struct HoldResumeControl: View, Equatable {
         self.isHeld = isHeld
         self.isPlaying = isPlaying
         self.onResume = onResume
-    }
-
-    /// Data-only: the action closure is ignored in equality, so a wash tick
-    /// that rebuilds the parent must not re-evaluate this control (M7).
-    nonisolated public static func == (lhs: HoldResumeControl, rhs: HoldResumeControl) -> Bool {
-        lhs.isHeld == rhs.isHeld && lhs.isPlaying == rhs.isPlaying
     }
 
     public var body: some View {
@@ -58,17 +52,11 @@ public struct HoldResumeControl: View, Equatable {
 /// playback. Same surface, ink, edge and chip type as the Hold resume
 /// control, so the two read as one control. The tap is the explicit user
 /// action that scrolls back; play alone never yanks.
-public struct WashResumeControl: View, Equatable {
+public struct WashResumeControl: View {
     private let onReturn: () -> Void
 
     public init(onReturn: @escaping () -> Void) {
         self.onReturn = onReturn
-    }
-
-    /// No data: every instance is identical. The parent gates visibility, so
-    /// the control itself never distinguishes a tick (M7).
-    nonisolated public static func == (lhs: WashResumeControl, rhs: WashResumeControl) -> Bool {
-        true
     }
 
     public var body: some View {

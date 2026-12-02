@@ -927,6 +927,18 @@ pub fn markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
     if !outcome.note.is_empty() {
         let _ = writeln!(text, "{}", outcome.note);
     }
+    if !current.diagnostics.is_empty() {
+        let _ = writeln!(text);
+        let _ = writeln!(
+            text,
+            "**Reader body counts (last measured scrub row) and telemetry write cost:**"
+        );
+        let _ = writeln!(text, "| Interaction · view | Bodies |");
+        let _ = writeln!(text, "|---|---:|");
+        for (row, count) in &current.diagnostics {
+            let _ = writeln!(text, "| {row} | {count} |");
+        }
+    }
     text
 }
 
@@ -1122,6 +1134,7 @@ mod tests {
             },
             metrics,
             interactions: BTreeMap::new(),
+            diagnostics: BTreeMap::new(),
             launch: BTreeMap::new(),
             baseline: BTreeMap::new(),
             history: Vec::new(),
