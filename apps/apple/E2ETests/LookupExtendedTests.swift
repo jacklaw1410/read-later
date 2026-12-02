@@ -36,6 +36,11 @@ final class LookupExtendedTests: XCTestCase {
         // key events need, clear the prefilled link, then paste a paragraph
         // tall enough that the mid-surface tap lands inside it.
         let tall = String(repeating: "zxqv ", count: 200)
+        // Key events go to the frontmost application, while clicks are
+        // addressed to the target by pid, so the app must be active before
+        // the field can take them.
+        app.activate()
+        JourneySteps.front(app)
         field.click()
         field.typeKey("a", modifierFlags: .command)
         field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
