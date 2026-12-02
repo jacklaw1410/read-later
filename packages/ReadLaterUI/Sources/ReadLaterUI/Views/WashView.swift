@@ -102,10 +102,7 @@ public struct WashableText: View {
                 }
             )
             if let rect = markerRect, let onTapMarker {
-                Button(action: {
-                    print("PROBE overlayButton rect=\(rect)")
-                    onTapMarker()
-                }) {
+                Button(action: onTapMarker) {
                     Color.clear
                 }
                 .frame(width: rect.width, height: rect.height)
@@ -1200,11 +1197,16 @@ struct _WashableTextView: UIViewRepresentable {
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let view else { return }
-            let layoutManager = view.layoutManager
             let point = gesture.location(in: view)
+            // The marker's 44 pt target sits over the drawn superscript, and a
+            // tap there must open the note rather than look up the last word.
+            if let marker = view.markerHitRect(), marker.contains(point) {
+                onTapMarker?()
+                return
+            }
+            let layoutManager = view.layoutManager
             let container = view.textContainer
             let index = layoutManager.characterIndex(for: point, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-            print("PROBE textViewTap point=\(point) index=\(index) body=\(bodyLength)")
             if index >= bodyLength {
                 if onTapMarker != nil { onTapMarker?() }
                 return
