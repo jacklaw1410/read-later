@@ -1,5 +1,8 @@
 import ReadLaterUI
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 
 /// Feature: Lookup (extended)
 /// Ticket: [p2] Lookup-extended nightly journey
@@ -28,13 +31,13 @@ final class LookupExtendedTests: XCTestCase {
         // "zxqv" is word-shaped but in neither the system dictionary (which
         // never answers on iOS) nor the demo pack, so every tap is a miss.
         // Eighty repetitions wrap a paragraph tall enough to cover the tap.
-        // macOS event synthesis times out on a single 400-character call, so
-        // type it in chunks there.
         let paragraph = String(repeating: "zxqv ", count: 80)
 #if os(macOS)
-        for _ in 0..<4 {
-            field.typeText(String(repeating: "zxqv ", count: 20))
-        }
+        // Per-keystroke synthesis costs about half a second on macOS, so a
+        // typed paragraph times out. Paste the same text instead.
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(paragraph, forType: .string)
+        field.typeKey("v", modifierFlags: .command)
 #else
         field.typeText(paragraph)
 #endif
