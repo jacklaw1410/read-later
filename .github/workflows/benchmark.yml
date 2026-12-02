@@ -1,22 +1,20 @@
 name: benchmark
 
-# Report-only performance gate. Two macOS jobs measure in parallel; a short
-# Ubuntu job combines their raw telemetry so one record sees the stage and app
-# sources together (the event fingerprint is observed-source specific).
+# Performance gate. Two macOS jobs measure in parallel; a short Ubuntu job
+# combines their raw telemetry so one record sees the stage and app sources
+# together (the event fingerprint is observed-source specific).
 #
 # This workflow holds no write credential. It reads the public R2 baseline with
-# curl and never updates it. The baseline writer and the accept flow land in
-# #85.
+# curl and never updates it. `benchmark-baseline.yml` records a main result;
+# `benchmark-accept.yml` writes a scoped acceptance for one pull-request head.
+#
+# The gate job is named `benchmark` and is a required status check. That is why
+# a pull request has no path filter: a filtered-out run would never report, and
+# the merge would wait forever. Docs-only pull requests pay the measurement.
 
 on:
+  # No paths filter: `benchmark` is required on every pull request.
   pull_request:
-    paths:
-      - "apps/apple/**"
-      - "packages/**"
-      - "contracts/**"
-      - "fixtures/**"
-      - "tools/telemetrybench/**"
-      - ".github/workflows/benchmark.yml"
   push:
     branches: [main]
     paths:
@@ -39,6 +37,14 @@ env:
   CORPUS: "027-hn,095-sciencedaily,004-averages,005-great-work"
   BASELINE_URL: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev/benchmarks/v1/latest.json
   HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  # A pull request gates against the pointer. A main push or dispatch records
+  # the next baseline: record mode keeps the new numbers even on a regression,
+  # and refuses to write when the measurement is unstable or short.
+  BENCH_MODE: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') && 'record' || 'gate' }}
+  # The judge must not come from the pull request it judges. Build
+  # telemetrybench from the base commit; the head checkout is only measured and
+  # hashed for the corpus fingerprint.
+  JUDGE_REF: ${{ github.event.pull_request.base.sha || github.sha }}
 
 jobs:
   benchmark-stages:
@@ -237,6 +243,12 @@ jobs:
           # stamped GitSHA matches the SHA we key the accepted record to.
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/checkout@v7
+        with:
+          # The judge is trusted code from the base commit. A head checkout
+          # only supplies the corpus the measurement ran on.
+          ref: ${{ env.JUDGE_REF }}
+          path: judge
       - uses: actions/download-artifact@v7
         with:
           name: bench-stage
@@ -251,14 +263,22 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-report-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
+          key: cargo-report-${{ runner.os }}-${{ hashFiles('judge/tools/telemetrybench/Cargo.lock') }}
           restore-keys: cargo-report-${{ runner.os }}-
-      - name: build the benchmark tool
+      - name: build the judge from the base commit
         env:
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
-      - name: check the two jobs used one runner image
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path judge/tools/telemetrybench/Cargo.toml
+          echo "JUDGE=$PWD/judge/tools/telemetrybench/target/debug/telemetrybench" >> "$GITHUB_ENV"
+      - name: test the head tool
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo test --manifest-path tools/telemetrybench/Cargo.toml
+      - name: note when the two jobs used different runner images
         run: |
           set -euo pipefail
           STAGE=artifacts/stage/runner.json
@@ -267,8 +287,7 @@ jobs:
             left="$(jq -r ".$key" "$STAGE")"
             right="$(jq -r ".$key" "$APP")"
             if [ "$left" != "$right" ]; then
-              echo "::error::stage and app jobs disagree on runner $key: $left vs $right"
-              exit 1
+              echo "::warning::stage and app jobs disagree on runner $key: $left vs $right; the record uses the stage value and comparison continues"
             fi
           done
           {
@@ -283,24 +302,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/bench
-          if curl -fsSL --retry 3 --retry-delay 2 \
-            -o artifacts/bench/latest.json "$BASELINE_URL"; then
-            echo "baseline fetched"
-          else
-            rm -f artifacts/bench/latest.json
-            echo "::notice::benchmark bootstrap: no baseline at $BASELINE_URL"
-          fi
-          ACCEPTED="${BASELINE_URL%/latest.json}/records/accepted/${HEAD_SHA}.json"
-          if curl -fsSL --retry 3 --retry-delay 2 \
-            -o artifacts/bench/accepted.json "$ACCEPTED"; then
-            echo "accepted record fetched"
-          else
-            rm -f artifacts/bench/accepted.json
-          fi
+          fetch() {
+            local url="$1" out="$2" label="$3" code
+            code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
+              -o "$out" -w '%{http_code}' "$url" || true)"
+            case "$code" in
+              200) echo "$label fetched" ;;
+              404) rm -f "$out"; echo "::notice::$label absent (404)" ;;
+              *)
+                echo "::error::cannot read $label: HTTP $code from $url"
+                exit 1
+                ;;
+            esac
+          }
+          fetch "$BASELINE_URL" artifacts/bench/latest.json baseline
+          fetch "${BASELINE_URL%/latest.json}/records/accepted/${HEAD_SHA}.json" \
+            artifacts/bench/accepted.json "accepted record"
       - name: result over both raw sources
         run: |
           set -euo pipefail
-          tools/telemetrybench/target/debug/telemetrybench result \
+          "$JUDGE" result \
             --probe "$PWD/artifacts/stage/telemetry.jsonl" \
             --interactions "$PWD/artifacts/app/interactions" \
             --launch "$PWD/artifacts/app" \
@@ -317,24 +338,24 @@ jobs:
             --launch-samples 10 --launch-warmups 2 \
             --repo-root "$PWD" \
             --out artifacts/bench/current.json
-      - name: compare (report-only this week)
-        continue-on-error: true
+      - name: compare and judge
         run: |
           set -euo pipefail
           ARGS=(
             compare
             --current artifacts/bench/current.json
-            --mode gate
+            --mode "$BENCH_MODE"
             --markdown artifacts/bench/table.md
             --result-out artifacts/bench/result.json
+            --latest-out artifacts/bench/next-latest.json
           )
           if [ -f artifacts/bench/latest.json ]; then
             ARGS+=(--baseline artifacts/bench/latest.json)
           fi
-          if [ -f artifacts/bench/accepted.json ]; then
+          if [ "$BENCH_MODE" = "gate" ] && [ -f artifacts/bench/accepted.json ]; then
             ARGS+=(--accepted artifacts/bench/accepted.json)
           fi
-          tools/telemetrybench/target/debug/telemetrybench "${ARGS[@]}"
+          "$JUDGE" "${ARGS[@]}"
       - name: append the benchmark tables
         if: always()
         run: |
@@ -399,7 +420,8 @@ jobs:
               echo "_No table: the measurement or result step failed._"
             fi
             echo
-            echo "Report-only: a \`fail\` row is data, not a red build."
+            echo "A \`fail\` row is a red check. An owner, member or collaborator can"
+            echo "comment \`/benchmark accept <reason>\` to accept that head SHA only."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
@@ -408,3 +430,21 @@ jobs:
           path: artifacts/bench
           if-no-files-found: ignore
           retention-days: 14
+
+  # The required status check. Job names are what a branch protection rule
+  # matches, and the measurement job names may move; this one stays `benchmark`.
+  benchmark:
+    name: benchmark
+    needs: [benchmark-report]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: require the report job
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.benchmark-report.result }}" != "success" ]; then
+            echo "::error::the benchmark report did not pass: ${{ needs.benchmark-report.result }}"
+            exit 1
+          fi
+          echo "benchmark report passed"

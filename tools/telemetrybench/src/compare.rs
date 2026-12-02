@@ -194,6 +194,7 @@ const INTERACTION_ORDER: [&str; 10] = [
 #[derive(Debug, Default)]
 pub struct Accepted {
     pub head_sha: String,
+    pub status: String,
     pub reason: String,
     pub accepted_by: String,
 }
@@ -213,6 +214,11 @@ pub fn load_accepted(path: &Path) -> Result<Option<Accepted>, String> {
         .to_string();
     Ok(Some(Accepted {
         head_sha,
+        status: value
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         reason: value
             .get("reason")
             .and_then(Value::as_str)
@@ -257,12 +263,11 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         );
     };
 
-    if let Some(reason) = incomparable(baseline, current) {
-        return Outcome::new(Status::Bootstrap, Vec::new(), reason);
-    }
-
+    let context = context_changes(baseline, current);
     let mut rows = Vec::new();
-    let mut missing = false;
+    let mut compared = 0usize;
+    let mut added: BTreeSet<String> = BTreeSet::new();
+    let mut removed: BTreeSet<String> = BTreeSet::new();
     let mut warn_ratio = false;
     let mut warned = false;
     let mut metric_warned = false;
@@ -282,7 +287,13 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
                 .baseline
                 .get(article)
                 .and_then(|arms| arms.get(arm));
+            if base.is_none() {
+                added.insert(format!("{article}/{arm}"));
+            }
             for (name, threshold, value) in [("p50", p50, stat.p50), ("p95", p95, stat.p95)] {
+                if base.is_some() && threshold.gating {
+                    compared += 1;
+                }
                 let row = build_row(
                     article,
                     arm,
@@ -292,9 +303,6 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
                     Some(threshold),
                     row_stability(stat, &mut warn_ratio),
                 );
-                if row.status == RowStatus::Missing {
-                    missing = true;
-                }
                 if row.status == RowStatus::Fail {
                     failed = true;
                 }
@@ -326,10 +334,16 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             });
             continue;
         }
+        if base.is_none() {
+            added.insert(format!("interactions/{key}"));
+        }
         for (name, threshold, value) in [("p50", p50, stat.p50), ("p95", p95, stat.p95)] {
             let Some(threshold) = threshold else {
                 continue;
             };
+            if base.is_some() && threshold.gating {
+                compared += 1;
+            }
             let row = build_row(
                 "interactions",
                 key,
@@ -339,9 +353,6 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
                 Some(threshold),
                 row_stability(stat, &mut warn_ratio),
             );
-            if row.status == RowStatus::Missing {
-                missing = true;
-            }
             if row.status == RowStatus::Fail {
                 failed = true;
             }
@@ -361,7 +372,13 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             .baseline
             .get("launch")
             .and_then(|series| series.get(key));
+        if base.is_none() {
+            added.insert(format!("launch/{key}"));
+        }
         for (name, threshold, value) in [("p50", p50, stat.p50), ("p95", p95, stat.p95)] {
+            if base.is_some() && threshold.gating {
+                compared += 1;
+            }
             let row = build_row(
                 "launch",
                 key,
@@ -371,9 +388,6 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
                 Some(threshold),
                 row_stability(stat, &mut warn_ratio),
             );
-            if row.status == RowStatus::Missing {
-                missing = true;
-            }
             if row.status == RowStatus::Fail {
                 failed = true;
             }
@@ -403,10 +417,10 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             {
                 continue;
             }
+            removed.insert(format!("{article}/{arm}"));
             let mut row = build_row(article, arm, "p50", None, Some(base), Some(p50), None);
             row.status = RowStatus::Missing;
             rows.push(row);
-            missing = true;
         }
     }
     if let Some(series) = baseline.baseline.get("interactions") {
@@ -429,6 +443,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             let Some(threshold) = p50 else {
                 continue;
             };
+            removed.insert(format!("interactions/{key}"));
             let mut row = build_row(
                 "interactions",
                 key,
@@ -440,7 +455,6 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             );
             row.status = RowStatus::Missing;
             rows.push(row);
-            missing = true;
         }
     }
     if let Some(series) = baseline.baseline.get("launch") {
@@ -451,10 +465,10 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             let Some((p50, _)) = launch_threshold(key) else {
                 continue;
             };
+            removed.insert(format!("launch/{key}"));
             let mut row = build_row("launch", key, "p50", None, Some(base), Some(p50), None);
             row.status = RowStatus::Missing;
             rows.push(row);
-            missing = true;
         }
     }
     if baseline.frames != current.frames {
@@ -482,7 +496,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         return Outcome::new(Status::Insufficient, rows, reason);
     } else if unstable {
         Status::Unstable
-    } else if fingerprints_changed || missing {
+    } else if compared == 0 {
         Status::Rebaseline
     } else if failed {
         Status::Regression
@@ -491,50 +505,54 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             metric_warned = true;
         }
         Status::Warn
+    } else if !context.is_empty() {
+        Status::Warn
     } else {
         Status::Pass
     };
 
-    let mut note = String::new();
+    let mut parts: Vec<String> = Vec::new();
     if status == Status::Rebaseline {
-        note = rebaseline_note(baseline, current);
-        let missing: Vec<String> = rows
-            .iter()
-            .filter(|row| row.status == RowStatus::Missing)
-            .map(|row| format!("{}/{}", row.scope, row.metric))
-            .collect();
-        if !missing.is_empty() {
-            note.push_str(&format!("; missing {}", missing.join(", ")));
-        }
+        parts.push(
+            "no gating series overlapped the baseline; re-baseline or comment /benchmark accept <reason>"
+                .to_string(),
+        );
     } else if status == Status::Unstable {
-        note = unstable_note(current);
+        parts.push(unstable_note(current));
     } else if status == Status::Regression {
-        note = regression_note(&rows);
+        parts.push(regression_note(&rows));
     } else if status == Status::Warn {
-        note = if metric_warned {
-            let mut text = "a metric is above 10% of the baseline but under its limit".to_string();
-            if frames_warning {
-                text.push(' ');
-                text.push_str(
-                    frames_note
-                        .as_deref()
-                        .unwrap_or("display-link frame coverage changed"),
-                );
-            }
-            text
-        } else if frames_warning {
-            frames_note.unwrap_or_else(|| "display-link frame coverage changed".to_string())
-        } else {
-            "a metric is above 10% of the baseline but under its limit".to_string()
-        };
+        if metric_warned {
+            parts.push("a metric is above 10% of the baseline but under its limit".to_string());
+        }
+        if frames_warning {
+            parts.push(
+                frames_note.unwrap_or_else(|| "display-link frame coverage changed".to_string()),
+            );
+        }
     }
+    if !context.is_empty() {
+        parts.push(format!(
+            "measurement context changed: {}",
+            context.join("; ")
+        ));
+    }
+    if fingerprints_changed {
+        parts.push(
+            "the benchmark fingerprint changed; overlapping series were still compared".to_string(),
+        );
+    }
+    if let Some(coverage) = coverage_note(&added, &removed) {
+        parts.push(coverage);
+    }
+    let mut note = parts.join("; ");
 
-    let mut record_status = status;
+    let record_status = status;
     if let Some(accepted) = accepted
         && accepted.head_sha == current.head_sha
+        && accepted.status == status.as_str()
         && matches!(status, Status::Regression | Status::Rebaseline)
     {
-        record_status = status;
         status = Status::Accepted;
         let who = if accepted.accepted_by.is_empty() {
             "an accepted record".to_string()
@@ -721,14 +739,10 @@ fn insufficient_reason(record: &Record) -> Option<String> {
     None
 }
 
-fn incomparable(baseline: &Record, current: &Record) -> Option<String> {
-    if baseline.runner.image.is_empty()
-        || current.runner.image.is_empty()
-        || baseline.runner.image == "unknown"
-        || current.runner.image == "unknown"
-    {
-        return Some("runner image is unknown; bootstrap a new baseline".to_string());
-    }
+/// Describe how the measurement context differs from the baseline. A difference
+/// is a note, not an incompatibility: the numbers are still compared, and a
+/// regression under a changed context is flagged for investigation.
+fn context_changes(baseline: &Record, current: &Record) -> Vec<String> {
     let pairs = [
         (
             "runner image",
@@ -760,82 +774,69 @@ fn incomparable(baseline: &Record, current: &Record) -> Option<String> {
         ),
         ("voice", &baseline.config.voice, &current.config.voice),
     ];
+    let mut changes = Vec::new();
     for (label, left, right) in pairs {
-        if !left.is_empty()
-            && !right.is_empty()
-            && left != "unknown"
-            && right != "unknown"
-            && left != right
-        {
-            return Some(format!(
-                "runner or configuration changed ({label}: {left} -> {right}); bootstrap a new baseline"
-            ));
+        if left != right {
+            changes.push(format!("{label}: {left} -> {right}"));
         }
     }
-    let left = (
+    let left_counts = (
         baseline.config.stage_samples,
         baseline.config.stage_warmups,
         baseline.config.interaction_samples,
         baseline.config.interaction_warmups,
         baseline.config.launch_samples,
         baseline.config.launch_warmups,
-        &baseline.config.corpus,
     );
-    let right = (
+    let right_counts = (
         current.config.stage_samples,
         current.config.stage_warmups,
         current.config.interaction_samples,
         current.config.interaction_warmups,
         current.config.launch_samples,
         current.config.launch_warmups,
-        &current.config.corpus,
     );
-    if left != right {
-        return Some("sample counts or corpus changed; bootstrap a new baseline".to_string());
+    if left_counts != right_counts {
+        let text = |counts: &(usize, usize, usize, usize, usize, usize)| {
+            format!(
+                "stage {}/{}, interactions {}/{}, launch {}/{}",
+                counts.0, counts.1, counts.2, counts.3, counts.4, counts.5
+            )
+        };
+        changes.push(format!(
+            "sample counts: {} -> {}",
+            text(&left_counts),
+            text(&right_counts)
+        ));
     }
-    None
+    if baseline.config.corpus != current.config.corpus {
+        changes.push(format!(
+            "corpus: {} -> {}",
+            baseline.config.corpus.join(","),
+            current.config.corpus.join(",")
+        ));
+    }
+    changes
 }
 
-fn rebaseline_note(baseline: &Record, current: &Record) -> String {
-    let mut added = BTreeSet::new();
-    let mut removed = BTreeSet::new();
-    for (left, right) in [
-        (&baseline.sets.arms, &current.sets.arms),
-        (&baseline.sets.events, &current.sets.events),
-        (&baseline.sets.interactions, &current.sets.interactions),
-        (&baseline.sets.launch, &current.sets.launch),
-    ] {
-        for name in right {
-            if !left.contains(name) {
-                added.insert(name.clone());
-            }
-        }
-        for name in left {
-            if !right.contains(name) {
-                removed.insert(name.clone());
-            }
-        }
-    }
+fn coverage_note(added: &BTreeSet<String>, removed: &BTreeSet<String>) -> Option<String> {
     let mut parts = Vec::new();
     if !added.is_empty() {
         parts.push(format!(
-            "+{}",
-            added.into_iter().collect::<Vec<_>>().join(", +")
+            "new series with no baseline: {}",
+            added.iter().cloned().collect::<Vec<_>>().join(", ")
         ));
     }
     if !removed.is_empty() {
         parts.push(format!(
-            "-{}",
-            removed.into_iter().collect::<Vec<_>>().join(", -")
+            "series missing from this run (baseline kept): {}",
+            removed.iter().cloned().collect::<Vec<_>>().join(", ")
         ));
     }
     if parts.is_empty() {
-        "the benchmark set changed; re-baseline or comment /benchmark accept <reason>".to_string()
+        None
     } else {
-        format!(
-            "the benchmark set changed: {}; re-baseline or comment /benchmark accept <reason>",
-            parts.join("; ")
-        )
+        Some(format!("coverage changed: {}", parts.join("; ")))
     }
 }
 
@@ -1156,7 +1157,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vanished_per_article_arm_is_a_rebaseline() {
+    fn a_removed_series_is_missing_with_a_note_and_stays_green() {
         let mut current = with_baseline(record("abc", 10.0), 10.0);
         current
             .metrics
@@ -1166,13 +1167,68 @@ mod tests {
             .remove("record");
         let baseline = with_baseline(record("base", 10.0), 10.0);
         let outcome = judge(&current, Some(&baseline), None);
-        assert_eq!(outcome.status, Status::Rebaseline);
+        assert_eq!(outcome.status, Status::Pass);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+        assert!(outcome.note.contains("baseline kept"));
+        assert!(outcome.note.contains("record"));
         assert!(
             outcome
                 .rows
                 .iter()
                 .any(|row| row.metric == "record" && row.status == RowStatus::Missing)
         );
+    }
+
+    #[test]
+    fn a_removed_series_keeps_its_prior_baseline_entry() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .remove("record");
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let latest = latest_after(&current, Some(&baseline), true);
+        assert!(
+            latest
+                .baseline
+                .get("004-averages")
+                .unwrap()
+                .contains_key("record")
+        );
+    }
+
+    #[test]
+    fn a_new_series_is_missing_with_a_note_and_stays_green() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        let extra = current.metrics.get("004-averages").unwrap().clone();
+        current.metrics.insert("005-other".to_string(), extra);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Pass);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+        assert!(outcome.note.contains("new series with no baseline"));
+        assert!(outcome.note.contains("005-other"));
+        assert!(
+            outcome
+                .rows
+                .iter()
+                .any(|row| row.scope == "005-other" && row.status == RowStatus::Missing)
+        );
+    }
+
+    #[test]
+    fn zero_gating_overlap_is_a_rebaseline() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        let entry = current.metrics.get("004-averages").unwrap().clone();
+        current.metrics.clear();
+        current.metrics.insert("005-other".to_string(), entry);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Rebaseline);
+        assert!(outcome.note.contains("no gating series overlapped"));
+        assert!(outcome.status.exits_non_zero(Mode::Gate));
     }
 
     #[test]
@@ -1195,13 +1251,27 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_runner_or_configuration_is_bootstrap() {
+    fn a_changed_context_warns_and_still_compares() {
         let current = with_baseline(record("abc", 10.0), 10.0);
         let mut baseline = with_baseline(record("base", 10.0), 10.0);
         baseline.config.stage_samples = 99;
         let outcome = judge(&current, Some(&baseline), None);
-        assert_eq!(outcome.status, Status::Bootstrap);
-        assert!(outcome.note.contains("sample counts or corpus changed"));
+        assert_eq!(outcome.status, Status::Warn);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+        assert!(outcome.note.contains("measurement context changed"));
+        assert!(outcome.note.contains("sample counts"));
+    }
+
+    #[test]
+    fn a_context_change_under_a_regression_is_named_in_the_note() {
+        let current = with_baseline(record("abc", 200.0), 10.0);
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        baseline.runner.image = "img2".to_string();
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Regression);
+        assert!(outcome.status.exits_non_zero(Mode::Gate));
+        assert!(outcome.note.contains("runner image"));
+        assert!(outcome.note.contains("measurement context changed"));
     }
 
     #[test]
@@ -1224,13 +1294,14 @@ mod tests {
     }
 
     #[test]
-    fn a_fingerprint_change_is_a_rebaseline() {
+    fn a_fingerprint_change_is_noted_and_compared() {
         let mut current = with_baseline(record("abc", 10.0), 10.0);
         current.fingerprints.events = format!("sha256:{}", "c".repeat(64));
         let baseline = with_baseline(record("base", 10.0), 10.0);
         let outcome = judge(&current, Some(&baseline), None);
-        assert_eq!(outcome.status, Status::Rebaseline);
-        assert!(outcome.status.exits_non_zero(Mode::Gate));
+        assert_eq!(outcome.status, Status::Pass);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+        assert!(outcome.note.contains("fingerprint changed"));
     }
 
     #[test]
@@ -1256,6 +1327,7 @@ mod tests {
         let baseline = with_baseline(record("base", 10.0), 10.0);
         let accepted = Accepted {
             head_sha: "abc".to_string(),
+            status: "regression".to_string(),
             reason: "intentional".to_string(),
             accepted_by: "reviewer".to_string(),
         };
@@ -1269,6 +1341,30 @@ mod tests {
         };
         assert_eq!(
             judge(&current, Some(&baseline), Some(&other)).status,
+            Status::Regression
+        );
+    }
+
+    #[test]
+    fn an_acceptance_only_waives_the_class_it_named() {
+        let current = with_baseline(record("abc", 200.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let accepted = Accepted {
+            head_sha: "abc".to_string(),
+            status: "rebaseline".to_string(),
+            reason: "intentional".to_string(),
+            accepted_by: "reviewer".to_string(),
+        };
+        assert_eq!(
+            judge(&current, Some(&baseline), Some(&accepted)).status,
+            Status::Regression
+        );
+        let missing = Accepted {
+            status: String::new(),
+            ..accepted
+        };
+        assert_eq!(
+            judge(&current, Some(&baseline), Some(&missing)).status,
             Status::Regression
         );
     }

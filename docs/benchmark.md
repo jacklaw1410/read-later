@@ -1,0 +1,148 @@
+# Benchmark operations
+
+This file is the owner runbook for the benchmark gate. The workflow files and
+`tools/telemetrybench` are code; the steps below need repository administration
+or the R2 write token, so an agent with a normal installation token cannot do
+them.
+
+## What lives where
+
+| Object | Key | Written by | Expires |
+|---|---|---|---|
+| rolling baseline | `benchmarks/v1/latest.json` | `benchmark-baseline` | never |
+| published schema | `benchmarks/v1/schema.json` | `benchmark-baseline` | never |
+| main record | `benchmarks/v1/records/main/<sha>.json` | `benchmark-baseline` | 180 days |
+| acceptance | `benchmarks/v1/records/accepted/<sha>.json` | `benchmark-accept` | 180 days |
+
+Public base: `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev`.
+
+`latest.json` is written last, after the immutable record. An `unstable` or
+`insufficient` measurement writes neither. A rerun of a SHA that already has a
+main record does not rewrite it.
+
+## 1. Environments
+
+Create two environments. Only these two may hold the R2 token.
+
+```bash
+REPO=jacklaw1410/read-later
+
+# Writer: default branch only, no reviewers.
+gh api -X PUT "repos/$REPO/environments/benchmark-write" --input - <<'JSON'
+{"deployment_branch_policy":
+  {"protected_branches": true, "custom_branch_policies": false}}
+JSON
+
+# Accept: no reviewers. The comment author's association is the authorization.
+gh api -X PUT "repos/$REPO/environments/benchmark-accept" --input - <<'JSON'
+{"deployment_branch_policy":
+  {"protected_branches": true, "custom_branch_policies": false}}
+JSON
+```
+
+`gh api` nested `key[subkey]=value` cannot express an array of objects, so both
+environments use a JSON body. `benchmark-accept` has no required reviewers: the
+environment is the secret boundary, and authorization is the comment author's
+association (`OWNER`, `MEMBER` or `COLLABORATOR`) plus the protected-branch
+review policy. Dropping the approval wait keeps the accept flow from leaving a
+red check pending on a human.
+
+## 2. Secrets
+
+The token needs **Workers R2 Storage: Edit** on the bucket. The account id is the
+Cloudflare account that owns `read-later-dev`.
+
+```bash
+gh secret set CLOUDFLARE_API_TOKEN --env benchmark-write --repo "$REPO"
+gh secret set CLOUDFLARE_ACCOUNT_ID --env benchmark-write --repo "$REPO"
+gh secret set CLOUDFLARE_API_TOKEN --env benchmark-accept --repo "$REPO"
+gh secret set CLOUDFLARE_ACCOUNT_ID --env benchmark-accept --repo "$REPO"
+```
+
+Check the boundary: `benchmark.yml` has `permissions: contents: read` and does
+not reference either secret. If a `pull_request` run can print
+`${{ secrets.CLOUDFLARE_API_TOKEN }}` as non-empty, the environment setup is
+wrong.
+
+## 3. Lifecycle rule
+
+Expire only the record prefix. `latest.json` and `schema.json` are outside it.
+
+```bash
+npx wrangler@4 r2 bucket lifecycle add read-later-dev \
+  expire-benchmark-records benchmarks/v1/records/ \
+  --expire-days 180 --force
+npx wrangler@4 r2 bucket lifecycle list read-later-dev
+```
+
+## 4. Seed five records
+
+Run five dispatches on `main`, sequentially. The benchmark workflow cancels an
+older run on the same ref, so do not fire them in parallel. Wait for the
+measurement to finish, then let `benchmark-baseline` write.
+
+```bash
+for i in 1 2 3 4 5; do
+  before=$(gh run list --workflow benchmark.yml --event workflow_dispatch \
+    --branch main --limit 1 --repo "$REPO" \
+    --json databaseId --jq '.[0].databaseId')
+  gh workflow run benchmark.yml --ref main --repo "$REPO"
+  for _ in $(seq 1 30); do
+    run=$(gh run list --workflow benchmark.yml --event workflow_dispatch \
+      --branch main --limit 1 --repo "$REPO" \
+      --json databaseId --jq '.[0].databaseId')
+    [ "$run" != "$before" ] && break
+    sleep 2
+  done
+  gh run watch "$run" --repo "$REPO" --exit-status
+  sleep 10   # let the workflow_run baseline job finish
+done
+```
+
+Confirm the rolling window and the median. With `CORPUS` of four articles and ten
+stage arms, five records produce 40 history rows and `runs` of 5:
+
+```bash
+BASE=https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev/benchmarks/v1
+curl -fsS "$BASE/latest.json" |
+  jq '{status, runs: .baseline["004-averages"].extract.runs, rows: (.history | length)}'
+curl -fsS "$BASE/schema.json" | jq '.stage.arms, .event.environment_allowlist'
+```
+
+Use the observed spread to confirm or adjust the floor and factor in
+`compare::threshold` before turning the check on for everyone. Do not change the
+sample counts during seeding.
+
+## 5. Enforcement drill
+
+1. On a pull request, make a stage change that clearly exceeds the limit.
+2. The `benchmark` check turns red; the summary names the row.
+3. From an owner, member or collaborator account, comment
+   `/benchmark accept <reason>`.
+4. The job writes `records/accepted/<sha>.json`, comments the outcome, and
+   reruns the `benchmark` run. The head SHA is pinned before the write; if a
+   commit lands while the job runs, it aborts instead of accepting a SHA nobody
+   reviewed.
+5. The rerun reads the acceptance, reports `accepted`, and the check is green.
+6. Push one new commit. It has a new SHA, finds no acceptance, and is judged on
+   its own numbers.
+
+From an outside contributor account, step 3 must produce a comment that says
+nothing was written and no deployment.
+
+## 6. Failure shapes
+
+| Shape | Meaning | Action |
+|---|---|---|
+| `bootstrap` on a pull request | no `latest.json` yet | run the seed loop |
+| baseline job says "no pointer written" | measurement was unstable or short | inspect the run; do not retry blindly |
+| baseline job says "cannot read the pointer: HTTP …" | CDN or credentials failed; it is not a bootstrap | fix access and rerun; never seed on this |
+| baseline job says "pointer is already at or past" | a delayed run arrived after a newer one | expected; nothing to do |
+| `record already present` | rerun of a recorded SHA | expected; the first record stands |
+| `warn` with "measurement context changed" | runner or config differs; the rows were still compared | read the note; a clean run needs no action |
+| workflow warning "stage and app jobs disagree on runner" | GitHub rotated the macOS image between the split jobs | the record uses the stage values and still compares; re-run if you need one image for the whole run |
+| `rebaseline` with "no gating series overlapped" | every series is new or removed | comment `/benchmark accept <reason>`, or land a record run that adopts the new set |
+| accept says "rerun failed" | the Actions API refused the rerun | push a commit, or rerun the gate by hand |
+| accept says "no completed benchmark run" | the gate has not finished or a new commit moved the head | wait, or re-run the gate |
+| accept says "the head moved" | a commit landed while the acceptance ran | comment again on the new head |
+| schema out of date | tool changed on `main` | the next baseline run republishes it |
