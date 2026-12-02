@@ -15,12 +15,11 @@ import AppKit
 @MainActor
 enum DebugBenchmark {
     /// Applies the benchmark launch flags and arms the launch exit. Called
-    /// once from `ReadLaterApp.init`, in place of the stock `configure()`.
+    /// once from `ReadLaterApp.init`, after the stock `configure()`; the
+    /// directory override here is the last call, so it wins.
     static func prepare(telemetry: TelemetryHub) {
         if let dir = DebugLaunch.options.telemetryDirectory {
             telemetry.configure(directory: URL(fileURLWithPath: dir, isDirectory: true))
-        } else {
-            telemetry.configure()
         }
         #if os(macOS)
         armExit(telemetry: telemetry)

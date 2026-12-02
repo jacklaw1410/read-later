@@ -210,8 +210,10 @@ public final class TelemetryHub: @unchecked Sendable {
         for token in tokens { NotificationCenter.default.removeObserver(token) }
     }
 
-    /// Points the telemetry log at `Application Support/Telemetry/`. Called
-    /// once at app launch, before the first record.
+    /// Points the telemetry log at `Application Support/Telemetry/`. Called at
+    /// app launch, before the first record. Idempotent: repeating it with the
+    /// same directory changes nothing, and a later call replaces the
+    /// directory, so a debug override can follow the stock call.
     public func configure(directory: URL? = TelemetryLog.defaultDirectory()) {
         telemetryLog.setDirectory(directory)
     }
