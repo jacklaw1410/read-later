@@ -211,6 +211,16 @@ final class ReaderScrollView: NSScrollView {
     var onLayout: (() -> Void)?
     var onEscape: (() -> Void)?
 
+    /// The scroll view owns the reader's keyboard focus so Escape reaches
+    /// `keyDown` while the reader is open.
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, window.firstResponder !== self else { return }
+        window.makeFirstResponder(self)
+    }
+
     override func layout() {
         super.layout()
         onLayout?()

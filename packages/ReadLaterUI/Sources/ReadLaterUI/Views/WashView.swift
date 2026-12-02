@@ -267,24 +267,10 @@ final class _WashedTextView: NSTextView {
         updateMarkerButton()
     }
 
-    /// `NSTextView` claims every press inside its bounds for selection, so its
-    /// subviews never win hit testing on their own. The marker control must be
-    /// returned explicitly or the press becomes a text click.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if let markerButton {
-            let local = convert(point, from: superview)
-            let inside = markerButton.frame.contains(local)
-            _Probe.log("textView.hitTest local=\(local) markerFrame=\(markerButton.frame) inside=\(inside)")
-            if inside {
-                return markerButton
-            }
-        }
-        return super.hitTest(point)
-    }
-
     /// `NSTextView` reports its text as the accessible content and ignores
     /// subviews. The marker control must still reach the accessibility tree, so
-    /// append it explicitly.
+    /// append it explicitly. Mouse input stays with the text view, which owns
+    /// the marker hit test; the control exists for accessibility activation.
     override func accessibilityChildren() -> [Any]? {
         var children = super.accessibilityChildren() ?? []
         guard let markerButton else { return children }
@@ -359,7 +345,7 @@ final class _WashedTextView: NSTextView {
         if let existing = markerButton {
             button = existing
         } else {
-            button = _ProbeButton(title: "", target: self, action: #selector(markerPressed))
+            button = NSButton(title: "", target: self, action: #selector(markerPressed))
             button.isBordered = false
             button.bezelStyle = .regularSquare
             button.refusesFirstResponder = true
@@ -371,19 +357,9 @@ final class _WashedTextView: NSTextView {
         if button.frame != rect {
             button.frame = rect
         }
-        if let window = button.window {
-            _Probe.log(
-                "marker.geometry frame=\(button.frame) window=\(window.frame) "
-                    + "axFrame=\(button.accessibilityFrame()) "
-                    + "inWindow=\(button.convert(button.bounds, to: nil))"
-            )
-        } else {
-            _Probe.log("marker.geometry frame=\(button.frame) no window")
-        }
     }
 
     @objc private func markerPressed() {
-        _Probe.log("marker.action")
         onTapMarker?()
     }
 
@@ -547,7 +523,6 @@ struct _WashableTextView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSTextView {
-        _Probe.start()
         let textView = _WashedTextView(usingTextLayoutManager: false)
         textView.isEditable = false
         textView.isSelectable = false
