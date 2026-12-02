@@ -30,12 +30,6 @@ public struct WashableText: View {
     private var followsWash: Bool
     private var onTapWord: (WordSlot?, String) -> Void
     private var onTapMarker: (() -> Void)?
-#if os(iOS)
-    /// The marker's 44 pt target, reported by the text view in block-local
-    /// coordinates. The button lives in SwiftUI so the click arrives in the
-    /// scrolled coordinate space the reader actually shows.
-    @State private var markerRect: CGRect?
-#endif
 
     public init(
         text: String,
@@ -66,10 +60,9 @@ public struct WashableText: View {
     }
 
     public var body: some View {
-#if os(macOS)
-        // The text view installs its own AppKit control over the marker run.
-        // A SwiftUI overlay would be hit-tested in the scroll transform's
-        // space, not the text view's real frame.
+        // The text view installs its own control over the marker run. A
+        // SwiftUI overlay is hit-tested in the scroll transform's space, not
+        // the text view's real frame, so the control must be a subview.
         _WashableTextView(
             text: text,
             slots: slots,
@@ -82,38 +75,6 @@ public struct WashableText: View {
             onTapWord: onTapWord,
             onTapMarker: onTapMarker
         )
-#else
-        ZStack(alignment: .topLeading) {
-            _WashableTextView(
-                text: text,
-                slots: slots,
-                marks: washMarks(slots: slots, wash: wash, playback: playback, selectedWordIndex: selectedWordIndex),
-                style: style,
-                tone: tone,
-                alignment: alignment,
-                marker: marker,
-                followsWash: followsWash,
-                onTapWord: onTapWord,
-                onTapMarker: onTapMarker,
-                onMarkerRect: { rect in
-                    DispatchQueue.main.async {
-                        if markerRect != rect { markerRect = rect }
-                    }
-                }
-            )
-            if let rect = markerRect, let onTapMarker {
-                Button(action: onTapMarker) {
-                    Color.clear
-                }
-                .frame(width: rect.width, height: rect.height)
-                .contentShape(Rectangle())
-                .offset(x: rect.minX, y: rect.minY)
-                .buttonStyle(.plain)
-                .accessibilityLabel("Footnote")
-                .accessibilityIdentifier(AccessibilityID.readerFootnoteMarker)
-            }
-        }
-#endif
     }
 }
 
@@ -887,13 +848,56 @@ final class _WashedTextView: UITextView {
 
     private var washMarkSignature = 0
 
-    /// Reports the marker target after layout so the SwiftUI control follows
-    /// the drawn run.
-    var onMarkerRect: ((CGRect?) -> Void)?
+    /// Opens the footnote attached to the marker run.
+    var onTapMarker: (() -> Void)?
+
+    /// The marker's real control. A SwiftUI overlay cannot be used: it is hit
+    /// tested in the scroll transform's space, not this view's frame.
+    private var markerButton: UIButton?
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        onMarkerRect?(markerHitRect())
+        updateMarkerButton()
+    }
+
+    private func updateMarkerButton() {
+        guard let rect = markerHitRect() else {
+            markerButton?.removeFromSuperview()
+            markerButton = nil
+            return
+        }
+        let button: UIButton
+        if let existing = markerButton {
+            button = existing
+        } else {
+            button = UIButton(type: .custom)
+            button.setAccessibilityIdentifier(AccessibilityID.readerFootnoteMarker)
+            button.setAccessibilityLabel("Footnote")
+            button.addTarget(self, action: #selector(markerPressed), for: .touchUpInside)
+            addSubview(button)
+            markerButton = button
+        }
+        if button.frame != rect {
+            button.frame = rect
+        }
+    }
+
+    @objc private func markerPressed() {
+        onTapMarker?()
+    }
+
+    /// `UITextView` exposes its text and drops its subviews from the tree. The
+    /// marker control must still reach VoiceOver, so add it explicitly without
+    /// replacing the text elements.
+    override var accessibilityElements: [Any]? {
+        get {
+            var elements = super.accessibilityElements ?? []
+            if let markerButton, !elements.contains(where: { ($0 as AnyObject) === markerButton }) {
+                elements.append(markerButton)
+            }
+            return elements
+        }
+        set { super.accessibilityElements = newValue }
     }
 
     /// Rect of the footnote marker run, in this view's coordinates.
@@ -1064,9 +1068,6 @@ struct _WashableTextView: UIViewRepresentable {
     var followsWash: Bool
     var onTapWord: (WordSlot?, String) -> Void
     var onTapMarker: (() -> Void)?
-    /// Reports the marker's 44 pt target in the text view's coordinates so the
-    /// SwiftUI control can sit over the drawn run.
-    var onMarkerRect: ((CGRect?) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -1084,7 +1085,7 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.onTapWord = onTapWord
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.slots = slots
-        (textView as? _WashedTextView)?.onMarkerRect = onMarkerRect
+        (textView as? _WashedTextView)?.onTapMarker = onTapMarker
         context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
         textView.attributedText = context.coordinator.baseText
         context.coordinator.applyMarks(marks)
@@ -1103,7 +1104,7 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.bodyLength = (text as NSString).length
         context.coordinator.slots = slots
-        (textView as? _WashedTextView)?.onMarkerRect = onMarkerRect
+        (textView as? _WashedTextView)?.onTapMarker = onTapMarker
         if context.coordinator.lastText != text
             || context.coordinator.lastStyle != style
             || context.coordinator.lastTone != tone
@@ -1118,9 +1119,9 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.applyMarks(marks)
         (textView as? _WashedTextView)?.setWashMarks(marks)
         if marker != nil, let washed = textView as? _WashedTextView {
-            // Layout may not run again when only the marker changed, so report
-            // the target once after this update as well.
-            DispatchQueue.main.async { onMarkerRect?(washed.markerHitRect()) }
+            // Layout may not run again when only the marker changed, so place
+            // the control once after this update as well.
+            DispatchQueue.main.async { washed.setNeedsLayout() }
         }
         if followsWash, marks != context.coordinator.lastRevealedMarks {
             context.coordinator.lastRevealedMarks = marks
