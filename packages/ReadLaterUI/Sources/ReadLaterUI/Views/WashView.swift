@@ -273,7 +273,9 @@ final class _WashedTextView: NSTextView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         if let markerButton {
             let local = convert(point, from: superview)
-            if markerButton.frame.contains(local) {
+            let inside = markerButton.frame.contains(local)
+            _Probe.log("textView.hitTest local=\(local) markerFrame=\(markerButton.frame) inside=\(inside)")
+            if inside {
                 return markerButton
             }
         }
@@ -357,7 +359,7 @@ final class _WashedTextView: NSTextView {
         if let existing = markerButton {
             button = existing
         } else {
-            button = NSButton(title: "", target: self, action: #selector(markerPressed))
+            button = _ProbeButton(title: "", target: self, action: #selector(markerPressed))
             button.isBordered = false
             button.bezelStyle = .regularSquare
             button.refusesFirstResponder = true
@@ -369,9 +371,19 @@ final class _WashedTextView: NSTextView {
         if button.frame != rect {
             button.frame = rect
         }
+        if let window = button.window {
+            _Probe.log(
+                "marker.geometry frame=\(button.frame) window=\(window.frame) "
+                    + "axFrame=\(button.accessibilityFrame()) "
+                    + "inWindow=\(button.convert(button.bounds, to: nil))"
+            )
+        } else {
+            _Probe.log("marker.geometry frame=\(button.frame) no window")
+        }
     }
 
     @objc private func markerPressed() {
+        _Probe.log("marker.action")
         onTapMarker?()
     }
 
@@ -535,6 +547,7 @@ struct _WashableTextView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSTextView {
+        _Probe.start()
         let textView = _WashedTextView(usingTextLayoutManager: false)
         textView.isEditable = false
         textView.isSelectable = false

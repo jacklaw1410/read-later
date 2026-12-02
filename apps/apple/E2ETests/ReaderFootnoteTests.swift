@@ -13,14 +13,14 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
 
         let marker = app.buttons[AccessibilityID.readerFootnoteMarker]
-        var appeared = marker.waitForExistence(timeout: Waits.state)
+        var hittable = marker.exists && marker.isHittable
         var swipes = 0
-        while !appeared && swipes < 12 {
+        while !hittable && swipes < 20 {
             wash.swipeUp()
             swipes += 1
-            appeared = marker.waitForExistence(timeout: 0.5)
+            hittable = marker.exists && marker.isHittable
         }
-        XCTAssertTrue(appeared, "the footnote marker control did not appear")
+        XCTAssertTrue(hittable, "the footnote marker control did not become hittable")
 
         JourneySteps.tap(app, marker)
 
