@@ -12,7 +12,9 @@ final class ReaderFootnoteTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
 
-        let marker = app.buttons[AccessibilityID.readerFootnoteMarker]
+        // The AppKit control is a button; the iOS overlay surfaces as another
+        // element type, so match on the identifier alone.
+        let marker = app.descendants(matching: .any)[AccessibilityID.readerFootnoteMarker]
         var hittable = marker.exists && marker.isHittable
         var swipes = 0
         while !hittable && swipes < 20 {
