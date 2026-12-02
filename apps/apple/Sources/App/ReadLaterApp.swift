@@ -14,6 +14,11 @@ struct ReadLaterApp: App {
     private let telemetry: TelemetryHub
 
     init() {
+        #if DEBUG
+        // Prepare first: a reset must clear defaults and the store before any
+        // state reads them, or the process keeps the pre-reset values.
+        DebugLaunch.prepare()
+        #endif
         let registry = PackRegistry()
         let connectivity = Connectivity()
         connectivity.start()
@@ -26,7 +31,6 @@ struct ReadLaterApp: App {
         self.diagnostics = DiagnosticsAdapter(
             packs: registry, speedStore: speedStore, hub: telemetry)
         #if DEBUG
-        DebugLaunch.prepare()
         DebugProbes.start()
         DebugBenchmark.prepare(telemetry: telemetry)
         #else
