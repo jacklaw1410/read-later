@@ -1,3 +1,4 @@
+#if DEBUG
 import ReadLaterCore
 import Testing
 
@@ -14,3 +15,4 @@ import Testing
     #expect(!document.plan.blocks.contains { $0.text == TitleRepeatFixture.repeated })
     #expect(document.plan.spokenWords == TitleRepeatFixture.spokenWords)
 }
+#endif
