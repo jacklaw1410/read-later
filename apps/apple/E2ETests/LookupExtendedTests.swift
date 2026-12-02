@@ -28,7 +28,16 @@ final class LookupExtendedTests: XCTestCase {
         // "zxqv" is word-shaped but in neither the system dictionary (which
         // never answers on iOS) nor the demo pack, so every tap is a miss.
         // Eighty repetitions wrap a paragraph tall enough to cover the tap.
-        field.typeText(String(repeating: "zxqv ", count: 80))
+        // macOS event synthesis times out on a single 400-character call, so
+        // type it in chunks there.
+        let paragraph = String(repeating: "zxqv ", count: 80)
+#if os(macOS)
+        for _ in 0..<4 {
+            field.typeText(String(repeating: "zxqv ", count: 20))
+        }
+#else
+        field.typeText(paragraph)
+#endif
 
         JourneySteps.dismissKeyboardIfPresent(app)
         JourneySteps.tap(app, open)
