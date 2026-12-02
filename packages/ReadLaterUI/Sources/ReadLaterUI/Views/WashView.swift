@@ -267,6 +267,19 @@ final class _WashedTextView: NSTextView {
         updateMarkerButton()
     }
 
+    /// `NSTextView` claims every press inside its bounds for selection, so its
+    /// subviews never win hit testing on their own. The marker control must be
+    /// returned explicitly or the press becomes a text click.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let markerButton {
+            let local = convert(point, from: superview)
+            if markerButton.frame.contains(local) {
+                return markerButton
+            }
+        }
+        return super.hitTest(point)
+    }
+
     /// `NSTextView` reports its text as the accessible content and ignores
     /// subviews. The marker control must still reach the accessibility tree, so
     /// append it explicitly.
