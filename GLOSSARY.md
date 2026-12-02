@@ -128,6 +128,10 @@ _Avoid_: boilerplate, clutter
 A copy of a page's HTML, stored so that extraction can be replayed byte for byte.
 _Avoid_: fixture, snapshot, capture, sample
 
+**Title repeat**:
+A first body block that repeats the title, compared ignoring case, whitespace and trailing `:`, `—` or `.`. Extraction drops it once; the header still shows the title.
+_Avoid_: duplicate title, title echo
+
 ## Lookup and dictionaries
 
 **Gloss**:

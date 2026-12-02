@@ -349,3 +349,97 @@ private func longSentence(_ subject: String) -> String {
     #expect(all.contains("The article's first paragraph"))
     #expect(!all.contains("Three"))
 }
+
+// MARK: - Title repeat
+
+private func titledPage(_ title: String, _ body: String) -> String {
+    """
+    <html><head><title>\(title)</title></head><body><div id="content">\(body)</div></body></html>
+    """
+}
+
+@Test func firstBlockRepeatingTheTitleIsDropped() throws {
+    let title = "The bench, the model"
+    let real = longSentence("The first real paragraph")
+    let another = longSentence("Another paragraph")
+    let html = titledPage(title, "<p>The bench, the model.</p><p>\(real)</p><p>\(another)</p>")
+
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+
+    #expect(result.titleRepeatDrops == 1)
+    #expect(result.diagnostics["title-repeat-drop"] == 1)
+    #expect(result.blocks.first?.text == real)
+    #expect(result.blocks.map(\.id) == Array(0..<result.blocks.count))
+
+    let plan = SpokenPlanBuilder.build(
+        blocks: result.blocks,
+        source: "test",
+        sourceSHA256: "abc",
+        diagnostics: result.diagnostics
+    )
+    #expect(plan.diagnostics?["title-repeat-drop"] == 1)
+    #expect(plan.blocks.first?.id == 0)
+    #expect(plan.blocks.first?.text == real)
+    #expect(plan.spokenWords == (real + " " + another).split(whereSeparator: { $0.isWhitespace }).count)
+}
+
+@Test func trailingPunctuationVariantsMatchTheTitle() throws {
+    let title = "The bench, the model"
+    let real = longSentence("The first real paragraph")
+    for suffix in [":", "—", "."] {
+        let html = titledPage(title, "<p>\(title)\(suffix)</p><p>\(real)</p><p>\(longSentence("Another paragraph"))</p>")
+        let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+        #expect(result.titleRepeatDrops == 1, "suffix \(suffix)")
+        #expect(result.blocks.first?.text == real, "suffix \(suffix)")
+    }
+    // The title carries the punctuation too: both sides drop it.
+    let html = titledPage("\(title).", "<p>\(title)</p><p>\(real)</p><p>\(longSentence("Another paragraph"))</p>")
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    #expect(result.titleRepeatDrops == 1)
+    #expect(result.blocks.first?.text == real)
+}
+
+@Test func nearMatchesStay() throws {
+    let title = "The bench, the model"
+    let real = longSentence("The first real paragraph")
+    let another = longSentence("Another paragraph")
+
+    let kept = ["The bench, the model, revisited.", "The bench and the model."]
+    for first in kept {
+        let html = titledPage(title, "<p>\(first)</p><p>\(real)</p><p>\(another)</p>")
+        let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+        #expect(result.titleRepeatDrops == 0, "first block \(first)")
+        #expect(result.blocks.first?.text == first, "first block \(first)")
+    }
+
+    // Case and trailing punctuation are presentation, not a different sentence.
+    let html = titledPage(title, "<p>The Bench, the Model.</p><p>\(real)</p><p>\(another)</p>")
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    #expect(result.titleRepeatDrops == 1)
+
+    // A repeat anywhere but first stays: only the opening block is considered.
+    let repeatLater = titledPage(title, "<p>\(real)</p><p>\(title)</p><p>\(another)</p>")
+    let later = try SwiftSoupExtractor().extract(html: repeatLater, source: "test", httpStatus: 200)
+    #expect(later.titleRepeatDrops == 0)
+    #expect(later.blocks.count == 3)
+}
+
+@Test func missingTitleKeepsTheFirstBlock() throws {
+    let first = longSentence("The opening paragraph")
+    let html = titledPage("", "<p>\(first)</p><p>\(longSentence("The second paragraph"))</p>")
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    #expect(result.titleRepeatDrops == 0)
+    #expect(result.diagnostics["title-repeat-drop"] == 0)
+    #expect(result.blocks.first?.text == first)
+}
+
+@Test func thinPageWhoseOnlyBodyRepeatsTheTitle() throws {
+    let title = "The bench, the model"
+    let html = titledPage(title, "<p>\(title).</p>")
+    // Below the extractor's article floor: the page has no article body to
+    // speak once the repeat is gone, so extraction refuses it instead of
+    // handing the reader an empty plan.
+    #expect(throws: ExtractionError.emptyDocument) {
+        _ = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    }
+}

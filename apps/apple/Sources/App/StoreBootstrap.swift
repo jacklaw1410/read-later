@@ -36,7 +36,14 @@ enum StoreBootstrap {
         #if DEBUG
         guard let store else { return }
         if let fixture = DebugLaunch.options.articleFixture {
-            let document = ReaderPresentationFixture.makeDocument()
+            let document: ReadLaterCore.Document?
+            switch fixture {
+            case .readerPresentationFixture:
+                document = ReaderPresentationFixture.makeDocument()
+            case .titleRepeatFixture:
+                document = TitleRepeatFixture.makeDocument()
+            }
+            guard let document else { return }
             try? store.save(document: document)
             try? store.recordPosition(of: document, wordIndex: 0, source: "seed")
             return
