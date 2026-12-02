@@ -39,16 +39,12 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     @State private var holdDetector = HoldDetector()
     @State private var userDriving = false
-    @State private var washMidY: CGFloat?
-    @State private var viewportHeight: CGFloat = 0
-    @State private var lastReportedVisible = true
     @State private var didMarkEntered = false
-#if os(macOS)
     /// Block frames in the hosted document's coordinate space, measured inside
-    /// `ReaderDocument`. AppKit scrolls the document, so these stay valid.
+    /// `ReaderDocument`. Both scroll surfaces scroll the document, so these
+    /// stay valid.
     @State private var blockFrames: [Int: CGRect] = [:]
     @State private var scrollRequest: ReaderScrollRequest?
-#endif
     /// One per open: records `reader.first_frame` on the first presented frame.
     @State private var firstFrameProbe: ReaderFirstFrameProbe?
 
@@ -149,10 +145,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     // MARK: - Reader surface
 
-    /// The reader body. Both platforms draw the same document; only the owner
-    /// of the scroll differs. `space` names the coordinate space the wash
-    /// anchor is measured in, because the scroll owner defines it.
-    private func readerDocument(space: String) -> some View {
+    /// The reader body. Both platforms draw the same document and hand it to
+    /// the same platform-owned scroll surface.
+    private func readerDocument() -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(document.title)
                 .font(Theme.title())
@@ -177,27 +172,15 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 )
                 .id(block.id)
                 .background {
-                    // The wash anchor is independent of follow state: a held or
-                    // paused reader still needs to know the wash left the
-                    // viewport.
-                    if holdsWash(block.id) {
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: WashAnchorKey.self,
-                                value: geo.frame(in: .named(space)).midY
-                            )
-                        }
-                    }
-#if os(macOS)
-                    // The AppKit scroll surface aims the return-to-wash scroll
-                    // at the block's centre, so it needs every block's frame.
+                    // The scroll surface aims the return-to-wash scroll at the
+                    // block's centre and decides whether the wash is on screen,
+                    // so it needs every block's frame on both platforms.
                     GeometryReader { geo in
                         Color.clear.preference(
                             key: ReaderBlockFrameKey.self,
-                            value: [block.id: geo.frame(in: .named(space))]
+                            value: [block.id: geo.frame(in: .named(ReaderDocumentSpace.name))]
                         )
                     }
-#endif
                 }
             }
             if !blockRoles.noteBlocks.isEmpty {
@@ -210,21 +193,20 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
-#if os(macOS)
-    /// The macOS reader scrolls inside one AppKit scroll view. SwiftUI's
-    /// `ScrollView` transforms its content, which leaves the embedded text
-    /// views at unscrolled frames, so AppKit hit-testing never finds them where
-    /// they are drawn. AppKit owns the scroll here, so frames, drawing, hit
+    /// Both platforms draw the same document inside a platform scroll view
+    /// that owns the real frames. SwiftUI's `ScrollView` only repositions its
+    /// hosted layers, which leaves the embedded text views at unscrolled
+    /// frames, so AppKit and UIKit hit-testing never finds them where they are
+    /// drawn. Here AppKit and UIKit own the scroll, so frames, drawing, hit
     /// testing, and accessibility all agree.
     private var readerSurface: some View {
         ReaderScrollSurface(
             content: ReaderDocument(
-                content: readerDocument(space: "readerContent"),
-                blockFrames: $blockFrames,
-                washMidY: $washMidY
+                content: readerDocument(),
+                blockFrames: $blockFrames
             ),
             blockFrames: blockFrames,
-            washMidY: washMidY,
+            washBlockID: washBlockID,
             scrollRequest: scrollRequest,
             onOffsetChange: { offset in
                 if holdDetector.scrollEvent(
@@ -242,89 +224,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             onWashVisibilityChange: onWashVisibilityChanged,
             onEscape: onDismissOverlay
         )
-        .onChange(of: wash.wordIndex) {
-            // No wash, no return target: report visible so a stale anchor
-            // cannot pin the wash resume control on.
-            if wash.wordIndex == nil {
-                washMidY = nil
-            }
-        }
         .onChange(of: returnToken) {
             guard returnToken > 0, let id = washBlockID else { return }
             scrollRequest = ReaderScrollRequest(token: returnToken, blockID: id)
         }
-    }
-#else
-    private var readerSurface: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                readerDocument(space: "readerScroll")
-            }
-            .coordinateSpace(name: "readerScroll")
-            // The reader body is one scrolling text element for the UI
-            // journeys: a word tap is a coordinate tap inside this
-            // frame, so the tests need a stable box to aim at. An
-            // identifier only; the tree shape does not change.
-            .accessibilityIdentifier(AccessibilityID.readerWash)
-            .overlay {
-                GeometryReader { geo in
-                    Color.clear.preference(key: ViewportHeightKey.self, value: geo.size.height)
-                }
-                // Measurement only. A plain `Color.clear` overlay is
-                // hit-testable in SwiftUI and covered the whole page,
-                // so no click reached the text view or a block control.
-                .allowsHitTesting(false)
-            }
-            .trackUserDriving($userDriving) {
-                holdDetector.endGesture()
-            }
-            .trackScrollOffset { offset in
-                if holdDetector.scrollEvent(
-                    offset: offset,
-                    isDriving: userDriving,
-                    isFollowing: autoScroll && !isScrubbing
-                ) {
-                    onHold()
-                }
-            }
-            .onPreferenceChange(WashAnchorKey.self) { midY in
-                washMidY = midY
-                reportVisibility()
-            }
-            .onPreferenceChange(ViewportHeightKey.self) { height in
-                viewportHeight = height
-                reportVisibility()
-            }
-            .onChange(of: wash.wordIndex) {
-                // No wash, no return target: report visible so a stale
-                // anchor cannot pin the wash resume control on.
-                if wash.wordIndex == nil {
-                    washMidY = nil
-                    reportVisibility()
-                }
-            }
-            .onChange(of: returnToken) {
-                guard returnToken > 0, let id = washBlockID else { return }
-                withAnimation {
-                    proxy.scrollTo(id, anchor: .center)
-                }
-            }
-        }
-    }
-#endif
-
-    /// Reports wash visibility once per change. The wash resume control reads this, not the
-    /// wash ticks, so visibility costs one call per enter/leave.
-    private func reportVisibility() {
-        let visible: Bool
-        if let midY = washMidY, viewportHeight > 0 {
-            visible = midY >= 0 && midY <= viewportHeight
-        } else {
-            visible = true
-        }
-        guard visible != lastReportedVisible else { return }
-        lastReportedVisible = visible
-        onWashVisibilityChanged(visible)
     }
 
     private var notesSection: some View {
@@ -343,59 +246,5 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             }
         }
         .padding(.top, 18)
-    }
-}
-
-/// Mid-Y of the block holding the wash word, in scroll space. Nil when no
-/// block holds the wash, so a stale anchor cannot pin the wash resume control on.
-struct WashAnchorKey: PreferenceKey {
-    static var defaultValue: CGFloat? { nil }
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        value = nextValue() ?? value
-    }
-}
-
-/// Scroll viewport height, for the wash visibility check.
-private struct ViewportHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private extension View {
-    /// Reports the scroll offset. `onScrollGeometryChange` is iOS 18 /
-    /// macOS 15 and reads `contentOffset` directly. Below that Hold-by-scroll
-    /// does not fire, so there is no fallback source.
-    @ViewBuilder
-    func trackScrollOffset(_ onChange: @escaping (CGFloat) -> Void) -> some View {
-        if #available(macOS 15, iOS 18, *) {
-            self.onScrollGeometryChange(
-                for: CGFloat.self,
-                of: { $0.contentOffset.y },
-                action: { _, newValue in onChange(newValue) }
-            )
-        } else {
-            self
-        }
-    }
-
-    /// Tracks whether the scroll offset moves under the reader's finger.
-    /// `onScrollPhaseChange` is iOS 18 / macOS 15. Below that the phase is
-    /// unknown, so Hold-by-scroll does not fire; the follow dot still enters
-    /// Hold.
-    @ViewBuilder
-    func trackUserDriving(_ driving: Binding<Bool>, onEnded: @escaping () -> Void) -> some View {
-        if #available(macOS 15, iOS 18, *) {
-            self.onScrollPhaseChange { _, phase in
-                let active = phase == .interacting || phase == .decelerating
-                if phase == .idle {
-                    onEnded()
-                }
-                driving.wrappedValue = active
-            }
-        } else {
-            self
-        }
     }
 }
