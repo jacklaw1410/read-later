@@ -1085,12 +1085,12 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.onTapWord = onTapWord
         context.coordinator.onTapMarker = onTapMarker
         context.coordinator.slots = slots
-        (textView as? _WashedTextView)?.onTapMarker = onTapMarker
+        textView.onTapMarker = onTapMarker
         context.coordinator.rebuildBase(text: text, style: style, tone: tone, alignment: alignment, marker: marker)
         textView.attributedText = context.coordinator.baseText
         context.coordinator.applyMarks(marks)
-        (textView as? _WashedTextView)?.bodyLength = (text as NSString).length
-        (textView as? _WashedTextView)?.setWashMarks(marks)
+        textView.bodyLength = (text as NSString).length
+        textView.setWashMarks(marks)
         if followsWash {
             context.coordinator.lastRevealedMarks = marks
             DispatchQueue.main.async { revealWash(in: textView) }
