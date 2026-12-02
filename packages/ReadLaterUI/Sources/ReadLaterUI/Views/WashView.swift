@@ -871,8 +871,8 @@ final class _WashedTextView: UITextView {
             button = existing
         } else {
             button = UIButton(type: .custom)
-            button.setAccessibilityIdentifier(AccessibilityID.readerFootnoteMarker)
-            button.setAccessibilityLabel("Footnote")
+            button.accessibilityIdentifier = AccessibilityID.readerFootnoteMarker
+            button.accessibilityLabel = "Footnote"
             button.addTarget(self, action: #selector(markerPressed), for: .touchUpInside)
             addSubview(button)
             markerButton = button
@@ -1201,7 +1201,7 @@ struct _WashableTextView: UIViewRepresentable {
             let point = gesture.location(in: view)
             // The marker's 44 pt target sits over the drawn superscript, and a
             // tap there must open the note rather than look up the last word.
-            if let marker = view.markerHitRect(), marker.contains(point) {
+            if let marker = (view as? _WashedTextView)?.markerHitRect(), marker.contains(point) {
                 onTapMarker?()
                 return
             }
