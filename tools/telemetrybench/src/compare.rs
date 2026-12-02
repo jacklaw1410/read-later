@@ -1126,6 +1126,7 @@ mod tests {
             baseline: BTreeMap::new(),
             history: Vec::new(),
             status: "measured".to_string(),
+            override_key: None,
             sets: Sets::default(),
             frames: "present".to_string(),
         }

@@ -42,6 +42,7 @@ pub fn document() -> Value {
             "current": "one result, as measured; not published",
             "main": "records/main/<head_sha>.json",
             "accepted": "records/accepted/<head_sha>.json",
+            "overrides": "records/overrides/<head_sha>.json",
             "latest": "latest.json",
             "schema": "schema.json",
         },
@@ -77,6 +78,14 @@ pub fn document() -> Value {
                 "accepted_run"
             ],
             "reason_max_chars": crate::accept::MAX_REASON_CHARS,
+        },
+        "override": {
+            "schema": crate::force::SCHEMA,
+            "fields": [
+                "head_sha", "run_id", "run_url", "reason", "actor", "recorded_at",
+                "status"
+            ],
+            "reason_max_chars": crate::force::MAX_REASON_CHARS,
         },
         "statuses": [
             "measured", "pass", "warn", "bootstrap", "regression", "rebaseline",

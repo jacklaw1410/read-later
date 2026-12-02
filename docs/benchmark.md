@@ -12,13 +12,14 @@ them.
 | rolling baseline | `benchmarks/v1/latest.json` | `benchmark-baseline` | never |
 | published schema | `benchmarks/v1/schema.json` | `benchmark-baseline` | never |
 | main record | `benchmarks/v1/records/main/<sha>.json` | `benchmark-baseline` | 180 days |
+| override sidecar | `benchmarks/v1/records/overrides/<sha>.json` | `benchmark-baseline` (dispatch) | 180 days |
 | acceptance | `benchmarks/v1/records/accepted/<sha>.json` | `benchmark-accept` | 180 days |
 
 Public base: `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev`.
 
 `latest.json` is written last, after the immutable record. An `unstable` or
-`insufficient` measurement writes neither. A rerun of a SHA that already has a
-main record does not rewrite it.
+`insufficient` measurement writes neither, unless an owner forces the move
+(§6). A rerun of a SHA that already has a main record does not rewrite it.
 
 ## 1. Environments
 
@@ -130,7 +131,47 @@ sample counts during seeding.
 From an outside contributor account, step 3 must produce a comment that says
 nothing was written and no deployment.
 
-## 6. Failure shapes
+## 6. Forced pointer move
+
+The normal writer installs only a clean measurement. To install one existing run
+for a reviewed head, dispatch `benchmark-baseline.yml` from `main`:
+
+```bash
+gh workflow run benchmark-baseline.yml --ref main --repo "$REPO" \
+  -f run_id=<benchmark run id> \
+  -f head_sha=<40-char commit sha> \
+  -f reason='<why the pointer must move>' \
+  -f force=true
+```
+
+The job refuses unless `force` is true, the run is a successful `benchmark` run
+for that head, and the head is an ancestor of `main`. It checks out `main`,
+builds the judge from `main`, and re-judges the run against the current pointer.
+It writes three objects:
+
+- `records/main/<sha>.json`, only if absent. A record for the same head from a
+  different run is never overwritten.
+- `records/overrides/<sha>.json`, the audit sidecar. It records `run_id`,
+  `run_url`, `head_sha`, `reason`, `actor`, `recorded_at` and the re-judged
+  `status`. The first sidecar wins; a second forced move for the same head is
+  refused.
+- `latest.json`, last. It names the sidecar in `override`, and it keeps the
+  `recorded_at` monotonic rule, so a forced dispatch cannot move the pointer
+  backwards.
+
+`verify` rejects a pointer that names an override without a matching sidecar.
+The run summary names the reviewed run, actor, reason, status and both writes,
+so the trail is visible without reading R2.
+
+Drill:
+
+1. Dispatch for a head whose benchmark run was `unstable` or `insufficient`.
+2. Confirm the summary names the forced move and links the run.
+3. Fetch `latest.json` and `records/overrides/<sha>.json`; the pointer's
+   `override` key matches the sidecar's `head_sha`.
+4. Dispatch again for the same head. It fails before any R2 write.
+
+## 7. Failure shapes
 
 | Shape | Meaning | Action |
 |---|---|---|
@@ -139,6 +180,10 @@ nothing was written and no deployment.
 | baseline job says "cannot read the pointer: HTTP …" | CDN or credentials failed; it is not a bootstrap | fix access and rerun; never seed on this |
 | baseline job says "pointer is already at or past" | a delayed run arrived after a newer one | expected; nothing to do |
 | `record already present` | rerun of a recorded SHA | expected; the first record stands |
+| forced job says "an override already exists" | a forced move already recorded this head | the first audit stands; pick another head for a new review |
+| forced job says "a main record already exists … from another run" | the head has a record from a different run | use that record's run id, or force another head |
+| forced job says "not an ancestor of main" | the head is off `main` or not fetched | pick a head that `main` contains |
+| forced job says "pointer is already at or past" | the reviewed run is older than the current pointer | expected; the monotonic rule holds |
 | `warn` with "measurement context changed" | runner or config differs; the rows were still compared | read the note; a clean run needs no action |
 | workflow warning "stage and app jobs disagree on runner" | GitHub rotated the macOS image between the split jobs | the record uses the stage values and still compares; re-run if you need one image for the whole run |
 | `rebaseline` with "no gating series overlapped" | every series is new or removed | comment `/benchmark accept <reason>`, or land a record run that adopts the new set |

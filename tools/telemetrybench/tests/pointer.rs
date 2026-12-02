@@ -188,6 +188,47 @@ fn an_unstable_run_does_not_move_the_pointer() {
 }
 
 #[test]
+fn a_forced_unstable_run_moves_the_pointer_and_names_its_sidecar() {
+    let dir = temp_dir("forced-unstable");
+    let baseline = write(
+        &dir,
+        "baseline.json",
+        &with_baseline(record("old", 10.0, 0, false), 10.0),
+    );
+    let current = write(&dir, "current.json", &record("new", 10.0, 3, true));
+    let output = compare(
+        &dir,
+        &[
+            "--current",
+            current.to_str().unwrap(),
+            "--baseline",
+            baseline.to_str().unwrap(),
+            "--mode",
+            "record",
+            "--latest-out",
+            "latest.json",
+            "--result-out",
+            "record.json",
+            "--force",
+            "--override-key",
+            "benchmarks/v1/records/overrides/new.json",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "a forced write failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let latest: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(latest["status"], "unstable");
+    assert_eq!(
+        latest["override"],
+        "benchmarks/v1/records/overrides/new.json"
+    );
+}
+
+#[test]
 fn an_insufficient_run_does_not_move_the_pointer() {
     let dir = temp_dir("insufficient");
     let baseline = write(

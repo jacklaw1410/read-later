@@ -11,16 +11,19 @@ telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]
 telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
                        [--mode gate|record] [--markdown <file>] [--latest-out <file>]
-                       [--result-out <file>]
-telemetrybench verify  --result <json> [--latest <json>] --head-sha <sha> [--allow-accept]
+                       [--result-out <file>] [--force] [--override-key <key>]
+telemetrybench verify  --result <json> [--latest <json>] [--override <json>]
+                       --head-sha <sha> [--allow-accept]
 telemetrybench accept  --result <json> --accepted-by <login> --reason <text>
                        --run <url> --out <file>
+telemetrybench override --result <json> --run-id <id> --run-url <url>
+                       --reason <text> --actor <login> --out <file>
 telemetrybench schema  [--out <file>]
 ```
 
-`run` is macOS-only. `result`, `compare`, `verify`, `accept` and `schema` build
-and test on Linux, so parsing and judging stay portable. `run` owns
-`open -n -W`, the timeout and the kill; never put process launch in YAML.
+`run` is macOS-only. `result`, `compare`, `verify`, `accept`, `override` and
+`schema` build and test on Linux, so parsing and judging stay portable. `run`
+owns `open -n -W`, the timeout and the kill; never put process launch in YAML.
 
 ## run
 
@@ -160,6 +163,13 @@ freshest pointer, verifies both files, writes `records/main/<sha>.json` without
 overwriting an existing record, and publishes `latest.json` last. It runs in the
 `benchmark-write` environment.
 
+The same workflow has a dispatch-only `force-record` path for an owner. It
+records one existing successful run for a reviewed head that is an ancestor of
+`main`, requires a non-empty reason and `force: true`, re-judges with
+`compare --mode record --force`, and writes `records/overrides/<sha>.json`. The
+pointer names that sidecar in `override` and is still written last. A pull
+request cannot dispatch it or read the R2 token.
+
 `.github/workflows/benchmark-accept.yml` runs on an issue comment starting with
 `/benchmark accept`. It checks out `main`, never the pull request, resolves the
 current head SHA with `gh pr view`, finds the newest completed `benchmark` run
@@ -224,12 +234,11 @@ Comparison has three tiers:
 `bootstrap` is not an error: main records the first baseline from it. In record
 mode, `regression` and `rebaseline` still write the new numbers, so main moves
 forward. `unstable` and `insufficient` write nothing and leave the old
-`latest.json` untouched.
+`latest.json` untouched, unless a forced dispatch passes `--force`.
 
 The Markdown table is written before the process exits, including on failure.
 
 ## Baseline and accept
-
 `latest.json` carries `metrics`, `interactions`, `launch`, `config`, `runner`,
 `fingerprints`, `frames`, `baseline` and up to ten `history` rows per series.
 A history row is `{commit, scope, article, arm, p50, p95}`; a rerun of one
@@ -260,13 +269,20 @@ The accept job re-judges the artefact against the pointer that exists at
 acceptance time, with the tool from `main`. A stale verdict, or a pointer that
 moved while the acceptance ran, cannot mint a waiver.
 
+A forced move adds an override sidecar with `schema`, `head_sha`, `run_id`,
+`run_url`, `reason`, `actor`, `recorded_at` and the re-judged `status`. The
+pointer names it in `override`, and `verify` refuses a pointer whose sidecar is
+missing or names another head. The sidecar is first-wins, the main record is
+never overwritten, and the pointer is still written last.
+
 ## schema
 
 `telemetrybench schema [--out <file>]` prints the published document: the schema
 and suite names, every stage arm including the derived `total`, the interaction
 driver and derived series, the launch series, the corpus, the event-name pattern,
-the environment allowlist, and the acceptance shape. It is generated from the
-same constants that `result`, `compare` and `verify` use, so it cannot drift.
+the environment allowlist, and the acceptance and override shapes. It is
+generated from the same constants that `result`, `compare`, `force` and `verify`
+use, so it cannot drift.
 `benchmark-baseline.yml` publishes it to `benchmarks/v1/schema.json`, outside the
 expiring `records/` prefix.
 
@@ -277,7 +293,9 @@ top-level keys, a real runner image, `head_sha`, status, known arms and
 interaction/launch kinds, ordered numeric ranges, fingerprint shape, the
 required declared sets, metrics against `config.corpus`, frame status and the
 baseline/history ranges. `--allow-accept` accepts only a `regression` or
-`rebaseline` record; a passing record is rejected.
+`rebaseline` record; a passing record is rejected. When `--latest` names an
+`override` sidecar, `--override` must provide it; `verify` checks the schema,
+the head SHA and the key.
 
 ## Tests
 

@@ -177,6 +177,10 @@ pub struct Record {
     #[serde(default)]
     pub history: Vec<HistoryRow>,
     pub status: String,
+    /// Set on `latest.json` only when the owner forced the pointer to this
+    /// head. The value names the immutable sidecar that records the move.
+    #[serde(default, rename = "override", skip_serializing_if = "Option::is_none")]
+    pub override_key: Option<String>,
     #[serde(default)]
     pub sets: Sets,
     /// Whether the runner emitted display-link windows. `missing` is a
@@ -500,6 +504,7 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         baseline: BTreeMap::new(),
         history: Vec::new(),
         status: "measured".to_string(),
+        override_key: None,
         sets,
         frames: frame_status(&interaction_events),
     })
