@@ -406,6 +406,7 @@ final class ReaderSession {
     // MARK: - Notes
 
     func openNote(_ index: Int) {
+        print("PROBE openNote index=\(index) blocks=\(document.noteBlocks.count)")
         guard document.noteBlocks.indices.contains(index) else { return }
         lookup.openNote(index)
     }

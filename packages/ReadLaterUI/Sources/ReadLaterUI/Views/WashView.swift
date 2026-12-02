@@ -102,7 +102,10 @@ public struct WashableText: View {
                 }
             )
             if let rect = markerRect, let onTapMarker {
-                Button(action: onTapMarker) {
+                Button(action: {
+                    print("PROBE overlayButton rect=\(rect)")
+                    onTapMarker()
+                }) {
                     Color.clear
                 }
                 .frame(width: rect.width, height: rect.height)
@@ -1201,6 +1204,7 @@ struct _WashableTextView: UIViewRepresentable {
             let point = gesture.location(in: view)
             let container = view.textContainer
             let index = layoutManager.characterIndex(for: point, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+            print("PROBE textViewTap point=\(point) index=\(index) body=\(bodyLength)")
             if index >= bodyLength {
                 if onTapMarker != nil { onTapMarker?() }
                 return
