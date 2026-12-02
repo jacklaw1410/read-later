@@ -71,7 +71,8 @@ final class LookupExtendedTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
 
-        let miss = app.otherElements[AccessibilityID.missCard]
+        // macOS exposes the SwiftUI card as a group, iOS as an other element.
+        let miss = app.descendants(matching: .any)[AccessibilityID.missCard]
         var opened = false
         for dx in [0.5, 0.35, 0.65] {
             JourneySteps.front(app)
