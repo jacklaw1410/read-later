@@ -33,7 +33,7 @@ pub const DERIVED_INTERACTIONS: [&str; 13] = [
     "step.block",
 ];
 
-const TOP_LEVEL: [&str; 16] = [
+const TOP_LEVEL: [&str; 17] = [
     "schema",
     "suite",
     "head_sha",
@@ -48,11 +48,12 @@ const TOP_LEVEL: [&str; 16] = [
     "baseline",
     "history",
     "status",
+    "override",
     "sets",
     "frames",
 ];
 
-const STATUSES: [&str; 9] = [
+pub const STATUSES: [&str; 9] = [
     "measured",
     "pass",
     "warn",
@@ -67,6 +68,7 @@ const STATUSES: [&str; 9] = [
 pub fn verify(
     result_path: &Path,
     latest_path: Option<&Path>,
+    override_path: Option<&Path>,
     head_sha: &str,
     allow_accept: bool,
 ) -> Result<(), String> {
@@ -113,6 +115,28 @@ pub fn verify(
                 ));
             }
             check_baseline(&baseline)?;
+            match baseline.override_key.as_deref() {
+                Some(key) => {
+                    let path = override_path.ok_or_else(|| {
+                        format!(
+                            "{} names override {key}, but no --override file was provided",
+                            latest.display()
+                        )
+                    })?;
+                    crate::force::Override::load(path)?.check(
+                        &baseline.head_sha,
+                        key,
+                        &baseline.status,
+                    )?;
+                }
+                None if override_path.is_some() => {
+                    return Err(format!(
+                        "{} is not marked as forced; unexpected --override",
+                        latest.display()
+                    ));
+                }
+                None => {}
+            }
         }
     }
 
@@ -467,6 +491,7 @@ mod tests {
             baseline: BTreeMap::new(),
             history: Vec::new(),
             status: status.to_string(),
+            override_key: None,
             frames: "unknown".to_string(),
             sets: crate::result::Sets {
                 arms: super::STAGE_ARMS
@@ -494,7 +519,7 @@ mod tests {
     #[test]
     fn a_valid_record_passes() {
         let path = write("valid", &serde_json::to_string(&record("pass")).unwrap());
-        verify(&path, None, "abc1234", false).unwrap();
+        verify(&path, None, None, "abc1234", false).unwrap();
     }
 
     #[test]
@@ -502,19 +527,19 @@ mod tests {
         let mut value = serde_json::to_value(record("pass")).unwrap();
         value.as_object_mut().unwrap().remove("sets");
         let path = write("nosets", &serde_json::to_string(&value).unwrap());
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
     fn a_malformed_record_is_rejected() {
         let path = write("malformed", "{ not json");
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
     fn a_mismatched_head_sha_is_rejected() {
         let path = write("sha", &serde_json::to_string(&record("pass")).unwrap());
-        assert!(verify(&path, None, "def5678", false).is_err());
+        assert!(verify(&path, None, None, "def5678", false).is_err());
     }
 
     #[test]
@@ -522,7 +547,7 @@ mod tests {
         let mut value = serde_json::to_value(record("pass")).unwrap();
         value["metrics"]["004-averages"]["invented"] = serde_json::to_value(stat()).unwrap();
         let path = write("arm", &serde_json::to_string(&value).unwrap());
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
@@ -530,13 +555,13 @@ mod tests {
         let mut value = serde_json::to_value(record("pass")).unwrap();
         value["sets"]["events"] = serde_json::json!(["Bad-Name"]);
         let path = write("event", &serde_json::to_string(&value).unwrap());
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
     fn an_oversized_record_is_rejected() {
         let path = write("large", &"x".repeat(MAX_BYTES as usize + 1));
-        let error = verify(&path, None, "abc1234", false).unwrap_err();
+        let error = verify(&path, None, None, "abc1234", false).unwrap_err();
         assert!(error.contains("maximum"));
     }
 
@@ -546,7 +571,7 @@ mod tests {
             "allow-pass",
             &serde_json::to_string(&record("pass")).unwrap(),
         );
-        assert!(verify(&path, None, "abc1234", true).is_err());
+        assert!(verify(&path, None, None, "abc1234", true).is_err());
     }
 
     #[test]
@@ -555,6 +580,84 @@ mod tests {
             "allow-regression",
             &serde_json::to_string(&record("regression")).unwrap(),
         );
-        verify(&path, None, "abc1234", true).unwrap();
+        verify(&path, None, None, "abc1234", true).unwrap();
+    }
+
+    #[test]
+    fn a_forced_pointer_needs_its_sidecar() {
+        let mut latest = record("unstable");
+        latest.override_key = Some("benchmarks/v1/records/overrides/abc1234.json".to_string());
+        let latest = write("forced-latest", &serde_json::to_string(&latest).unwrap());
+        let result = write(
+            "forced-result",
+            &serde_json::to_string(&record("unstable")).unwrap(),
+        );
+
+        let error = verify(&result, Some(&latest), None, "abc1234", false).unwrap_err();
+        assert!(error.contains("no --override"));
+
+        let sidecar = crate::force::build_at(
+            &record("unstable"),
+            1,
+            "https://example.test/run/1",
+            "runner image changed",
+            "owner",
+            "2026-01-01T00:00:00Z",
+        )
+        .unwrap();
+        let sidecar_path = std::env::temp_dir().join(format!(
+            "telemetrybench-verify-forced-sidecar-{}.json",
+            std::process::id()
+        ));
+        sidecar.write(&sidecar_path).unwrap();
+        verify(
+            &result,
+            Some(&latest),
+            Some(&sidecar_path),
+            "abc1234",
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_forced_pointer_rejects_a_sidecar_for_another_head() {
+        let mut latest = record("unstable");
+        latest.override_key = Some("benchmarks/v1/records/overrides/abc1234.json".to_string());
+        let latest = write(
+            "forced-mismatch-latest",
+            &serde_json::to_string(&latest).unwrap(),
+        );
+        let result = write(
+            "forced-mismatch-result",
+            &serde_json::to_string(&record("unstable")).unwrap(),
+        );
+
+        let sidecar = crate::force::build_at(
+            &record("unstable"),
+            1,
+            "https://example.test/run/1",
+            "runner image changed",
+            "owner",
+            "2026-01-01T00:00:00Z",
+        )
+        .unwrap();
+        let mut value = serde_json::to_value(sidecar).unwrap();
+        value["head_sha"] = serde_json::json!("def5678");
+        let sidecar_path = std::env::temp_dir().join(format!(
+            "telemetrybench-verify-forced-mismatch-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&sidecar_path, serde_json::to_string(&value).unwrap()).unwrap();
+
+        let error = verify(
+            &result,
+            Some(&latest),
+            Some(&sidecar_path),
+            "abc1234",
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("does not match"));
     }
 }
