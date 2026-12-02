@@ -60,7 +60,7 @@ final class LookupExtendedTests: XCTestCase {
         for dx in [0.5, 0.35, 0.65] {
             JourneySteps.front(app)
             #if os(macOS)
-            wash.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).click()
+            wash.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.25)).click()
             #else
             wash.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).tap()
             #endif

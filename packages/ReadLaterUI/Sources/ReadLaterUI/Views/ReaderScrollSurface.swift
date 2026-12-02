@@ -181,8 +181,13 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
             let clip = scrollView.contentView.bounds
             offset = clip.minY
             viewportHeight = clip.height
-            parent.onOffsetChange(offset)
-            refreshVisibility()
+            // Layout runs inside SwiftUI's update pass; notifying the reader
+            // there would mutate its state mid-update.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.parent.onOffsetChange(self.offset)
+                self.refreshVisibility()
+            }
         }
 
         func refreshVisibility() {
