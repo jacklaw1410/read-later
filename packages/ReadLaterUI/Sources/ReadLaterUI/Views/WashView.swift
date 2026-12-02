@@ -660,6 +660,11 @@ struct _WashableTextView: NSViewRepresentable {
                 if onTapMarker != nil { onTapMarker?() }
                 return
             }
+            // Below the drawn text the layout manager clamps to the last
+            // character, so an empty-area click would report the last word.
+            let used = layoutManager.usedRect(for: container)
+                .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
+            guard used.contains(point) else { return }
             let nsText = view.string as NSString
             guard let (word, _) = wordAt(nsText, index: index) else { return }
             onTapWord?(slotAt(slots: slots, utf16Index: index), word)
