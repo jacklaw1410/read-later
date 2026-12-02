@@ -31,22 +31,21 @@ final class LookupExtendedTests: XCTestCase {
         // "zxqv" is word-shaped but in neither the system dictionary (which
         // never answers on iOS) nor the demo pack, so every tap is a miss.
 #if os(macOS)
-        // Per-keystroke synthesis costs about half a second on macOS, so a
-        // typed paragraph times out. Click the field to give it the focus the
-        // key events need, clear the prefilled link, then paste a paragraph
+        // This host does not deliver synthesized keystrokes to the app, so
+        // drive the same edit through the menu bar, which XCUI reaches with
+        // mouse events. Click the field, select all, then paste a paragraph
         // tall enough that the mid-surface tap lands inside it.
         let tall = String(repeating: "zxqv ", count: 200)
-        // Key events go to the frontmost application, while clicks are
-        // addressed to the target by pid, so the app must be active before
-        // the field can take them.
-        app.activate()
-        JourneySteps.front(app)
         field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        let edit = app.menuBars.menuBarItems["Edit"]
+        let selectAll = edit.menuItems["Select All"]
+        XCTAssertTrue(selectAll.waitForExistence(timeout: Waits.state), "no Select All menu item")
+        selectAll.click()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(tall, forType: .string)
-        field.typeKey("v", modifierFlags: .command)
+        let paste = edit.menuItems["Paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: Waits.state), "no Paste menu item")
+        paste.click()
         let pasted = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value CONTAINS %@", "zxqv"),
             object: field
