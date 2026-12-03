@@ -232,6 +232,9 @@ final class ReaderSession {
     }
 
     func setSpeed(_ value: Float) {
+        #if DEBUG
+        DebugFrameMonitor.shared.noteSpeedChange()
+        #endif
         let from = playbackState.speed
         playbackState.speed = value
         speedStore.save(value)
@@ -239,6 +242,9 @@ final class ReaderSession {
         // The synthesizer cannot change tempo mid-utterance, so the controller
         // restarts the current utterance and keeps the word.
         speech.rate = value
+        #if DEBUG
+        DebugFrameMonitor.shared.noteSpeedApplied()
+        #endif
     }
 
     func scrub(toFraction fraction: Double) {
