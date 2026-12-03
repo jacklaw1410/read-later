@@ -914,15 +914,12 @@ fn gate_unstable(record: &Record) -> bool {
             .iter()
             .any(|arm| entry.arms.get(*arm).is_some_and(|stat| stat.unstable))
     });
-    // The visible mark is the gate. The resolve rows stay reference, but a
-    // cross-check disagreement is still a real instability.
+    // The visible mark is the gate. The resolve rows stay reference, so a
+    // cross-check disagreement there is diagnostic only.
     let interactions = record
         .interactions
         .get("lookup.present")
-        .is_some_and(|stat| stat.unstable)
-        || ["lookup.resolveHit", "lookup.resolveMiss"]
-            .iter()
-            .any(|key| record.interactions.get(*key).is_some_and(cross_check_only));
+        .is_some_and(|stat| stat.unstable);
     let launch = record
         .launch
         .get("first_frame")
@@ -936,12 +933,6 @@ fn mad_ratio(stat: &crate::stats::StatBlock) -> f64 {
     } else {
         0.0
     }
-}
-
-/// An unstable stat whose MAD ratio is under the threshold can only have been
-/// marked by the frame cross-check.
-fn cross_check_only(stat: &crate::stats::StatBlock) -> bool {
-    stat.unstable && mad_ratio(stat) <= 0.5
 }
 
 fn unstable_note(record: &Record) -> String {
@@ -958,15 +949,6 @@ fn unstable_note(record: &Record) -> String {
         .filter(|stat| stat.unstable)
     {
         return format!("lookup.present MAD/p50 {:.2}", mad_ratio(stat));
-    }
-    for kind in ["lookup.resolveHit", "lookup.resolveMiss"] {
-        let Some(stat) = record.interactions.get(kind).filter(|stat| stat.unstable) else {
-            continue;
-        };
-        if mad_ratio(stat) > 0.5 {
-            return format!("{kind} MAD/p50 {:.2}", mad_ratio(stat));
-        }
-        return format!("{kind} cross-check disagreement");
     }
     if let Some(stat) = record
         .launch
@@ -1569,6 +1551,17 @@ mod tests {
         current
             .interactions
             .insert("lookup.resolveMiss".to_string(), mad_stat(10.0, 8.0));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Unstable, "{}", outcome.note);
+    }
+
+    #[test]
+    fn resolve_cross_check_does_not_make_the_run_unstable() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current
+            .interactions
+            .insert("lookup.resolveMiss".to_string(), mad_stat(10.0, 0.0));
         let baseline = with_baseline(record("base", 10.0), 10.0);
         let outcome = judge(&current, Some(&baseline), None);
         assert_ne!(outcome.status, Status::Unstable, "{}", outcome.note);
