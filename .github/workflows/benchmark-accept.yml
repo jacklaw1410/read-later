@@ -126,10 +126,12 @@ jobs:
           RUN_ID="$(jq -r .databaseId <<<"$RUN")"
           RUN_URL="$(jq -r .url <<<"$RUN")"
 
-          rm -rf artifacts/bench artifacts/baseline
+          rm -rf artifacts/bench artifacts/app artifacts/baseline
           mkdir -p artifacts/bench artifacts/baseline
           gh run download "$RUN_ID" --repo "$REPO" \
             --name benchmark-result --dir artifacts/bench
+          gh run download "$RUN_ID" --repo "$REPO" \
+            --name bench-app --dir artifacts/app
 
           STATUS="$(jq -r .status artifacts/bench/result.json)"
           case "$STATUS" in
@@ -190,11 +192,17 @@ jobs:
             exit 1
           fi
 
-          tools/telemetrybench/target/debug/telemetrybench verify \
-            --result artifacts/baseline/regraded.json \
-            "${LATEST[@]}" \
-            --head-sha "$SHA" \
+          VERIFY=(
+            verify
+            --result artifacts/baseline/regraded.json
+            "${LATEST[@]}"
+            --head-sha "$SHA"
             --allow-accept
+          )
+          if [ -d artifacts/app/interactions ]; then
+            VERIFY+=(--interactions "$PWD/artifacts/app/interactions")
+          fi
+          tools/telemetrybench/target/debug/telemetrybench "${VERIFY[@]}"
 
           tools/telemetrybench/target/debug/telemetrybench accept \
             --result artifacts/baseline/regraded.json \

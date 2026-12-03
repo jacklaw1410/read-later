@@ -12,7 +12,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::result::{
-    AGGREGATE, BaselineSeries, GATE_ARMS, HistoryRow, INTERACTION_KINDS, Record, STAGE_ARMS,
+    AGGREGATE, BaselineSeries, FRAME_COUNTERS, GATE_ARMS, HistoryRow, INTERACTION_KINDS, Record,
+    STAGE_ARMS, TAP_FRAMES_OVER_BUDGET,
 };
 use crate::stats::{change, limit, mad, median};
 
@@ -107,6 +108,8 @@ struct Row {
     delta: Option<f64>,
     limit: Option<f64>,
     status: RowStatus,
+    /// Present on a frames-over-budget row: (baseline windows, current windows).
+    windows: Option<(Option<usize>, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -160,7 +163,7 @@ fn interaction_threshold(key: &str) -> Option<(Option<Threshold>, Option<Thresho
         "lookup.resume" => (Some((1.25, 5.0)), Some((1.40, 10.0))),
         _ => return None,
     };
-    let gating = matches!(key, "lookup.resolveHit" | "lookup.resolveMiss");
+    let gating = key == "lookup.present";
     Some((
         pair.0
             .map(|(factor, floor)| threshold(factor, floor, gating)),
@@ -406,6 +409,47 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         }
     }
 
+    for key in FRAME_COUNTERS {
+        let Some(counter) = current.counters.get(key) else {
+            continue;
+        };
+        let base = baseline.counters.get(key);
+        let gating = key == TAP_FRAMES_OVER_BUDGET;
+        let mut row = Row {
+            scope: "interactions".to_string(),
+            metric: key.to_string(),
+            stat: "over budget".to_string(),
+            baseline: base.map(|base| base.over as f64),
+            current: counter.over as f64,
+            delta: base.map(|base| change(base.over as f64, counter.over as f64)),
+            limit: None,
+            status: RowStatus::Pass,
+            windows: Some((base.map(|base| base.n), counter.n)),
+        };
+        if let Some(base) = base {
+            let limit = (base.over as f64 * 1.5).max(base.over as f64 + 3.0);
+            row.limit = Some(limit);
+            row.status = if counter.over as f64 > limit {
+                if gating {
+                    RowStatus::Fail
+                } else {
+                    RowStatus::Warn
+                }
+            } else if row.delta.is_some_and(|delta| delta > 10.0) {
+                RowStatus::Warn
+            } else {
+                RowStatus::Pass
+            };
+        }
+        if row.status == RowStatus::Fail {
+            failed = true;
+        }
+        if row.status == RowStatus::Warn {
+            warned = true;
+        }
+        rows.push(row);
+    }
+
     // A series that the baseline has and the current record does not is a
     // benchmark-set loss. Per-article arms need this walk; the union in
     // `sets.arms` cannot see one article losing an arm.
@@ -603,6 +647,7 @@ fn build_row(
             delta: None,
             limit: None,
             status: RowStatus::Missing,
+            windows: None,
         };
     };
     let Some(baseline) = baseline else {
@@ -615,6 +660,7 @@ fn build_row(
             delta: None,
             limit: threshold.map(|threshold| limit(0.0, threshold.factor, threshold.floor)),
             status: RowStatus::Missing,
+            windows: None,
         };
     };
     let base_value = if stat_name == "p95" {
@@ -632,6 +678,7 @@ fn build_row(
             delta: Some(change(base_value, current)),
             limit: None,
             status: RowStatus::Pass,
+            windows: None,
         };
     };
     let limit = limit(base_value, threshold.factor, threshold.floor);
@@ -659,6 +706,7 @@ fn build_row(
         delta: Some(delta),
         limit: Some(limit),
         status,
+        windows: None,
     }
 }
 
@@ -683,7 +731,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
             continue;
         }
         for (arm, stat) in &entry.arms {
-            if stat.n + stat.drops < record.config.stage_samples {
+            if stat.n < record.config.stage_samples {
                 return Some(format!(
                     "only {} {article}/{arm} samples ran; {} required",
                     stat.n, record.config.stage_samples
@@ -696,7 +744,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
             let Some(stat) = record.interactions.get(kind) else {
                 return Some(format!("no {kind} interaction samples ran"));
             };
-            if stat.n + stat.drops < record.config.interaction_samples {
+            if stat.n < record.config.interaction_samples {
                 return Some(format!(
                     "only {} {kind} samples ran; {} required",
                     stat.n, record.config.interaction_samples
@@ -713,7 +761,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
         let Some(stat) = record.launch.get("first_frame") else {
             return Some("no launch.first_frame samples ran".to_string());
         };
-        if stat.n + stat.drops < record.config.launch_samples {
+        if stat.n < record.config.launch_samples {
             return Some(format!(
                 "only {} launch samples ran; {} required",
                 stat.n, record.config.launch_samples
@@ -731,7 +779,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
         }
         for key in frame_series {
             if let Some(stat) = record.interactions.get(key)
-                && stat.n + stat.drops < record.config.interaction_samples
+                && stat.n < record.config.interaction_samples
             {
                 return Some(format!(
                     "only {} {key} samples ran; {} required",
@@ -853,14 +901,15 @@ fn gate_unstable(record: &Record) -> bool {
             .iter()
             .any(|arm| entry.arms.get(*arm).is_some_and(|stat| stat.unstable))
     });
-    let interactions = ["lookup.resolveHit", "lookup.resolveMiss"]
-        .iter()
-        .any(|key| {
-            record
-                .interactions
-                .get(*key)
-                .is_some_and(|stat| stat.unstable)
-        });
+    // The visible mark is the gate. The resolve rows stay reference, but a
+    // cross-check disagreement is still a real instability.
+    let interactions = record
+        .interactions
+        .get("lookup.present")
+        .is_some_and(|stat| stat.unstable)
+        || ["lookup.resolveHit", "lookup.resolveMiss"]
+            .iter()
+            .any(|key| record.interactions.get(*key).is_some_and(cross_check_only));
     let launch = record
         .launch
         .get("first_frame")
@@ -868,34 +917,53 @@ fn gate_unstable(record: &Record) -> bool {
     stage || interactions || launch
 }
 
+fn mad_ratio(stat: &crate::stats::StatBlock) -> f64 {
+    if stat.p50 > 0.0 {
+        stat.mad_p50 / stat.p50
+    } else {
+        0.0
+    }
+}
+
+/// An unstable stat whose MAD ratio is under the threshold can only have been
+/// marked by the frame cross-check.
+fn cross_check_only(stat: &crate::stats::StatBlock) -> bool {
+    stat.unstable && mad_ratio(stat) <= 0.5
+}
+
 fn unstable_note(record: &Record) -> String {
     if let Some(entry) = record.metrics.get(AGGREGATE) {
         for arm in GATE_ARMS {
-            if entry.arms.get(arm).is_some_and(|stat| stat.unstable) {
-                return format!("{AGGREGATE} {arm} is unstable");
+            if let Some(stat) = entry.arms.get(arm).filter(|stat| stat.unstable) {
+                return format!("{AGGREGATE} {arm} MAD/p50 {:.2}", mad_ratio(stat));
             }
         }
     }
-    for kind in ["lookup.resolveHit", "lookup.resolveMiss", "first_frame"] {
-        let Some(stat) = record
-            .interactions
-            .get(kind)
-            .or_else(|| record.launch.get(kind))
-        else {
+    if let Some(stat) = record
+        .interactions
+        .get("lookup.present")
+        .filter(|stat| stat.unstable)
+    {
+        return format!("lookup.present MAD/p50 {:.2}", mad_ratio(stat));
+    }
+    for kind in ["lookup.resolveHit", "lookup.resolveMiss"] {
+        let Some(stat) = record.interactions.get(kind).filter(|stat| stat.unstable) else {
             continue;
         };
-        if !stat.unstable {
-            continue;
-        }
-        let ratio = if stat.p50 > 0.0 {
-            stat.mad_p50 / stat.p50
-        } else {
-            0.0
-        };
-        if ratio > 0.5 {
-            return format!("{kind} MAD/p50 {ratio:.2}");
+        if mad_ratio(stat) > 0.5 {
+            return format!("{kind} MAD/p50 {:.2}", mad_ratio(stat));
         }
         return format!("{kind} cross-check disagreement");
+    }
+    if let Some(stat) = record
+        .launch
+        .get("first_frame")
+        .filter(|stat| stat.unstable)
+    {
+        if mad_ratio(stat) > 0.5 {
+            return format!("first_frame MAD/p50 {:.2}", mad_ratio(stat));
+        }
+        return "first_frame is unstable".to_string();
     }
     "a gate series is unstable".to_string()
 }
@@ -935,16 +1003,33 @@ pub fn markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
         let _ = writeln!(text, "| - | bootstrap | - | - | - | - | - | bootstrap |");
     } else {
         for row in &outcome.rows {
+            let (baseline, current, limit) = if let Some((baseline_n, current_n)) = row.windows {
+                (
+                    row.baseline
+                        .map(|over| fmt_counter(over, baseline_n))
+                        .unwrap_or_else(|| "-".to_string()),
+                    fmt_counter(row.current, Some(current_n)),
+                    row.limit
+                        .map(|limit| format!("{}", limit as usize))
+                        .unwrap_or_else(|| "-".to_string()),
+                )
+            } else {
+                (
+                    row.baseline.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
+                    fmt_ms(row.current),
+                    row.limit.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
+                )
+            };
             let _ = writeln!(
                 text,
                 "| {} | {} | {} | {} | {} | {} | {} | {} |",
                 row.scope,
                 row.metric,
                 row.stat,
-                row.baseline.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
-                fmt_ms(row.current),
+                baseline,
+                current,
                 row.delta.map(fmt_delta).unwrap_or_else(|| "-".to_string()),
-                row.limit.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
+                limit,
                 row.status.as_str()
             );
         }
@@ -964,6 +1049,13 @@ pub fn markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
         let _ = writeln!(text, "{}", outcome.note);
     }
     text
+}
+
+fn fmt_counter(over: f64, n: Option<usize>) -> String {
+    match n {
+        Some(n) => format!("{} / {n}", over as usize),
+        None => format!("{}", over as usize),
+    }
 }
 
 fn fmt_ms(value: f64) -> String {
@@ -1110,7 +1202,6 @@ mod tests {
             min: p50,
             max: p95,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         }
     }
@@ -1165,6 +1256,7 @@ mod tests {
             },
             metrics,
             interactions: BTreeMap::new(),
+            counters: BTreeMap::new(),
             launch: BTreeMap::new(),
             baseline: BTreeMap::new(),
             history: Vec::new(),
@@ -1193,6 +1285,122 @@ mod tests {
             .insert("004-averages".to_string(), series.clone());
         record.baseline.insert(super::AGGREGATE.to_string(), series);
         record
+    }
+
+    fn with_interactions(mut record: Record) -> Record {
+        for (key, stat) in [
+            ("lookup.present", stat(40.0, 40.0, 20)),
+            ("lookup.resume", stat(0.1, 0.1, 20)),
+            ("tap.tapToState", stat(0.1, 0.1, 20)),
+            ("tap.longestGap", stat(16.67, 16.67, 20)),
+            ("scrub.longestGap", stat(16.67, 16.67, 20)),
+            ("lookup.resolveHit", stat(12.0, 12.0, 20)),
+            ("lookup.resolveMiss", stat(12.0, 12.0, 20)),
+            ("play", stat(1.0, 1.0, 20)),
+            ("pause", stat(1.0, 1.0, 20)),
+            ("scrub", stat(1.0, 1.0, 20)),
+            ("lookup.hit", stat(12.0, 12.0, 20)),
+            ("lookup.miss", stat(12.0, 12.0, 20)),
+        ] {
+            record.interactions.insert(key.to_string(), stat);
+        }
+        record
+    }
+
+    fn mad_stat(p50: f64, mad_p50: f64) -> StatBlock {
+        StatBlock {
+            unit: "ms".to_string(),
+            n: 20,
+            p50,
+            p95: p50,
+            min: p50,
+            max: p50,
+            mad_p50,
+            unstable: true,
+        }
+    }
+
+    #[test]
+    fn resolve_mad_does_not_make_the_run_unstable() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current
+            .interactions
+            .insert("lookup.resolveHit".to_string(), mad_stat(10.0, 8.0));
+        current
+            .interactions
+            .insert("lookup.resolveMiss".to_string(), mad_stat(10.0, 8.0));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Unstable, "{}", outcome.note);
+    }
+
+    #[test]
+    fn lookup_present_mad_names_its_cause() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current
+            .interactions
+            .insert("lookup.present".to_string(), mad_stat(40.0, 30.0));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Unstable);
+        assert!(
+            outcome.note.contains("lookup.present MAD/p50"),
+            "{}",
+            outcome.note
+        );
+    }
+
+    #[test]
+    fn a_tap_counter_is_reference_until_the_baseline_has_one() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current.counters.insert(
+            super::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::CounterBlock { n: 40, over: 30 },
+        );
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(!outcome.rows.iter().any(|row| row.status == RowStatus::Fail));
+        assert!(markdown(&outcome, Mode::Gate, &current).contains("30 / 40"));
+    }
+
+    #[test]
+    fn a_tap_counter_gates_when_the_baseline_has_one() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current.counters.insert(
+            super::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::CounterBlock { n: 40, over: 10 },
+        );
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        baseline.counters.insert(
+            super::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::CounterBlock { n: 40, over: 1 },
+        );
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(
+            outcome.rows.iter().any(|row| {
+                row.metric == "tap.framesOverBudget" && row.status == RowStatus::Fail
+            })
+        );
+    }
+
+    #[test]
+    fn a_scrub_counter_stays_reference() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current.counters.insert(
+            "scrub.framesOverBudget".to_string(),
+            crate::result::CounterBlock { n: 20, over: 20 },
+        );
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        baseline.counters.insert(
+            "scrub.framesOverBudget".to_string(),
+            crate::result::CounterBlock { n: 20, over: 0 },
+        );
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(outcome.rows.iter().any(|row| {
+            row.metric == "scrub.framesOverBudget" && row.status == RowStatus::Warn
+        }));
+        assert!(!outcome.rows.iter().any(|row| row.status == RowStatus::Fail));
+        assert!(markdown(&outcome, Mode::Gate, &current).contains("20 / 20"));
     }
 
     #[test]
@@ -1461,7 +1669,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_drop_storm_does_not_make_the_run_unstable() {
+    fn a_reference_tap_row_does_not_make_the_run_unstable() {
         let mut current = with_baseline(record("abc", 10.0), 10.0);
         current.interactions.insert(
             "tap.tapToState".to_string(),
@@ -1473,7 +1681,6 @@ mod tests {
                 min: 0.02,
                 max: 0.18,
                 mad_p50: 0.03,
-                drops: 7,
                 unstable: true,
             },
         );
@@ -1565,10 +1772,16 @@ mod tests {
     fn only_the_named_series_gate() {
         for key in ["lookup.resolveHit", "lookup.resolveMiss"] {
             let (p50, p95) = super::interaction_threshold(key).unwrap();
-            assert!(p50.unwrap().gating, "{key} p50 must gate");
+            assert!(!p50.unwrap().gating, "{key} p50 must not gate");
             assert!(!p95.unwrap().gating, "{key} p95 must not gate");
         }
-        for key in ["lookup.present", "lookup.resume", "tap.tapToState"] {
+        let (present_p50, present_p95) = super::interaction_threshold("lookup.present").unwrap();
+        assert!(present_p50.unwrap().gating, "lookup.present p50 must gate");
+        assert!(
+            !present_p95.unwrap().gating,
+            "lookup.present p95 must not gate"
+        );
+        for key in ["lookup.resume", "tap.tapToState"] {
             let (p50, _) = super::interaction_threshold(key).unwrap();
             assert!(!p50.unwrap().gating, "{key} p50 must not gate");
         }
