@@ -170,7 +170,7 @@ fn an_unstable_run_does_not_move_the_pointer() {
         "baseline.json",
         &with_baseline(record("old", 10.0, 0, false), 10.0),
     );
-    let current = write(&dir, "current.json", &record("new", 10.0, 3, true));
+    let current = write(&dir, "current.json", &record("new", 10.0, 0, true));
     let output = compare(
         &dir,
         &[
@@ -204,7 +204,7 @@ fn a_forced_unstable_run_moves_the_pointer_and_names_its_sidecar() {
         "baseline.json",
         &with_baseline(record("old", 10.0, 0, false), 10.0),
     );
-    let current = write(&dir, "current.json", &record("new", 10.0, 3, true));
+    let current = write(&dir, "current.json", &record("new", 10.0, 0, true));
     let output = compare(
         &dir,
         &[
