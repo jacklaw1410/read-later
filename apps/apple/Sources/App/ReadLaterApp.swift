@@ -14,10 +14,23 @@ struct ReadLaterApp: App {
     private let telemetry: TelemetryHub
 
     init() {
+        #if DEBUG
+        // Prepare first: a reset must clear defaults and the store before any
+        // state reads them, or the process keeps the pre-reset values.
+        DebugLaunch.prepare()
+        #endif
+        let telemetry = TelemetryHub.shared
+        // Configure in every build. A debug launch may point the log elsewhere
+        // afterwards; the last call wins, so this needs no configuration
+        // switch of its own.
+        telemetry.configure()
+        #if DEBUG
+        DebugProbes.start()
+        DebugBenchmark.prepare(telemetry: telemetry)
+        #endif
         let registry = PackRegistry()
         let connectivity = Connectivity()
         connectivity.start()
-        let telemetry = TelemetryHub.shared
         let speedStore = SpeedStore()
         self.registry = registry
         self.connectivity = connectivity
@@ -25,13 +38,6 @@ struct ReadLaterApp: App {
         self.telemetry = telemetry
         self.diagnostics = DiagnosticsAdapter(
             packs: registry, speedStore: speedStore, hub: telemetry)
-        #if DEBUG
-        DebugLaunch.prepare()
-        DebugProbes.start()
-        DebugBenchmark.prepare(telemetry: telemetry)
-        #else
-        telemetry.configure()
-        #endif
         telemetry.record(TelemetryName.processStart, fields: [
             "uptime": String(format: "%.6f", ProcessInfo.processInfo.systemUptime),
         ])
