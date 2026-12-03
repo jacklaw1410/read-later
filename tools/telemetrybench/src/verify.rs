@@ -10,9 +10,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::events::{self, Event};
 use crate::result::{
-    AGGREGATE, ArticleMetrics, INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS, SUITE,
-    aggregate_metrics,
+    AGGREGATE, ArticleMetrics, FRAME_COUNTERS, INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS,
+    SUITE, aggregate_metrics,
 };
 
 /// A record is a few KB. The cap leaves room for a long history and no more.
@@ -20,7 +21,7 @@ pub const MAX_BYTES: u64 = 1_048_576;
 
 /// Interaction series that the result derives from the driver rows and frame
 /// windows, in addition to the five raw kinds.
-pub const DERIVED_INTERACTIONS: [&str; 13] = [
+pub const DERIVED_INTERACTIONS: [&str; 12] = [
     "play.tapToState",
     "pause.tapToState",
     "tap.tapToState",
@@ -31,12 +32,11 @@ pub const DERIVED_INTERACTIONS: [&str; 13] = [
     "lookup.resolveMiss",
     "lookup.present",
     "lookup.resume",
-    "speed.apply",
     "step.utterance",
     "step.block",
 ];
 
-const TOP_LEVEL: [&str; 17] = [
+const TOP_LEVEL: [&str; 18] = [
     "schema",
     "suite",
     "head_sha",
@@ -47,6 +47,7 @@ const TOP_LEVEL: [&str; 17] = [
     "fingerprints",
     "metrics",
     "interactions",
+    "counters",
     "launch",
     "baseline",
     "history",
@@ -75,6 +76,26 @@ pub fn verify(
     head_sha: &str,
     allow_accept: bool,
 ) -> Result<(), String> {
+    verify_with_telemetry(
+        result_path,
+        latest_path,
+        override_path,
+        head_sha,
+        allow_accept,
+        None,
+    )
+}
+
+/// Verify a record and, when raw interaction telemetry is available, recompute
+/// the frames-over-budget counters from the measured windows.
+pub fn verify_with_telemetry(
+    result_path: &Path,
+    latest_path: Option<&Path>,
+    override_path: Option<&Path>,
+    head_sha: &str,
+    allow_accept: bool,
+    interactions_path: Option<&Path>,
+) -> Result<(), String> {
     let metadata = fs::metadata(result_path)
         .map_err(|error| format!("read {}: {error}", result_path.display()))?;
     if metadata.len() > MAX_BYTES {
@@ -91,7 +112,11 @@ pub fn verify(
     check_keys(&value)?;
     let record: Record = serde_json::from_value(value)
         .map_err(|error| format!("{}: {error}", result_path.display()))?;
-    check_record(&record, head_sha)?;
+    let interaction_events = match interactions_path {
+        Some(path) => Some(events::read_dir(path)?),
+        None => None,
+    };
+    check_record(&record, head_sha, interaction_events.as_deref())?;
 
     if let Some(latest) = latest_path.filter(|path| path.exists()) {
         {
@@ -169,7 +194,11 @@ fn check_keys(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
+fn check_record(
+    record: &Record,
+    head_sha: &str,
+    interaction_events: Option<&[Event]>,
+) -> Result<(), String> {
     if record.schema != SCHEMA {
         return Err(format!("schema is {}, expected {SCHEMA}", record.schema));
     }
@@ -250,7 +279,58 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
 
     check_sets(record)?;
     check_frames(record)?;
+    check_counters(record, interaction_events)?;
     check_baseline(record)?;
+    Ok(())
+}
+
+fn check_counters(record: &Record, interaction_events: Option<&[Event]>) -> Result<(), String> {
+    for key in record.counters.keys() {
+        if !FRAME_COUNTERS.contains(&key.as_str()) {
+            return Err(format!("unknown counter {key}"));
+        }
+    }
+    let recomputed = interaction_events
+        .map(|events| crate::result::frame_counters(events, record.config.interaction_warmups));
+    for (key, stat_key) in [
+        (
+            crate::result::TAP_FRAMES_OVER_BUDGET,
+            Some("tap.longestGap"),
+        ),
+        (
+            crate::result::SCRUB_FRAMES_OVER_BUDGET,
+            Some("scrub.longestGap"),
+        ),
+        (crate::result::SPEED_FRAMES_OVER_BUDGET, None),
+        (crate::result::PLAYBACK_FRAMES_OVER_BUDGET, None),
+    ] {
+        let Some(counter) = record.counters.get(key) else {
+            continue;
+        };
+        if let Some(recomputed) = &recomputed
+            && let Some(expected) = recomputed.get(key)
+            && expected != counter
+        {
+            return Err(format!(
+                "{key} is {}/{} but the raw telemetry has {}/{}",
+                counter.over, counter.n, expected.over, expected.n
+            ));
+        }
+        if let Some(stat_key) = stat_key {
+            let Some(stat) = record.interactions.get(stat_key) else {
+                return Err(format!("{key} has no {stat_key} samples"));
+            };
+            if stat.n != counter.n {
+                return Err(format!(
+                    "{key} window count {} does not match {stat_key} n {}",
+                    counter.n, stat.n
+                ));
+            }
+            if counter.over == 0 && stat.max > crate::result::FRAME_BUDGET_MS {
+                return Err(format!("{key} says no frame is over budget but its max is"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -458,13 +538,7 @@ fn check_stat(stat: &crate::stats::StatBlock, label: &str) -> Result<(), String>
             "{label} statistics are not ordered min <= p50 <= p95 <= max"
         ));
     }
-    if stat.drops > 2 && !stat.unstable {
-        return Err(format!("{label} has too many drops but is not unstable"));
-    }
-    if stat.drops > stat.n {
-        return Err(format!("{label} dropped more samples than it kept"));
-    }
-    if stat.n + stat.drops > 1_000_000 {
+    if stat.n > 1_000_000 {
         return Err(format!("{label} has an implausible sample count"));
     }
     Ok(())
@@ -482,7 +556,7 @@ fn check_fingerprints(value: &str, label: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_BYTES, verify};
+    use super::{MAX_BYTES, verify, verify_with_telemetry};
     use crate::result::{
         AGGREGATE, ArticleMetrics, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA, SUITE,
     };
@@ -499,7 +573,6 @@ mod tests {
             min: 1.0,
             max: 1.0,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         }
     }
@@ -543,6 +616,7 @@ mod tests {
             },
             metrics,
             interactions: BTreeMap::new(),
+            counters: BTreeMap::new(),
             launch: BTreeMap::new(),
             baseline: BTreeMap::new(),
             history: Vec::new(),
@@ -794,5 +868,79 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("does not match"));
+    }
+
+    #[test]
+    fn an_old_record_with_drops_still_verifies() {
+        let mut value = serde_json::to_value(record("measured")).unwrap();
+        value["metrics"]["004-averages"]["extract"]["drops"] = serde_json::json!(3);
+        let path = write("old-drops", &serde_json::to_string(&value).unwrap());
+        verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    #[test]
+    fn counters_are_recomputed_from_the_raw_windows() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"10\"}}
+{\"t\":1.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"play\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"20\"}}
+{\"t\":2.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"pause\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":3.0,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"10\"}}
+{\"t\":3.1,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"20\"}}
+";
+        let events =
+            crate::events::parse_jsonl(text, std::path::Path::new("counters.jsonl")).unwrap();
+        let mut record = record("measured");
+        record.config.interaction_warmups = 0;
+        for (key, p50, p95) in [
+            ("tap.longestGap", 10.0, 20.0),
+            ("scrub.longestGap", 10.0, 20.0),
+        ] {
+            let mut stat = stat();
+            stat.n = 2;
+            stat.p50 = p50;
+            stat.p95 = p95;
+            stat.min = p50;
+            stat.max = p95;
+            record.interactions.insert(key.to_string(), stat);
+        }
+        let counter = crate::result::CounterBlock { n: 2, over: 1 };
+        record.counters.insert(
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
+            counter.clone(),
+        );
+        record
+            .counters
+            .insert(crate::result::SCRUB_FRAMES_OVER_BUDGET.to_string(), counter);
+        super::check_counters(&record, Some(&events)).unwrap();
+
+        record
+            .counters
+            .get_mut(crate::result::TAP_FRAMES_OVER_BUDGET)
+            .unwrap()
+            .over = 0;
+        let error = super::check_counters(&record, Some(&events)).unwrap_err();
+        assert!(error.contains("raw telemetry"), "{error}");
+    }
+
+    #[test]
+    fn an_old_record_without_counters_verifies() {
+        let path = write(
+            "old-no-counters",
+            &serde_json::to_string(&record("measured")).unwrap(),
+        );
+        verify(&path, None, None, "abc1234", false).unwrap();
+
+        let raw = std::env::temp_dir().join(format!(
+            "telemetrybench-verify-old-raw-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&raw).unwrap();
+        std::fs::write(
+            raw.join("telemetry.jsonl"),
+            "{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"20\"}}\n",
+        )
+        .unwrap();
+        verify_with_telemetry(&path, None, None, "abc1234", false, Some(&raw)).unwrap();
     }
 }

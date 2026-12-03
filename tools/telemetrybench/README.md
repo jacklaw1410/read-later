@@ -13,7 +13,7 @@ telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
                        [--mode gate|record] [--markdown <file>] [--latest-out <file>]
                        [--result-out <file>] [--force] [--override-key <key>]
 telemetrybench verify  --result <json> [--latest <json>] [--override <json>]
-                       --head-sha <sha> [--allow-accept]
+                       [--interactions <dir>] --head-sha <sha> [--allow-accept]
 telemetrybench accept  --result <json> --accepted-by <login> --reason <text>
                        --run <url> --out <file>
 telemetrybench override --result <json> --run-id <id> --run-url <url>
@@ -54,7 +54,8 @@ explicitly named source has no telemetry, and when a build has no commit.
 - `total` is derived from `extract + plan + sha256 + save + seed`; no probe
   `total` field is read. `library`, `record` and `read` are not summed.
 - Interaction statistics are computed once from the measured rows. `play`,
-  `pause`, `scrub`, `lookup.hit` and `lookup.miss` carry the driver's `ms`.
+  `pause`, `scrub`, `speed.apply`, `lookup.hit` and `lookup.miss` carry the
+  driver's `ms`.
   The frame cross-checks (`tap.*`, `scrub.longestGap`) and the paired card
   metrics (`lookup.present`, `lookup.resume`) are derived from event stamps.
 - Measured tap windows are paired with their measured play/pause row, so the
@@ -62,6 +63,18 @@ explicitly named source has no telemetry, and when a build has no commit.
   cross-checked against the shipped `tap.*`, `lookup.start` and card events;
   the tolerance is 1 ms for play/pause and 50 ms or 75% for lookup, whichever
   is larger. A disagreement marks that row `unstable`.
+- `counters` records each measured frame window and the frames inside it whose
+  gap is strictly greater than 16.68 ms, one 60 Hz frame period. `n` is the
+  measured window count and `over` is the total over-budget frames, so three
+  late frames in one window count three. Taps use the same pairing as
+  `tap.tapToState`, so warm-ups and the resume tap are excluded; scrub, speed
+  and playback windows are counted after the warm-ups. All four counters are
+  reference rows: their window count and run-to-run spread are too small for a
+  relative limit to decide a pass.
+- Frame windows carry `gapsMs`, the ordered adjacent-frame gaps in
+  milliseconds. Taps, scrubs, speed changes and sustained playback also carry
+  `framesToState` when a state change exists. Telemetry without these fields
+  still parses and falls back to `longestGapMs`.
 - `launch.first_frame` is `launch.first_frame.t - launch.process_start.t`, with
   the first `launch_warmups` launches dropped.
 - Every statistic is in milliseconds. Telemetry `t` is seconds and is converted
@@ -87,13 +100,15 @@ explicitly named source has no telemetry, and when a build has no commit.
               "nodes": 1830, "sentences": 400, "wpb": 50.3,
               "extract": {"unit": "ms", "n": 20, "p50": 53.0, "p95": 61.2,
                           "min": 50.1, "max": 70.4, "mad_p50": 0.0,
-                          "drops": 0, "unstable": false},
+                          "unstable": false},
               "total": {"unit": "ms", "n": 20, "p50": 95.8, "p95": 108.0,
                         "min": 92.0, "max": 120.0}},
               "all": {"extract": {"unit": "ms", "n": 4, "p50": 52.4, "p95": 66.1,
                                   "min": 40.0, "max": 108.1, "mad_p50": 0.0,
-                                  "drops": 0, "unstable": false}}},
+                                  "unstable": false}}},
   "interactions": {"lookup.present": {"unit": "ms", "n": 40, "p50": 39.0, "p95": 44.0}},
+  "counters": {"tap.framesOverBudget": {"n": 20, "over": 3},
+               "scrub.framesOverBudget": {"n": 20, "over": 0}},
   "launch": {"first_frame": {"unit": "ms", "n": 10, "p50": 371.2, "p95": 435.9}},
   "baseline": {},
   "history": [{"commit": "abc1234", "scope": "stage", "article": "005-great-work",
@@ -118,7 +133,8 @@ Fingerprints:
   full record, so separate jobs can share a baseline.
 - `events` covers the observed event names and their field keys, minus
   `app.hide`, `app.return`, `audio.interruption`, `marker.request`,
-  `frame.second`, `frame.tap_window`, `frame.scrub_window`, `speech.heartbeat`
+  `frame.second`, `frame.tap_window`, `frame.scrub_window`,
+  `frame.speed_window`, `frame.playback_window`, `speech.heartbeat`
   and `speech.word`. A record that reads only one source therefore has its own
   event fingerprint; run `result` once with all three sources when one record
   must gate all suites. A split stage/app workflow needs a combine step that
@@ -190,14 +206,14 @@ Owner setup, the lifecycle rule and the seeding runs are in
 ## Statistics
 
 - Nearest-rank percentiles: p95 is the value at `ceil(0.95 * n) - 1`.
-- Median, never mean.
-- Drop a sample only when it is more than `3 * median`; report `drops`.
-- More than two drops is `unstable`.
+- Median, never mean. Every finite measured sample is kept, so `max` is the
+  true maximum and `n` is the measured count.
 - `MAD / p50 > 0.5` is `unstable`; over `0.25` warns. `result` relaxes the MAD
   part below a 1 ms p50, where it measures timer quantisation; the threshold
   floor still gates those series.
-- `n` is the kept count. `insufficient` counts `n + drops`, so two outliers in
-  twenty measured samples are not mistaken for a short run.
+- A frame cross-check disagreement is also `unstable`.
+- `insufficient` counts every measured sample in `n`. Nothing is trimmed, so a
+  slow tail cannot make a short run look full.
 
 ## compare
 
@@ -211,13 +227,18 @@ Only the gate set can fail a run:
 
 - the eight stage arm aggregates under the reserved article `all` (`extract`,
   `plan`, `invariant`, `sha256`, `save`, `seed`, `library`, `total`);
-- `lookup.resolveHit` and `lookup.resolveMiss` p50;
+- `lookup.present` p50, the visible card mark that covers both lookup outcomes;
 - `first_frame` p50.
 
 Every other row is reference: it still warns above 10% of its baseline, but it
 cannot fail the run. That includes every per-article stage row, `record`,
-`lookup.present`, `lookup.resume`, the taps, the scrubs and every p95 row.
-`read` has no row: it proves the probe drives the shipped path.
+`lookup.resolveHit`, `lookup.resolveMiss`, `lookup.resume`, the taps, the scrubs
+and every p95 row. `read` has no row: it proves the probe drives the shipped
+path.
+
+The tap frames-over-budget counter is reference until the baseline carries one;
+then it gates at `max(baseline.over * 1.5, baseline.over + 3)`. The scrub
+counter stays reference. Markdown shows both as `over / n`.
 
 Comparison has three tiers:
 
@@ -239,7 +260,7 @@ Comparison has three tiers:
 | `bootstrap` | no baseline was found | 0 | 0 |
 | `regression` | a gated row is over its limit | 1 | 0 |
 | `rebaseline` | no gating series overlapped the baseline | 1 | 0 |
-| `unstable` | a gate row has > 2 drops, MAD ratio over 0.5, or a cross-check disagreement | 1 | 1 |
+| `unstable` | a gate row has MAD ratio over 0.5, or a frame cross-check disagreement | 1 | 1 |
 | `insufficient` | fewer measured samples than the configured count | 1 | 1 |
 | `accepted` | a matching accepted record suppressed a regression/rebaseline | 0 | 0 |
 
@@ -303,8 +324,12 @@ expiring `records/` prefix.
 Checks the size cap (1 MiB) on both `--result` and `--latest`, schema, exact
 top-level keys, a real runner image, `head_sha`, status, known arms and
 interaction/launch kinds, ordered numeric ranges, fingerprint shape, the
-required declared sets, metrics against `config.corpus`, frame status and the
-baseline/history ranges. `--allow-accept` accepts only a `regression` or
+required declared sets, metrics against `config.corpus`, frame status, the
+frames-over-budget counters and the baseline/history ranges. When
+`--interactions <dir>` is given, `verify` recomputes both counters from the raw
+`telemetry.jsonl` and rejects a window or over-budget count that drifts. A
+record without `counters`, or an old record that still carries `drops`, still
+verifies. `--allow-accept` accepts only a `regression` or
 `rebaseline` record; a passing record is rejected. When `--latest` names an
 `override` sidecar, `--override` must provide it; `verify` checks the schema,
 the head SHA and the key.

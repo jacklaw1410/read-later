@@ -96,6 +96,40 @@ enum DebugBenchmark {
                     "speech.speaking", telemetry: telemetry, after: since, timeout: 2)
             }
 
+            // Steady playback carries no interaction of its own, so the run
+            // measures one fixed interval of frames while the voice speaks.
+            let playbackSince = lastT(telemetry)
+            DebugFrameMonitor.shared.notePlaybackWindow()
+            let playbackFrame = await waitForEvent(
+                TelemetryName.framePlaybackWindow, telemetry: telemetry, after: playbackSince,
+                timeout: 3)
+            if !playbackFrame {
+                await finishRun(telemetry, fields: ["reason": "playback"], failed: true)
+                return
+            }
+
+            // One scripted speed change while playing. The handler is timed
+            // directly; the window shows the frames around the new rate.
+            let speedSince = lastT(telemetry)
+            // Both values are on the product ladder, and every iteration
+            // changes the rate, so the handler never no-ops.
+            let speed: Float = index.isMultiple(of: 2) ? 1.3 : 0.7
+            let speedStart = ProcessInfo.processInfo.systemUptime
+            session.setSpeed(speed)
+            let speedMs = (ProcessInfo.processInfo.systemUptime - speedStart) * 1000
+            let speedFrame = await waitForEvent(
+                TelemetryName.frameSpeedWindow, telemetry: telemetry, after: speedSince,
+                timeout: frameTimeout)
+            var speedFields = prefix
+            speedFields["kind"] = "speed.apply"
+            speedFields["ms"] = String(format: "%.3f", speedMs)
+            speedFields["outcome"] = "ok"
+            speedFields["frame"] = speedFrame ? "present" : "missing"
+            telemetry.record(TelemetryName.benchmarkInteraction, fields: speedFields)
+            // The new rate restarts the utterance; let that settle so the
+            // pause tap below sees its own state change, not the restart.
+            try? await Task.sleep(nanoseconds: 200_000_000)
+
             let pauseSince = lastT(telemetry)
             await measure(
                 "pause", prefix: prefix, telemetry: telemetry,

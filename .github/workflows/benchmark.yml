@@ -349,6 +349,12 @@ jobs:
             --result-out artifacts/bench/result.json
             --latest-out artifacts/bench/next-latest.json
           )
+          # A judge built from an older base commit does not know --summary.
+          # Probe its help so the rollout stays compatible with the old judge.
+          JUDGE_HELP="$("$JUDGE" --help 2>/dev/null || true)"
+          case "$JUDGE_HELP" in
+            *--summary*) ARGS+=(--summary artifacts/bench/summary.md) ;;
+          esac
           if [ -f artifacts/bench/latest.json ]; then
             ARGS+=(--baseline artifacts/bench/latest.json)
           fi
@@ -361,59 +367,12 @@ jobs:
         run: |
           set -euo pipefail
           {
-            if [ -f artifacts/bench/table.md ]; then
-              STATUS="unknown"
-              if [ -f artifacts/bench/result.json ]; then
-                STATUS="$(jq -r '.status' artifacts/bench/result.json)"
-              fi
-              if [ "$STATUS" = "bootstrap" ] &&
-                 [ -f artifacts/bench/current.json ]; then
-                # No baseline: show the measurements instead of an empty
-                # bootstrap row. The next main run records the baseline.
-                echo "### benchmark · stage (bootstrap, current only)"
-                echo
-                echo "| Scope | Metric | Stat | Current |"
-                echo "|---|---|---:|---:|"
-                jq -r '.metrics
-                  | to_entries[]
-                  | .key as $article
-                  | .value
-                  | to_entries[]
-                  | select((.value | type) == "object" and (.value | has("p50")))
-                  | .key as $arm
-                  | "| \($article) | \($arm) | p50 | \(.value.p50) ms |",
-                    "| \($article) | \($arm) | p95 | \(.value.p95) ms |"' \
-                  artifacts/bench/current.json
-                echo
-                echo "### benchmark · app (bootstrap, current only)"
-                echo
-                echo "| Scope | Metric | Stat | Current |"
-                echo "|---|---|---:|---:|"
-                jq -r '.interactions
-                  | to_entries[]
-                  | "| interactions | \(.key) | p50 | \(.value.p50) ms |",
-                    "| interactions | \(.key) | p95 | \(.value.p95) ms |"' \
-                  artifacts/bench/current.json
-                jq -r '.launch
-                  | to_entries[]
-                  | "| launch | \(.key) | p50 | \(.value.p50) ms |",
-                    "| launch | \(.key) | p95 | \(.value.p95) ms |"' \
-                  artifacts/bench/current.json
-              else
-                echo "### benchmark · stage"
-                echo
-                head -n 2 artifacts/bench/table.md
-                tail -n +3 artifacts/bench/table.md |
-                  awk -F'|' 'NF > 2 && $2 !~ /interactions/ && $2 !~ /launch/'
-                echo
-                echo "### benchmark · app"
-                echo
-                head -n 2 artifacts/bench/table.md
-                tail -n +3 artifacts/bench/table.md |
-                  awk -F'|' 'NF > 2 && ($2 ~ /interactions/ || $2 ~ /launch/)'
-              fi
+            if [ -f artifacts/bench/summary.md ]; then
+              cat artifacts/bench/summary.md
+            elif [ -f artifacts/bench/table.md ]; then
+              echo "### benchmark"
               echo
-              sed -n '/^\*\*Status/,$p' artifacts/bench/table.md
+              cat artifacts/bench/table.md
             else
               echo "### benchmark"
               echo
