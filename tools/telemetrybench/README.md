@@ -11,16 +11,19 @@ telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]
 telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
                        [--mode gate|record] [--markdown <file>] [--latest-out <file>]
-                       [--result-out <file>]
-telemetrybench verify  --result <json> [--latest <json>] --head-sha <sha> [--allow-accept]
+                       [--result-out <file>] [--force] [--override-key <key>]
+telemetrybench verify  --result <json> [--latest <json>] [--override <json>]
+                       --head-sha <sha> [--allow-accept]
 telemetrybench accept  --result <json> --accepted-by <login> --reason <text>
                        --run <url> --out <file>
+telemetrybench override --result <json> --run-id <id> --run-url <url>
+                       --reason <text> --actor <login> --out <file>
 telemetrybench schema  [--out <file>]
 ```
 
-`run` is macOS-only. `result`, `compare`, `verify`, `accept` and `schema` build
-and test on Linux, so parsing and judging stay portable. `run` owns
-`open -n -W`, the timeout and the kill; never put process launch in YAML.
+`run` is macOS-only. `result`, `compare`, `verify`, `accept`, `override` and
+`schema` build and test on Linux, so parsing and judging stay portable. `run`
+owns `open -n -W`, the timeout and the kill; never put process launch in YAML.
 
 ## run
 
@@ -86,7 +89,10 @@ explicitly named source has no telemetry, and when a build has no commit.
                           "min": 50.1, "max": 70.4, "mad_p50": 0.0,
                           "drops": 0, "unstable": false},
               "total": {"unit": "ms", "n": 20, "p50": 95.8, "p95": 108.0,
-                        "min": 92.0, "max": 120.0}}},
+                        "min": 92.0, "max": 120.0}},
+              "all": {"extract": {"unit": "ms", "n": 4, "p50": 52.4, "p95": 66.1,
+                                  "min": 40.0, "max": 108.1, "mad_p50": 0.0,
+                                  "drops": 0, "unstable": false}}},
   "interactions": {"lookup.present": {"unit": "ms", "n": 40, "p50": 39.0, "p95": 44.0}},
   "launch": {"first_frame": {"unit": "ms", "n": 10, "p50": 371.2, "p95": 435.9}},
   "baseline": {},
@@ -160,6 +166,13 @@ freshest pointer, verifies both files, writes `records/main/<sha>.json` without
 overwriting an existing record, and publishes `latest.json` last. It runs in the
 `benchmark-write` environment.
 
+The same workflow has a dispatch-only `force-record` path for an owner. It
+records one existing successful run for a reviewed head that is an ancestor of
+`main`, requires a non-empty reason and `force: true`, re-judges with
+`compare --mode record --force`, and writes `records/overrides/<sha>.json`. The
+pointer names that sidecar in `override` and is still written last. A pull
+request cannot dispatch it or read the R2 token.
+
 `.github/workflows/benchmark-accept.yml` runs on an issue comment starting with
 `/benchmark accept`. It checks out `main`, never the pull request, resolves the
 current head SHA with `gh pr view`, finds the newest completed `benchmark` run
@@ -194,7 +207,16 @@ fail  = current > limit
 warn  = not fail and current > baseline * 1.10
 ```
 
-Stage p50 and every interaction/launch row gate. Stage p95 is warning-only.
+Only the gate set can fail a run:
+
+- the eight stage arm aggregates under the reserved article `all` (`extract`,
+  `plan`, `invariant`, `sha256`, `save`, `seed`, `library`, `total`);
+- `lookup.resolveHit` and `lookup.resolveMiss` p50;
+- `first_frame` p50.
+
+Every other row is reference: it still warns above 10% of its baseline, but it
+cannot fail the run. That includes every per-article stage row, `record`,
+`lookup.present`, `lookup.resume`, the taps, the scrubs and every p95 row.
 `read` has no row: it proves the probe drives the shipped path.
 
 Comparison has three tiers:
@@ -217,19 +239,18 @@ Comparison has three tiers:
 | `bootstrap` | no baseline was found | 0 | 0 |
 | `regression` | a gated row is over its limit | 1 | 0 |
 | `rebaseline` | no gating series overlapped the baseline | 1 | 0 |
-| `unstable` | > 2 drops, MAD ratio over 0.5, or a cross-check disagreement | 1 | 1 |
+| `unstable` | a gate row has > 2 drops, MAD ratio over 0.5, or a cross-check disagreement | 1 | 1 |
 | `insufficient` | fewer measured samples than the configured count | 1 | 1 |
 | `accepted` | a matching accepted record suppressed a regression/rebaseline | 0 | 0 |
 
 `bootstrap` is not an error: main records the first baseline from it. In record
 mode, `regression` and `rebaseline` still write the new numbers, so main moves
 forward. `unstable` and `insufficient` write nothing and leave the old
-`latest.json` untouched.
+`latest.json` untouched, unless a forced dispatch passes `--force`.
 
 The Markdown table is written before the process exits, including on failure.
 
 ## Baseline and accept
-
 `latest.json` carries `metrics`, `interactions`, `launch`, `config`, `runner`,
 `fingerprints`, `frames`, `baseline` and up to ten `history` rows per series.
 A history row is `{commit, scope, article, arm, p50, p95}`; a rerun of one
@@ -260,13 +281,20 @@ The accept job re-judges the artefact against the pointer that exists at
 acceptance time, with the tool from `main`. A stale verdict, or a pointer that
 moved while the acceptance ran, cannot mint a waiver.
 
+A forced move adds an override sidecar with `schema`, `head_sha`, `run_id`,
+`run_url`, `reason`, `actor`, `recorded_at` and the re-judged `status`. The
+pointer names it in `override`, and `verify` refuses a pointer whose sidecar is
+missing or names another head. The sidecar is first-wins, the main record is
+never overwritten, and the pointer is still written last.
+
 ## schema
 
 `telemetrybench schema [--out <file>]` prints the published document: the schema
 and suite names, every stage arm including the derived `total`, the interaction
 driver and derived series, the launch series, the corpus, the event-name pattern,
-the environment allowlist, and the acceptance shape. It is generated from the
-same constants that `result`, `compare` and `verify` use, so it cannot drift.
+the environment allowlist, and the acceptance and override shapes. It is
+generated from the same constants that `result`, `compare`, `force` and `verify`
+use, so it cannot drift.
 `benchmark-baseline.yml` publishes it to `benchmarks/v1/schema.json`, outside the
 expiring `records/` prefix.
 
@@ -277,7 +305,9 @@ top-level keys, a real runner image, `head_sha`, status, known arms and
 interaction/launch kinds, ordered numeric ranges, fingerprint shape, the
 required declared sets, metrics against `config.corpus`, frame status and the
 baseline/history ranges. `--allow-accept` accepts only a `regression` or
-`rebaseline` record; a passing record is rejected.
+`rebaseline` record; a passing record is rejected. When `--latest` names an
+`override` sidecar, `--override` must provide it; `verify` checks the schema,
+the head SHA and the key.
 
 ## Tests
 

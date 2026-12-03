@@ -10,7 +10,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::result::{INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS, SUITE};
+use crate::result::{
+    AGGREGATE, ArticleMetrics, INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS, SUITE,
+    aggregate_metrics,
+};
 
 /// A record is a few KB. The cap leaves room for a long history and no more.
 pub const MAX_BYTES: u64 = 1_048_576;
@@ -33,7 +36,7 @@ pub const DERIVED_INTERACTIONS: [&str; 13] = [
     "step.block",
 ];
 
-const TOP_LEVEL: [&str; 16] = [
+const TOP_LEVEL: [&str; 17] = [
     "schema",
     "suite",
     "head_sha",
@@ -48,11 +51,12 @@ const TOP_LEVEL: [&str; 16] = [
     "baseline",
     "history",
     "status",
+    "override",
     "sets",
     "frames",
 ];
 
-const STATUSES: [&str; 9] = [
+pub const STATUSES: [&str; 9] = [
     "measured",
     "pass",
     "warn",
@@ -67,6 +71,7 @@ const STATUSES: [&str; 9] = [
 pub fn verify(
     result_path: &Path,
     latest_path: Option<&Path>,
+    override_path: Option<&Path>,
     head_sha: &str,
     allow_accept: bool,
 ) -> Result<(), String> {
@@ -113,6 +118,28 @@ pub fn verify(
                 ));
             }
             check_baseline(&baseline)?;
+            match baseline.override_key.as_deref() {
+                Some(key) => {
+                    let path = override_path.ok_or_else(|| {
+                        format!(
+                            "{} names override {key}, but no --override file was provided",
+                            latest.display()
+                        )
+                    })?;
+                    crate::force::Override::load(path)?.check(
+                        &baseline.head_sha,
+                        key,
+                        &baseline.status,
+                    )?;
+                }
+                None if override_path.is_some() => {
+                    return Err(format!(
+                        "{} is not marked as forced; unexpected --override",
+                        latest.display()
+                    ));
+                }
+                None => {}
+            }
         }
     }
 
@@ -168,9 +195,10 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
         return Err("runner image is empty".to_string());
     }
     if !record.metrics.is_empty() && !record.config.corpus.is_empty() {
-        let expected: BTreeSet<&str> = record.config.corpus.iter().map(String::as_str).collect();
+        let corpus: BTreeSet<&str> = record.config.corpus.iter().map(String::as_str).collect();
         let actual: BTreeSet<&str> = record.metrics.keys().map(String::as_str).collect();
-        if expected != actual {
+        let extra: Vec<&str> = actual.difference(&corpus).copied().collect();
+        if !corpus.is_subset(&actual) || extra.iter().any(|key| *key != AGGREGATE) {
             return Err("metrics do not match config.corpus".to_string());
         }
     }
@@ -195,10 +223,11 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
             }
             check_stat(stat, &format!("{article}/{arm}"))?;
         }
-        if entry.bytes == 0 && entry.words == 0 {
+        if entry.bytes == 0 && entry.words == 0 && article != AGGREGATE {
             return Err(format!("{article} has no size fields"));
         }
     }
+    check_aggregate(record)?;
 
     let known_interactions: BTreeSet<&str> = INTERACTION_KINDS
         .iter()
@@ -223,6 +252,57 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
     check_frames(record)?;
     check_baseline(record)?;
     Ok(())
+}
+
+fn check_aggregate(record: &Record) -> Result<(), String> {
+    let Some(stored) = record.metrics.get(AGGREGATE) else {
+        return Ok(());
+    };
+    let articles: Vec<&ArticleMetrics> = record
+        .metrics
+        .iter()
+        .filter(|(article, _)| article.as_str() != AGGREGATE)
+        .map(|(_, entry)| entry)
+        .collect();
+    if articles.is_empty() {
+        return Err("aggregate article has no corpus articles".to_string());
+    }
+    let expected = aggregate_metrics(articles);
+    for (arm, want) in &expected.arms {
+        let Some(got) = stored.arms.get(arm) else {
+            return Err(format!("{AGGREGATE} is missing the {arm} arm"));
+        };
+        if got.n != want.n {
+            return Err(format!("{AGGREGATE}/{arm} has the wrong sample count"));
+        }
+        for (field, got, want) in [
+            ("p50", got.p50, want.p50),
+            ("p95", got.p95, want.p95),
+            ("min", got.min, want.min),
+            ("max", got.max, want.max),
+        ] {
+            if !close(got, want) {
+                return Err(format!(
+                    "{AGGREGATE}/{arm} {field} does not match the corpus aggregate"
+                ));
+            }
+        }
+    }
+    for arm in stored.arms.keys() {
+        if !expected.arms.contains_key(arm) {
+            return Err(format!("{AGGREGATE} has an unknown aggregate arm {arm}"));
+        }
+    }
+    if stored.bytes != 0 || stored.words != 0 {
+        return Err(format!("{AGGREGATE} must not carry size fields"));
+    }
+    Ok(())
+}
+
+/// Relative tolerance for a recomputed aggregate. A serialised f64 keeps every
+/// significant bit, so this only forgives formatting, not a real mismatch.
+fn close(left: f64, right: f64) -> bool {
+    (left - right).abs() <= 1e-9 * left.abs().max(right.abs()).max(1.0)
 }
 
 fn check_sets(record: &Record) -> Result<(), String> {
@@ -404,7 +484,7 @@ fn check_fingerprints(value: &str, label: &str) -> Result<(), String> {
 mod tests {
     use super::{MAX_BYTES, verify};
     use crate::result::{
-        ArticleMetrics, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA, SUITE,
+        AGGREGATE, ArticleMetrics, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA, SUITE,
     };
     use crate::stats::StatBlock;
     use std::collections::BTreeMap;
@@ -467,6 +547,7 @@ mod tests {
             baseline: BTreeMap::new(),
             history: Vec::new(),
             status: status.to_string(),
+            override_key: None,
             frames: "unknown".to_string(),
             sets: crate::result::Sets {
                 arms: super::STAGE_ARMS
@@ -494,7 +575,86 @@ mod tests {
     #[test]
     fn a_valid_record_passes() {
         let path = write("valid", &serde_json::to_string(&record("pass")).unwrap());
-        verify(&path, None, "abc1234", false).unwrap();
+        verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    fn record_with_aggregate() -> Record {
+        let mut record = record("pass");
+        let articles: Vec<&ArticleMetrics> = record.metrics.values().collect();
+        record.metrics.insert(
+            AGGREGATE.to_string(),
+            crate::result::aggregate_metrics(articles),
+        );
+        record
+    }
+
+    #[test]
+    fn a_record_with_the_derived_aggregate_passes() {
+        let path = write(
+            "aggregate",
+            &serde_json::to_string(&record_with_aggregate()).unwrap(),
+        );
+        verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    #[test]
+    fn a_drifted_aggregate_is_rejected() {
+        let mut record = record_with_aggregate();
+        let stat = record
+            .metrics
+            .get_mut(AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap();
+        for value in [&mut stat.p50, &mut stat.p95, &mut stat.min, &mut stat.max] {
+            *value *= 1.01;
+        }
+        let path = write("aggregate-drift", &serde_json::to_string(&record).unwrap());
+        let error = verify(&path, None, None, "abc1234", false).unwrap_err();
+        assert!(error.contains("all/extract p50"), "{error}");
+    }
+
+    #[test]
+    fn a_rounding_sized_aggregate_difference_passes() {
+        let mut record = record_with_aggregate();
+        let stat = record
+            .metrics
+            .get_mut(AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap();
+        for value in [&mut stat.p50, &mut stat.p95, &mut stat.min, &mut stat.max] {
+            *value += 5e-10;
+        }
+        let path = write(
+            "aggregate-rounding",
+            &serde_json::to_string(&record).unwrap(),
+        );
+        verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_aggregate_arm_is_rejected() {
+        let mut record = record_with_aggregate();
+        record
+            .metrics
+            .get_mut(AGGREGATE)
+            .unwrap()
+            .arms
+            .insert("invented".to_string(), stat());
+        let path = write("aggregate-arm", &serde_json::to_string(&record).unwrap());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
+    }
+
+    #[test]
+    fn a_stray_metrics_key_is_rejected() {
+        let mut record = record("pass");
+        let extra = record.metrics["004-averages"].clone();
+        record.metrics.insert("005-other".to_string(), extra);
+        let path = write("stray", &serde_json::to_string(&record).unwrap());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
@@ -502,19 +662,19 @@ mod tests {
         let mut value = serde_json::to_value(record("pass")).unwrap();
         value.as_object_mut().unwrap().remove("sets");
         let path = write("nosets", &serde_json::to_string(&value).unwrap());
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
     fn a_malformed_record_is_rejected() {
         let path = write("malformed", "{ not json");
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
     fn a_mismatched_head_sha_is_rejected() {
         let path = write("sha", &serde_json::to_string(&record("pass")).unwrap());
-        assert!(verify(&path, None, "def5678", false).is_err());
+        assert!(verify(&path, None, None, "def5678", false).is_err());
     }
 
     #[test]
@@ -522,7 +682,7 @@ mod tests {
         let mut value = serde_json::to_value(record("pass")).unwrap();
         value["metrics"]["004-averages"]["invented"] = serde_json::to_value(stat()).unwrap();
         let path = write("arm", &serde_json::to_string(&value).unwrap());
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
@@ -530,13 +690,13 @@ mod tests {
         let mut value = serde_json::to_value(record("pass")).unwrap();
         value["sets"]["events"] = serde_json::json!(["Bad-Name"]);
         let path = write("event", &serde_json::to_string(&value).unwrap());
-        assert!(verify(&path, None, "abc1234", false).is_err());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
     fn an_oversized_record_is_rejected() {
         let path = write("large", &"x".repeat(MAX_BYTES as usize + 1));
-        let error = verify(&path, None, "abc1234", false).unwrap_err();
+        let error = verify(&path, None, None, "abc1234", false).unwrap_err();
         assert!(error.contains("maximum"));
     }
 
@@ -546,7 +706,7 @@ mod tests {
             "allow-pass",
             &serde_json::to_string(&record("pass")).unwrap(),
         );
-        assert!(verify(&path, None, "abc1234", true).is_err());
+        assert!(verify(&path, None, None, "abc1234", true).is_err());
     }
 
     #[test]
@@ -555,6 +715,84 @@ mod tests {
             "allow-regression",
             &serde_json::to_string(&record("regression")).unwrap(),
         );
-        verify(&path, None, "abc1234", true).unwrap();
+        verify(&path, None, None, "abc1234", true).unwrap();
+    }
+
+    #[test]
+    fn a_forced_pointer_needs_its_sidecar() {
+        let mut latest = record("unstable");
+        latest.override_key = Some("benchmarks/v1/records/overrides/abc1234.json".to_string());
+        let latest = write("forced-latest", &serde_json::to_string(&latest).unwrap());
+        let result = write(
+            "forced-result",
+            &serde_json::to_string(&record("unstable")).unwrap(),
+        );
+
+        let error = verify(&result, Some(&latest), None, "abc1234", false).unwrap_err();
+        assert!(error.contains("no --override"));
+
+        let sidecar = crate::force::build_at(
+            &record("unstable"),
+            1,
+            "https://example.test/run/1",
+            "runner image changed",
+            "owner",
+            "2026-01-01T00:00:00Z",
+        )
+        .unwrap();
+        let sidecar_path = std::env::temp_dir().join(format!(
+            "telemetrybench-verify-forced-sidecar-{}.json",
+            std::process::id()
+        ));
+        sidecar.write(&sidecar_path).unwrap();
+        verify(
+            &result,
+            Some(&latest),
+            Some(&sidecar_path),
+            "abc1234",
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_forced_pointer_rejects_a_sidecar_for_another_head() {
+        let mut latest = record("unstable");
+        latest.override_key = Some("benchmarks/v1/records/overrides/abc1234.json".to_string());
+        let latest = write(
+            "forced-mismatch-latest",
+            &serde_json::to_string(&latest).unwrap(),
+        );
+        let result = write(
+            "forced-mismatch-result",
+            &serde_json::to_string(&record("unstable")).unwrap(),
+        );
+
+        let sidecar = crate::force::build_at(
+            &record("unstable"),
+            1,
+            "https://example.test/run/1",
+            "runner image changed",
+            "owner",
+            "2026-01-01T00:00:00Z",
+        )
+        .unwrap();
+        let mut value = serde_json::to_value(sidecar).unwrap();
+        value["head_sha"] = serde_json::json!("def5678");
+        let sidecar_path = std::env::temp_dir().join(format!(
+            "telemetrybench-verify-forced-mismatch-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&sidecar_path, serde_json::to_string(&value).unwrap()).unwrap();
+
+        let error = verify(
+            &result,
+            Some(&latest),
+            Some(&sidecar_path),
+            "abc1234",
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("does not match"));
     }
 }
