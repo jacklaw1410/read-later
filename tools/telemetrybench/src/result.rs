@@ -51,12 +51,26 @@ pub const GATE_ARMS: [&str; 8] = [
 ];
 
 pub const TOTAL_COMPONENTS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
-pub const INTERACTION_KINDS: [&str; 5] = ["play", "pause", "scrub", "lookup.hit", "lookup.miss"];
+pub const INTERACTION_KINDS: [&str; 6] = [
+    "play",
+    "pause",
+    "scrub",
+    "speed.apply",
+    "lookup.hit",
+    "lookup.miss",
+];
 /// One 60 Hz frame period is 16.67 ms; a window is over budget above 16.68 ms.
 pub const FRAME_BUDGET_MS: f64 = 16.68;
 pub const TAP_FRAMES_OVER_BUDGET: &str = "tap.framesOverBudget";
 pub const SCRUB_FRAMES_OVER_BUDGET: &str = "scrub.framesOverBudget";
-pub const FRAME_COUNTERS: [&str; 2] = [TAP_FRAMES_OVER_BUDGET, SCRUB_FRAMES_OVER_BUDGET];
+pub const SPEED_FRAMES_OVER_BUDGET: &str = "speed.framesOverBudget";
+pub const PLAYBACK_FRAMES_OVER_BUDGET: &str = "playback.framesOverBudget";
+pub const FRAME_COUNTERS: [&str; 4] = [
+    TAP_FRAMES_OVER_BUDGET,
+    SCRUB_FRAMES_OVER_BUDGET,
+    SPEED_FRAMES_OVER_BUDGET,
+    PLAYBACK_FRAMES_OVER_BUDGET,
+];
 pub const CORPUS: [&str; 4] = [
     "027-hn",
     "095-sciencedaily",
@@ -66,7 +80,7 @@ pub const CORPUS: [&str; 4] = [
 
 /// Events that depend on window focus, audio route or debug probes. They are
 /// not part of the event fingerprint.
-pub const ENVIRONMENT_EVENTS: [&str; 9] = [
+pub const ENVIRONMENT_EVENTS: [&str; 11] = [
     "app.hide",
     "app.return",
     "audio.interruption",
@@ -74,6 +88,8 @@ pub const ENVIRONMENT_EVENTS: [&str; 9] = [
     "frame.second",
     "frame.tap_window",
     "frame.scrub_window",
+    "frame.speed_window",
+    "frame.playback_window",
     "speech.heartbeat",
     "speech.word",
 ];
@@ -826,10 +842,7 @@ fn interaction_metrics(events: &[Event], warmups: usize) -> Result<InteractionMe
     let mut out = BTreeMap::new();
     let mut counters = BTreeMap::new();
     for (kind, values) in &measured {
-        // The design names the speed-change handler `speed.apply`; the driver
-        // emits it as `kind=speed`.
-        let name = if kind == "speed" { "speed.apply" } else { kind };
-        out.insert(name.to_string(), relax_sub_ms(summarize(values)));
+        out.insert(kind.to_string(), relax_sub_ms(summarize(values)));
     }
 
     // The driver rows are the handler-to-state numbers for play, pause, scrub
@@ -855,7 +868,6 @@ fn interaction_metrics(events: &[Event], warmups: usize) -> Result<InteractionMe
     }
     let tap_gaps = measured_tap_values(events, "longestGapMs");
     if !tap_gaps.is_empty() {
-        counters.insert(TAP_FRAMES_OVER_BUDGET.to_string(), frame_counter(&tap_gaps));
         out.insert(
             "tap.longestGap".to_string(),
             relax_sub_ms(summarize(&tap_gaps)),
@@ -863,15 +875,12 @@ fn interaction_metrics(events: &[Event], warmups: usize) -> Result<InteractionMe
     }
     let scrub_gaps = measured_field(events, "frame.scrub_window", "longestGapMs", warmups);
     if !scrub_gaps.is_empty() {
-        counters.insert(
-            SCRUB_FRAMES_OVER_BUDGET.to_string(),
-            frame_counter(&scrub_gaps),
-        );
         out.insert(
             "scrub.longestGap".to_string(),
             relax_sub_ms(summarize(&scrub_gaps)),
         );
     }
+    counters.extend(frame_counters(events, warmups));
 
     // Every iteration presents two cards, one hit and one miss, so a warm-up
     // iteration contributes two pairs.
@@ -894,37 +903,83 @@ fn interaction_metrics(events: &[Event], warmups: usize) -> Result<InteractionMe
     Ok((out, counters))
 }
 
-/// Count measured windows whose longest gap exceeds one 60 Hz frame period.
-/// The values are the raw windows, before any summary trims or relaxes them.
+/// Count measured windows and the over-budget frames inside them. A window
+/// with three late frames contributes three, so several late frames in one
+/// window are no longer hidden by the worst gap. Old telemetry without
+/// `gapsMs` falls back to `longestGapMs` and contributes at most one.
 pub fn frame_counters(events: &[Event], warmups: usize) -> BTreeMap<String, CounterBlock> {
     let mut counters = BTreeMap::new();
-    let tap_gaps = measured_tap_values(events, "longestGapMs");
-    if !tap_gaps.is_empty() {
-        counters.insert(TAP_FRAMES_OVER_BUDGET.to_string(), frame_counter(&tap_gaps));
-    }
-    let scrub_gaps = measured_field(events, "frame.scrub_window", "longestGapMs", warmups);
-    if !scrub_gaps.is_empty() {
-        counters.insert(
-            SCRUB_FRAMES_OVER_BUDGET.to_string(),
-            frame_counter(&scrub_gaps),
-        );
+    for (key, windows) in [
+        (TAP_FRAMES_OVER_BUDGET, measured_tap_events(events)),
+        (
+            SCRUB_FRAMES_OVER_BUDGET,
+            measured_events(events, "frame.scrub_window", warmups),
+        ),
+        (
+            SPEED_FRAMES_OVER_BUDGET,
+            measured_events(events, "frame.speed_window", warmups),
+        ),
+        (
+            PLAYBACK_FRAMES_OVER_BUDGET,
+            measured_events(events, "frame.playback_window", warmups),
+        ),
+    ] {
+        if !windows.is_empty() {
+            counters.insert(key.to_string(), frame_counter(&windows));
+        }
     }
     counters
 }
 
-fn frame_counter(values: &[f64]) -> CounterBlock {
+fn frame_counter(windows: &[&Event]) -> CounterBlock {
     CounterBlock {
-        n: values.len(),
-        over: values
+        n: windows.len(),
+        over: windows
             .iter()
-            .filter(|value| **value > FRAME_BUDGET_MS)
-            .count(),
+            .map(|window| over_budget_frames(window))
+            .sum(),
     }
+}
+
+/// One over-budget frame is one adjacent gap above the 60 Hz budget. The
+/// ordered list is authoritative; old windows only reported their worst gap.
+fn over_budget_frames(window: &Event) -> usize {
+    if let Some(gaps) = window.text("gapsMs") {
+        return gaps
+            .split(',')
+            .filter(|gap| {
+                gap.trim()
+                    .parse::<f64>()
+                    .is_ok_and(|ms| ms > FRAME_BUDGET_MS)
+            })
+            .count();
+    }
+    usize::from(
+        window
+            .number("longestGapMs")
+            .is_some_and(|ms| ms > FRAME_BUDGET_MS),
+    )
+}
+
+/// Measured windows of one frame event, warm-ups excluded.
+fn measured_events<'a>(events: &'a [Event], name: &str, skip: usize) -> Vec<&'a Event> {
+    events
+        .iter()
+        .filter(|event| event.event == name)
+        .skip(skip)
+        .collect()
+}
+
+fn measured_tap_values(events: &[Event], key: &str) -> Vec<f64> {
+    measured_tap_events(events)
+        .into_iter()
+        .filter_map(|tap| tap.number(key))
+        .collect()
 }
 
 /// Pair each measured play/pause row with the tap window that precedes it. A
 /// resume tap has no row of its own, so it is not counted.
-fn measured_tap_values(events: &[Event], key: &str) -> Vec<f64> {
+fn measured_tap_events(events: &[Event]) -> Vec<&Event> {
     let mut taps: Vec<&Event> = events
         .iter()
         .filter(|event| event.event == "frame.tap_window")
@@ -954,9 +1009,7 @@ fn measured_tap_values(events: &[Event], key: &str) -> Vec<f64> {
         }
         if let Some(index) = best {
             used[index] = true;
-            if let Some(value) = taps[index].number(key) {
-                out.push(value);
-            }
+            out.push(taps[index]);
         }
         last_row = row.t;
     }
@@ -1315,6 +1368,43 @@ mod tests {
         assert_eq!((tap.n, tap.over), (2, 1));
         let scrub = &counters[super::SCRUB_FRAMES_OVER_BUDGET];
         assert_eq!((scrub.n, scrub.over), (2, 1));
+    }
+
+    #[test]
+    fn counts_every_over_budget_frame_in_a_window() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"40.00\",\"gapsMs\":\"10.00,30.00,40.00\"}}
+{\"t\":1.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"play\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"20.00\",\"gapsMs\":\"10.00,20.00\"}}
+{\"t\":2.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"pause\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":3.0,\"session\":\"S\",\"event\":\"frame.speed_window\",\"fields\":{\"longestGapMs\":\"50.00\",\"gapsMs\":\"10.00,50.00\"}}
+{\"t\":4.0,\"session\":\"S\",\"event\":\"frame.playback_window\",\"fields\":{\"longestGapMs\":\"30.00\",\"gapsMs\":\"10.00,20.00,30.00\"}}
+";
+        let events =
+            crate::events::parse_jsonl(text, std::path::Path::new("counters.jsonl")).unwrap();
+        let counters = super::frame_counters(&events, 0);
+        let tap = &counters[super::TAP_FRAMES_OVER_BUDGET];
+        assert_eq!((tap.n, tap.over), (2, 3));
+        let speed = &counters[super::SPEED_FRAMES_OVER_BUDGET];
+        assert_eq!((speed.n, speed.over), (1, 1));
+        let playback = &counters[super::PLAYBACK_FRAMES_OVER_BUDGET];
+        assert_eq!((playback.n, playback.over), (1, 2));
+    }
+
+    #[test]
+    fn a_speed_step_carries_a_handler_row_and_a_window() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"speed.apply\",\"ms\":\"1.2\",\"outcome\":\"ok\",\"frame\":\"present\"}}
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.speed_window\",\"fields\":{\"framesToState\":\"0\",\"longestGapMs\":\"20.00\",\"gapsMs\":\"10.00,20.00\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.playback_window\",\"fields\":{\"framesToState\":\"0\",\"longestGapMs\":\"30.00\",\"gapsMs\":\"10.00,30.00\"}}
+";
+        let events = crate::events::parse_jsonl(text, std::path::Path::new("speed.jsonl")).unwrap();
+        let (interactions, counters) = super::interaction_metrics(&events, 0).unwrap();
+        assert_eq!(interactions["speed.apply"].p50, 1.2);
+        let speed = &counters[super::SPEED_FRAMES_OVER_BUDGET];
+        assert_eq!((speed.n, speed.over), (1, 1));
+        let playback = &counters[super::PLAYBACK_FRAMES_OVER_BUDGET];
+        assert_eq!((playback.n, playback.over), (1, 1));
     }
 
     #[test]
