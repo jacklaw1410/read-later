@@ -6,10 +6,11 @@
 //! telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
 //!                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]
 //! telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
-//!                        --mode gate|record [--markdown <file>] [--latest-out <file>]
+//!                        --mode gate|record [--markdown <file>] [--summary <file>]
+//!                        [--latest-out <file>]
 //!                        [--result-out <file>] [--force] [--override-key <key>]
 //! telemetrybench verify  --result <json> [--latest <json>] [--override <json>]
-//!                        --head-sha <sha> [--allow-accept]
+//!                        [--interactions <dir>] --head-sha <sha> [--allow-accept]
 //! telemetrybench accept  --result <json> --accepted-by <login> --reason <text>
 //!                        --run <url> --out <file>
 //! telemetrybench override --result <json> --run-id <id> --run-url <url>
@@ -44,8 +45,9 @@ usage:
   telemetrybench result --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                      --runner-image <id> --head-sha <sha> [--json] [--out <file>]
   telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
-                     [--mode gate|record] [--markdown <file>] [--latest-out <file>]
-                     [--result-out <file>] [--force] [--override-key <key>]
+                     [--mode gate|record] [--markdown <file>] [--summary <file>]
+                     [--latest-out <file>] [--result-out <file>] [--force]
+                     [--override-key <key>]
   telemetrybench verify --result <json> [--latest <json>] [--override <json>]
                      --head-sha <sha> [--allow-accept]
   telemetrybench accept --result <json> --accepted-by <login> --reason <text>
@@ -262,6 +264,7 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
             "accepted",
             "mode",
             "markdown",
+            "summary",
             "latest-out",
             "result-out",
             "override-key",
@@ -309,6 +312,17 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
         print!("{table}");
     }
 
+    if let Some(path) = args.value("summary") {
+        let path = PathBuf::from(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        let summary = compare::summary_markdown(&outcome, mode, &current);
+        std::fs::write(&path, summary)
+            .map_err(|error| format!("write {}: {error}", path.display()))?;
+    }
+
     if let Some(path) = args.value("result-out") {
         let mut judged = current.clone();
         judged.status = outcome.record_status.as_str().to_string();
@@ -348,16 +362,32 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
 fn command_verify(raw: &[String]) -> Result<u8, String> {
     let args = Args::parse(raw)?;
     args.reject_unknown(
-        &["result", "latest", "override", "head-sha"],
+        &["result", "latest", "override", "head-sha", "interactions"],
         &["allow-accept"],
     )?;
-    verify::verify(
-        &PathBuf::from(args.required("result")?),
-        args.value("latest").map(PathBuf::from).as_deref(),
-        args.value("override").map(PathBuf::from).as_deref(),
-        args.required("head-sha")?,
-        args.flag("allow-accept"),
-    )?;
+    let result = PathBuf::from(args.required("result")?);
+    let latest = args.value("latest").map(PathBuf::from);
+    let override_path = args.value("override").map(PathBuf::from);
+    let head_sha = args.required("head-sha")?;
+    let allow_accept = args.flag("allow-accept");
+    if let Some(interactions) = args.value("interactions").map(PathBuf::from) {
+        verify::verify_with_telemetry(
+            &result,
+            latest.as_deref(),
+            override_path.as_deref(),
+            head_sha,
+            allow_accept,
+            Some(&interactions),
+        )?;
+    } else {
+        verify::verify(
+            &result,
+            latest.as_deref(),
+            override_path.as_deref(),
+            head_sha,
+            allow_accept,
+        )?;
+    }
     println!("verified");
     Ok(0)
 }

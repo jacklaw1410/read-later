@@ -52,6 +52,11 @@ pub const GATE_ARMS: [&str; 8] = [
 
 pub const TOTAL_COMPONENTS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
 pub const INTERACTION_KINDS: [&str; 5] = ["play", "pause", "scrub", "lookup.hit", "lookup.miss"];
+/// One 60 Hz frame period is 16.67 ms; a window is over budget above 16.68 ms.
+pub const FRAME_BUDGET_MS: f64 = 16.68;
+pub const TAP_FRAMES_OVER_BUDGET: &str = "tap.framesOverBudget";
+pub const SCRUB_FRAMES_OVER_BUDGET: &str = "scrub.framesOverBudget";
+pub const FRAME_COUNTERS: [&str; 2] = [TAP_FRAMES_OVER_BUDGET, SCRUB_FRAMES_OVER_BUDGET];
 pub const CORPUS: [&str; 4] = [
     "027-hn",
     "095-sciencedaily",
@@ -125,6 +130,13 @@ impl Default for Config {
     }
 }
 
+/// Measured windows and how many exceeded one 60 Hz frame period.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CounterBlock {
+    pub n: usize,
+    pub over: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct Fingerprints {
     pub suite: String,
@@ -188,6 +200,8 @@ pub struct Record {
     pub metrics: BTreeMap<String, ArticleMetrics>,
     #[serde(default)]
     pub interactions: BTreeMap<String, StatBlock>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counters: BTreeMap<String, CounterBlock>,
     #[serde(default)]
     pub launch: BTreeMap<String, StatBlock>,
     #[serde(default)]
@@ -345,6 +359,7 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
 
     // Interaction source: one Debug session.
     let mut interactions = BTreeMap::new();
+    let mut counters = BTreeMap::new();
     let mut voice = inputs.voice.clone().unwrap_or_else(|| config.voice.clone());
     let mut interaction_build: Option<BuildInfo> = None;
     if !interaction_events.is_empty() {
@@ -383,7 +398,8 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         {
             voice = found;
         }
-        interactions = interaction_metrics(&interaction_events, config.interaction_warmups)?;
+        (interactions, counters) =
+            interaction_metrics(&interaction_events, config.interaction_warmups)?;
         interaction_build = Some(build);
     }
 
@@ -518,6 +534,7 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         fingerprints,
         metrics,
         interactions,
+        counters,
         launch,
         baseline: BTreeMap::new(),
         history: Vec::new(),
@@ -641,7 +658,6 @@ fn stage_metrics(events: &[Event], corpus: &[String]) -> Result<StageMetrics, St
             min: required_number(event, "ms_min", &article, &arm)?,
             max: required_number(event, "ms_max", &article, &arm)?,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         };
         let entry = articles.entry(article.clone()).or_default();
@@ -673,7 +689,6 @@ fn stage_metrics(events: &[Event], corpus: &[String]) -> Result<StageMetrics, St
             min: 0.0,
             max: 0.0,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         };
         for arm in TOTAL_COMPONENTS {
@@ -749,9 +764,8 @@ pub fn aggregate_metrics<'a>(
                 min: geometric_mean(stats.iter().map(|stat| stat.min)),
                 max: geometric_mean(stats.iter().map(|stat| stat.max)),
                 mad_p50: 0.0,
-                // `n` counts articles, not samples, so a summed drop count
-                // would be meaningless here. Instability is the OR below.
-                drops: 0,
+                // `n` counts articles, not samples. Instability is the OR
+                // below.
                 unstable: stats.iter().any(|stat| stat.unstable),
             },
         );
@@ -780,10 +794,9 @@ fn required_number(event: &Event, key: &str, article: &str, arm: &str) -> Result
     Ok(value)
 }
 
-fn interaction_metrics(
-    events: &[Event],
-    warmups: usize,
-) -> Result<BTreeMap<String, StatBlock>, String> {
+type InteractionMetrics = (BTreeMap<String, StatBlock>, BTreeMap<String, CounterBlock>);
+
+fn interaction_metrics(events: &[Event], warmups: usize) -> Result<InteractionMetrics, String> {
     let mut measured: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for event in events
         .iter()
@@ -811,6 +824,7 @@ fn interaction_metrics(
     }
 
     let mut out = BTreeMap::new();
+    let mut counters = BTreeMap::new();
     for (kind, values) in &measured {
         // The design names the speed-change handler `speed.apply`; the driver
         // emits it as `kind=speed`.
@@ -841,6 +855,7 @@ fn interaction_metrics(
     }
     let tap_gaps = measured_tap_values(events, "longestGapMs");
     if !tap_gaps.is_empty() {
+        counters.insert(TAP_FRAMES_OVER_BUDGET.to_string(), frame_counter(&tap_gaps));
         out.insert(
             "tap.longestGap".to_string(),
             relax_sub_ms(summarize(&tap_gaps)),
@@ -848,6 +863,10 @@ fn interaction_metrics(
     }
     let scrub_gaps = measured_field(events, "frame.scrub_window", "longestGapMs", warmups);
     if !scrub_gaps.is_empty() {
+        counters.insert(
+            SCRUB_FRAMES_OVER_BUDGET.to_string(),
+            frame_counter(&scrub_gaps),
+        );
         out.insert(
             "scrub.longestGap".to_string(),
             relax_sub_ms(summarize(&scrub_gaps)),
@@ -872,7 +891,35 @@ fn interaction_metrics(
     }
 
     cross_check(events, &mut out);
-    Ok(out)
+    Ok((out, counters))
+}
+
+/// Count measured windows whose longest gap exceeds one 60 Hz frame period.
+/// The values are the raw windows, before any summary trims or relaxes them.
+pub fn frame_counters(events: &[Event], warmups: usize) -> BTreeMap<String, CounterBlock> {
+    let mut counters = BTreeMap::new();
+    let tap_gaps = measured_tap_values(events, "longestGapMs");
+    if !tap_gaps.is_empty() {
+        counters.insert(TAP_FRAMES_OVER_BUDGET.to_string(), frame_counter(&tap_gaps));
+    }
+    let scrub_gaps = measured_field(events, "frame.scrub_window", "longestGapMs", warmups);
+    if !scrub_gaps.is_empty() {
+        counters.insert(
+            SCRUB_FRAMES_OVER_BUDGET.to_string(),
+            frame_counter(&scrub_gaps),
+        );
+    }
+    counters
+}
+
+fn frame_counter(values: &[f64]) -> CounterBlock {
+    CounterBlock {
+        n: values.len(),
+        over: values
+            .iter()
+            .filter(|value| **value > FRAME_BUDGET_MS)
+            .count(),
+    }
 }
 
 /// Pair each measured play/pause row with the tap window that precedes it. A
@@ -996,9 +1043,9 @@ fn cross_check(events: &[Event], out: &mut BTreeMap<String, StatBlock>) {
 }
 
 /// The MAD ratio is meaningless below one millisecond, where timer
-/// quantisation dominates. The outlier rule still applies.
+/// quantisation dominates.
 fn relax_sub_ms(mut stat: StatBlock) -> StatBlock {
-    if stat.p50 < crate::stats::MAD_FLOOR_MS && stat.drops <= 2 {
+    if stat.p50 < crate::stats::MAD_FLOOR_MS {
         stat.unstable = false;
     }
     stat
@@ -1249,5 +1296,30 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.contains("expected release"));
+    }
+
+    #[test]
+    fn counts_frames_over_budget_from_the_measured_windows() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"10\"}}
+{\"t\":1.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"play\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"20\"}}
+{\"t\":2.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"pause\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":3.0,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"10\"}}
+{\"t\":3.1,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"20\"}}
+";
+        let events =
+            crate::events::parse_jsonl(text, std::path::Path::new("counters.jsonl")).unwrap();
+        let (_, counters) = super::interaction_metrics(&events, 0).unwrap();
+        let tap = &counters[super::TAP_FRAMES_OVER_BUDGET];
+        assert_eq!((tap.n, tap.over), (2, 1));
+        let scrub = &counters[super::SCRUB_FRAMES_OVER_BUDGET];
+        assert_eq!((scrub.n, scrub.over), (2, 1));
+    }
+
+    #[test]
+    fn a_new_stat_has_no_drops_field() {
+        let value = serde_json::to_value(crate::stats::summarize(&[1.0, 2.0])).unwrap();
+        assert!(value.get("drops").is_none());
     }
 }

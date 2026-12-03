@@ -1,8 +1,7 @@
 //! Statistics shared by every suite.
 //!
-//! Nearest-rank percentiles, median rather than mean, and an outlier rule that
-//! drops only a value above three times the median. A run that drops more than
-//! two values, or has a MAD over half the p50, is unstable.
+//! Nearest-rank percentiles over every finite sample. A series with a MAD over
+//! half the p50 is unstable; nothing is trimmed or dropped.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,8 +20,6 @@ pub struct StatBlock {
     #[serde(default)]
     pub mad_p50: f64,
     #[serde(default)]
-    pub drops: usize,
-    #[serde(default)]
     pub unstable: bool,
 }
 
@@ -36,7 +33,6 @@ impl StatBlock {
             min: 0.0,
             max: 0.0,
             mad_p50: 0.0,
-            drops: 0,
             unstable: true,
         }
     }
@@ -70,8 +66,8 @@ pub fn mad(values: &[f64]) -> f64 {
     median(&deviations)
 }
 
-/// Summarise one series. A value above `3 * median` is dropped and counted;
-/// the statistics are recomputed from the kept values.
+/// Summarise every finite sample. Nothing is trimmed, so `n` is the measured
+/// count and `max` is the true maximum.
 pub fn summarize(values: &[f64]) -> StatBlock {
     let mut sorted: Vec<f64> = values
         .iter()
@@ -82,34 +78,19 @@ pub fn summarize(values: &[f64]) -> StatBlock {
         return StatBlock::empty("ms");
     }
     sorted.sort_by(f64::total_cmp);
-    let centre = percentile(&sorted, 0.5);
-    let cutoff = centre * 3.0;
-    let kept: Vec<f64> = if centre > 0.0 {
-        sorted
-            .iter()
-            .copied()
-            .filter(|value| *value <= cutoff)
-            .collect()
-    } else {
-        sorted.clone()
-    };
-    let drops = sorted.len() - kept.len();
-    let mut kept = kept;
-    kept.sort_by(f64::total_cmp);
-    let p50 = percentile(&kept, 0.5);
-    let p95 = percentile(&kept, 0.95);
-    let mad_value = mad(&kept);
+    let p50 = percentile(&sorted, 0.5);
+    let p95 = percentile(&sorted, 0.95);
+    let mad_value = mad(&sorted);
     let mad_ratio = if p50 > 0.0 { mad_value / p50 } else { 0.0 };
     StatBlock {
         unit: "ms".to_string(),
-        n: kept.len(),
+        n: sorted.len(),
         p50,
         p95,
-        min: kept.first().copied().unwrap_or(0.0),
-        max: kept.last().copied().unwrap_or(0.0),
+        min: sorted.first().copied().unwrap_or(0.0),
+        max: sorted.last().copied().unwrap_or(0.0),
         mad_p50: mad_value,
-        drops,
-        unstable: drops > 2 || mad_ratio > 0.5,
+        unstable: mad_ratio > 0.5,
     }
 }
 
@@ -150,8 +131,7 @@ mod tests {
         assert_eq!(mad(&[1.0, 1.0, 1.0, 4.0]), 0.0);
 
         let summary = summarize(&[10.0, 10.0, 10.0, 10.0, 100.0]);
-        assert_eq!(summary.n, 4);
-        assert_eq!(summary.drops, 1);
+        assert_eq!(summary.n, 5);
         assert_eq!(summary.p50, 10.0);
 
         // At the crossover the factor and the floor give the same number.
@@ -169,10 +149,13 @@ mod tests {
     }
 
     #[test]
-    fn more_than_two_drops_is_unstable() {
-        let summary = summarize(&[10.0, 10.0, 10.0, 10.0, 100.0, 100.0, 100.0]);
-        assert_eq!(summary.drops, 3);
-        assert!(summary.unstable);
+    fn an_outlier_is_kept_in_every_statistic() {
+        let summary = summarize(&[10.0, 10.0, 10.0, 10.0, 100.0]);
+        assert_eq!(summary.n, 5);
+        assert_eq!(summary.p95, 100.0);
+        assert_eq!(summary.max, 100.0);
+        assert_eq!(summary.mad_p50, 0.0);
+        assert!(!summary.unstable);
         assert_eq!(StatBlock::empty("ms").n, 0);
     }
 }

@@ -11,8 +11,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::result::{
-    AGGREGATE, CORPUS, DERIVATION_VERSION, ENVIRONMENT_EVENTS, GATE_ARMS, INTERACTION_KINDS,
-    SCHEMA, STAGE_ARMS, SUITE, TOOL_VERSION, TOTAL_COMPONENTS,
+    AGGREGATE, CORPUS, DERIVATION_VERSION, ENVIRONMENT_EVENTS, FRAME_COUNTERS, GATE_ARMS,
+    INTERACTION_KINDS, SCHEMA, STAGE_ARMS, SUITE, TOOL_VERSION, TOTAL_COMPONENTS,
 };
 use crate::verify::DERIVED_INTERACTIONS;
 
@@ -21,9 +21,10 @@ use crate::verify::DERIVED_INTERACTIONS;
 pub const EVENT_PATTERN: &str = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$";
 
 /// Keys every statistic block carries.
-pub const STAT_FIELDS: [&str; 9] = [
-    "unit", "n", "p50", "p95", "min", "max", "mad_p50", "drops", "unstable",
+pub const STAT_FIELDS: [&str; 8] = [
+    "unit", "n", "p50", "p95", "min", "max", "mad_p50", "unstable",
 ];
+pub const COUNTER_FIELDS: [&str; 2] = ["n", "over"];
 
 /// Size fields on each per-article metric entry.
 pub const ARTICLE_FIELDS: [&str; 6] = ["words", "blocks", "bytes", "nodes", "sentences", "wpb"];
@@ -64,6 +65,11 @@ pub fn document() -> Value {
             "driver": INTERACTION_KINDS,
             "derived": DERIVED_INTERACTIONS,
             "stat_fields": STAT_FIELDS,
+        },
+        "counters": {
+            "series": FRAME_COUNTERS,
+            "fields": COUNTER_FIELDS,
+            "budget_ms": crate::result::FRAME_BUDGET_MS,
         },
         "launch": {
             "series": ["first_frame"],
@@ -159,6 +165,23 @@ mod tests {
             );
         }
         assert_eq!(value["event"]["pattern"], EVENT_PATTERN);
+    }
+
+    #[test]
+    fn names_the_frame_counters_and_fields() {
+        let value = document();
+        assert_eq!(
+            value["counters"]["series"],
+            serde_json::json!(super::FRAME_COUNTERS)
+        );
+        assert_eq!(
+            value["counters"]["fields"],
+            serde_json::json!(super::COUNTER_FIELDS)
+        );
+        assert_eq!(
+            value["counters"]["budget_ms"],
+            serde_json::json!(crate::result::FRAME_BUDGET_MS)
+        );
     }
 
     #[test]
