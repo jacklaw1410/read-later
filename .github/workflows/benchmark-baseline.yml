@@ -12,6 +12,21 @@ on:
   workflow_run:
     workflows: [benchmark]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful benchmark.yml run whose artifact is recorded
+        required: true
+      head_sha:
+        description: Commit that run measured; must be an ancestor of main
+        required: true
+      reason:
+        description: Why the pointer is being forced
+        required: true
+      force:
+        description: Type true to confirm the forced pointer move
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -34,6 +49,7 @@ jobs:
   record-main:
     name: record-main
     if: >-
+      github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' &&
       (github.event.workflow_run.event == 'push' ||
@@ -218,3 +234,270 @@ jobs:
         run: |
           echo "::error::this measurement was not recorded; latest.json is unchanged"
           exit 1
+
+  force-record:
+    name: force-record
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      # The only place, beside benchmark-accept, that can read the R2 token.
+      # A dispatch also requires repository write access; pull requests cannot
+      # start one.
+      name: benchmark-write
+    env:
+      HEAD_SHA: ${{ inputs.head_sha }}
+      RUN_ID: ${{ inputs.run_id }}
+      REASON: ${{ inputs.reason }}
+      ACTOR: ${{ github.actor }}
+      FORCE: ${{ inputs.force }}
+      OVERRIDE_KEY: records/overrides/${{ inputs.head_sha }}.json
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The judge and the writer come from main, never from the reviewed
+          # head. Full history is needed for the ancestry check.
+          ref: main
+          fetch-depth: 0
+      - name: validate the dispatch
+        run: |
+          set -euo pipefail
+          if [ "$FORCE" != "true" ]; then
+            echo "::error::force must be true; a forced pointer move is explicit"
+            exit 1
+          fi
+          if [ "${#HEAD_SHA}" -ne 40 ] || [[ "$HEAD_SHA" == *[!0-9a-f]* ]]; then
+            echo "::error::head_sha must be a full lowercase commit SHA"
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet "$HEAD_SHA^{commit}" >/dev/null; then
+            echo "::error::$HEAD_SHA is not in this repository"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$HEAD_SHA" HEAD; then
+            echo "::error::$HEAD_SHA is not an ancestor of main"
+            exit 1
+          fi
+          if [ -z "$(printf '%s' "$REASON" | tr -d '[:space:]')" ]; then
+            echo "::error::reason must not be empty"
+            exit 1
+          fi
+      - name: resolve the benchmark run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --json headSha,conclusion,status,workflowName,url > artifacts/run.json
+          if ! jq -e --arg sha "$HEAD_SHA" '
+              .workflowName == "benchmark" and
+              .status == "completed" and
+              .conclusion == "success" and
+              .headSha == $sha
+            ' artifacts/run.json >/dev/null; then
+            echo "::error::run $RUN_ID is not a successful benchmark run for $HEAD_SHA"
+            cat artifacts/run.json
+            exit 1
+          fi
+          echo "RUN_URL=$(jq -r '.url' artifacts/run.json)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v7
+        with:
+          name: benchmark-result
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/bench
+      - name: restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-baseline-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
+          restore-keys: cargo-baseline-${{ runner.os }}-
+      - name: build the benchmark tool from main
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
+      - name: fetch the current pointer
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/baseline
+          code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
+            -o artifacts/baseline/latest.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/latest.json" || true)"
+          case "$code" in
+            200) ;;
+            404) rm -f artifacts/baseline/latest.json ;;
+            *)
+              echo "::error::cannot read the pointer: HTTP $code"
+              exit 1
+              ;;
+          esac
+      - name: re-judge the run against the current pointer
+        id: judge
+        run: |
+          set -euo pipefail
+          ARGS=(
+            --current artifacts/bench/current.json
+            --mode record
+            --markdown artifacts/baseline/table.md
+            --result-out artifacts/baseline/record.json
+            --latest-out artifacts/baseline/latest.next.json
+            --force
+            --override-key "$OVERRIDE_KEY"
+          )
+          if [ -f artifacts/baseline/latest.json ]; then
+            ARGS+=(--baseline artifacts/baseline/latest.json)
+          fi
+          tools/telemetrybench/target/debug/telemetrybench "${ARGS[@]}"
+      - name: reserve the record and sidecar
+        id: reserve
+        run: |
+          set -euo pipefail
+          code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
+            -o artifacts/baseline/existing-record.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/records/main/$HEAD_SHA.json" || true)"
+          case "$code" in
+            200)
+              if ! jq -e --arg sha "$HEAD_SHA" --arg run "$RUN_ID" \
+                  '.head_sha == $sha and (.run.id | tostring) == $run' \
+                  artifacts/baseline/existing-record.json >/dev/null; then
+                echo "::error::a main record already exists for $HEAD_SHA from another run; refusing to overwrite"
+                exit 1
+              fi
+              echo "already=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "already=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::cannot read the main record: HTTP $code"
+              exit 1
+              ;;
+          esac
+          code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
+            -o artifacts/baseline/existing-override.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$OVERRIDE_KEY" || true)"
+          case "$code" in
+            200)
+              echo "::error::an override already exists for $HEAD_SHA; the first forced move stands"
+              exit 1
+              ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the override: HTTP $code"
+              exit 1
+              ;;
+          esac
+          skip=false
+          if [ -f artifacts/baseline/latest.json ]; then
+            prev="$(jq -r '.recorded_at' artifacts/baseline/latest.json)"
+            next="$(jq -r '.recorded_at' artifacts/baseline/latest.next.json)"
+            if [[ "$prev" > "$next" || "$prev" == "$next" ]]; then
+              echo "::notice::pointer is already at or past $next; nothing forced"
+              skip=true
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+      - name: build the override sidecar
+        run: |
+          set -euo pipefail
+          tools/telemetrybench/target/debug/telemetrybench override \
+            --result artifacts/baseline/record.json \
+            --run-id "$RUN_ID" \
+            --run-url "$RUN_URL" \
+            --reason "$REASON" \
+            --actor "$ACTOR" \
+            --out artifacts/baseline/override.json
+      - name: verify the record, pointer and sidecar
+        run: |
+          set -euo pipefail
+          tools/telemetrybench/target/debug/telemetrybench verify \
+            --result artifacts/baseline/record.json \
+            --latest artifacts/baseline/latest.next.json \
+            --override artifacts/baseline/override.json \
+            --head-sha "$HEAD_SHA"
+      - name: publish the immutable record
+        if: >-
+          steps.reserve.outputs.skip != 'true' &&
+          steps.reserve.outputs.already != 'true'
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 r2 object put \
+            "$BUCKET/$PREFIX/records/main/$HEAD_SHA.json" \
+            --file artifacts/baseline/record.json \
+            --content-type application/json \
+            --remote
+      - name: publish the override sidecar
+        if: steps.reserve.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$OVERRIDE_KEY" \
+            --file artifacts/baseline/override.json \
+            --content-type application/json \
+            --remote
+      - name: publish the pointer last
+        if: steps.reserve.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          if [ -f artifacts/baseline/latest.json ]; then
+            prev="$(jq -r '.recorded_at' artifacts/baseline/latest.json)"
+            next="$(jq -r '.recorded_at' artifacts/baseline/latest.next.json)"
+            if [[ "$prev" > "$next" || "$prev" == "$next" ]]; then
+              echo "::notice::pointer is already at or past $next; skipping"
+              exit 0
+            fi
+          fi
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/latest.json" \
+            --file artifacts/baseline/latest.next.json \
+            --content-type application/json \
+            --cache-control "public, max-age=60" \
+            --remote
+      - name: append the forced summary
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "## Forced main record"
+            echo
+            echo "- head: \`$HEAD_SHA\`"
+            echo "- run: $RUN_URL"
+            echo "- actor: @$ACTOR"
+            echo "- reason: $REASON"
+            if [ -f artifacts/baseline/record.json ]; then
+              echo "- re-judged status: \`$(jq -r '.status' artifacts/baseline/record.json)\`"
+            fi
+            if [ -f artifacts/baseline/latest.json ]; then
+              echo "- previous pointer: \`$(jq -r '.head_sha' artifacts/baseline/latest.json)\`"
+            else
+              echo "- previous pointer: none"
+            fi
+            if [ "${{ steps.reserve.outputs.skip }}" = "true" ]; then
+              echo "- record: not written (pointer did not advance)"
+              echo "- override: not written (pointer did not advance)"
+            else
+              if [ "${{ steps.reserve.outputs.already }}" = "true" ]; then
+                echo "- record: already present; not overwritten"
+              elif [ -f artifacts/baseline/record.json ]; then
+                echo "- record: published"
+              fi
+              echo "- override: \`$OVERRIDE_KEY\`"
+            fi
+            if [ "${{ steps.reserve.outputs.skip }}" = "true" ]; then
+              echo "- pointer: skipped (recorded_at did not advance)"
+            elif [ -f artifacts/baseline/latest.json ] && [ -f artifacts/baseline/latest.next.json ]; then
+              prev="$(jq -r '.recorded_at' artifacts/baseline/latest.json)"
+              next="$(jq -r '.recorded_at' artifacts/baseline/latest.next.json)"
+              if [[ "$prev" > "$next" || "$prev" == "$next" ]]; then
+                echo "- pointer: skipped (recorded_at did not advance)"
+              else
+                echo "- pointer: moved"
+              fi
+            elif [ -f artifacts/baseline/latest.next.json ]; then
+              echo "- pointer: moved"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

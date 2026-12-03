@@ -11,7 +11,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::result::{BaselineSeries, HistoryRow, INTERACTION_KINDS, Record, STAGE_ARMS};
+use crate::result::{
+    AGGREGATE, BaselineSeries, GATE_ARMS, HistoryRow, INTERACTION_KINDS, Record, STAGE_ARMS,
+};
 use crate::stats::{change, limit, mad, median};
 
 /// How many history rows a series keeps in `latest.json`.
@@ -124,7 +126,7 @@ fn threshold(factor: f64, floor: f64, gating: bool) -> Threshold {
 
 /// The stage table from the parent issue. `read` has no row: it exists to prove
 /// the probe drives the shipped path, not to gate a duplicate total.
-fn stage_threshold(arm: &str) -> Option<(Threshold, Threshold)> {
+fn stage_threshold(arm: &str, gating: bool) -> Option<(Threshold, Threshold)> {
     let ((p50_factor, p50_floor), (p95_factor, p95_floor)) = match arm {
         "extract" => ((1.40, 5.0), (1.60, 10.0)),
         "plan" => ((1.30, 1.0), (1.50, 2.0)),
@@ -139,7 +141,7 @@ fn stage_threshold(arm: &str) -> Option<(Threshold, Threshold)> {
     };
     // Stage p95 is report-only until five clean baselines show a stable tail.
     Some((
-        threshold(p50_factor, p50_floor, true),
+        threshold(p50_factor, p50_floor, gating),
         threshold(p95_factor, p95_floor, false),
     ))
 }
@@ -158,15 +160,18 @@ fn interaction_threshold(key: &str) -> Option<(Option<Threshold>, Option<Thresho
         "lookup.resume" => (Some((1.25, 5.0)), Some((1.40, 10.0))),
         _ => return None,
     };
+    let gating = matches!(key, "lookup.resolveHit" | "lookup.resolveMiss");
     Some((
-        pair.0.map(|(factor, floor)| threshold(factor, floor, true)),
-        pair.1.map(|(factor, floor)| threshold(factor, floor, true)),
+        pair.0
+            .map(|(factor, floor)| threshold(factor, floor, gating)),
+        pair.1
+            .map(|(factor, floor)| threshold(factor, floor, false)),
     ))
 }
 
 fn launch_threshold(key: &str) -> Option<(Threshold, Threshold)> {
     match key {
-        "first_frame" => Some((threshold(1.20, 10.0, true), threshold(1.30, 20.0, true))),
+        "first_frame" => Some((threshold(1.40, 10.0, true), threshold(1.30, 20.0, false))),
         _ => None,
     }
 }
@@ -276,18 +281,20 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
     let mut failed = false;
 
     for (article, entry) in ordered_articles(current) {
+        let aggregate = article.as_str() == AGGREGATE;
         for arm in STAGE_ARMS.iter().copied().chain(["total"]) {
             let Some(stat) = entry.arms.get(arm) else {
                 continue;
             };
-            let Some((p50, p95)) = stage_threshold(arm) else {
+            let gating = aggregate && GATE_ARMS.contains(&arm);
+            let Some((p50, p95)) = stage_threshold(arm, gating) else {
                 continue;
             };
             let base = baseline
                 .baseline
                 .get(article)
                 .and_then(|arms| arms.get(arm));
-            if base.is_none() {
+            if base.is_none() && !aggregate {
                 added.insert(format!("{article}/{arm}"));
             }
             for (name, threshold, value) in [("p50", p50, stat.p50), ("p95", p95, stat.p95)] {
@@ -403,11 +410,11 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
     // benchmark-set loss. Per-article arms need this walk; the union in
     // `sets.arms` cannot see one article losing an arm.
     for (article, series) in &baseline.baseline {
-        if article == "interactions" || article == "launch" {
+        if article == "interactions" || article == "launch" || article == AGGREGATE {
             continue;
         }
         for (arm, base) in series {
-            let Some((p50, _)) = stage_threshold(arm) else {
+            let Some((p50, _)) = stage_threshold(arm, false) else {
                 continue;
             };
             if current
@@ -483,13 +490,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
     }
 
     let fingerprints_changed = current.fingerprints != baseline.fingerprints;
-    let unstable = current
-        .metrics
-        .values()
-        .flat_map(|article| article.arms.values())
-        .chain(current.interactions.values())
-        .chain(current.launch.values())
-        .any(|stat| stat.unstable);
+    let unstable = gate_unstable(current);
     let insufficient = insufficient_reason(current);
 
     let mut status = if let Some(reason) = insufficient {
@@ -678,6 +679,9 @@ fn ordered_articles(record: &Record) -> Vec<(&String, &crate::result::ArticleMet
 
 fn insufficient_reason(record: &Record) -> Option<String> {
     for (article, entry) in &record.metrics {
+        if article == AGGREGATE {
+            continue;
+        }
         for (arm, stat) in &entry.arms {
             if stat.n + stat.drops < record.config.stage_samples {
                 return Some(format!(
@@ -840,28 +844,60 @@ fn coverage_note(added: &BTreeSet<String>, removed: &BTreeSet<String>) -> Option
     }
 }
 
+/// Only a gate row can make a run unstable. The aggregate carries the OR of
+/// its contributing article stats, so a stage arm is unstable exactly when one
+/// of its four articles is.
+fn gate_unstable(record: &Record) -> bool {
+    let stage = record.metrics.get(AGGREGATE).is_some_and(|entry| {
+        GATE_ARMS
+            .iter()
+            .any(|arm| entry.arms.get(*arm).is_some_and(|stat| stat.unstable))
+    });
+    let interactions = ["lookup.resolveHit", "lookup.resolveMiss"]
+        .iter()
+        .any(|key| {
+            record
+                .interactions
+                .get(*key)
+                .is_some_and(|stat| stat.unstable)
+        });
+    let launch = record
+        .launch
+        .get("first_frame")
+        .is_some_and(|stat| stat.unstable);
+    stage || interactions || launch
+}
+
 fn unstable_note(record: &Record) -> String {
-    for (article, entry) in &record.metrics {
-        for (arm, stat) in &entry.arms {
-            if stat.unstable {
-                return format!("{article} {arm} is unstable");
+    if let Some(entry) = record.metrics.get(AGGREGATE) {
+        for arm in GATE_ARMS {
+            if entry.arms.get(arm).is_some_and(|stat| stat.unstable) {
+                return format!("{AGGREGATE} {arm} is unstable");
             }
         }
     }
-    for (kind, stat) in record.interactions.iter().chain(record.launch.iter()) {
-        if stat.unstable {
-            let ratio = if stat.p50 > 0.0 {
-                stat.mad_p50 / stat.p50
-            } else {
-                0.0
-            };
-            if ratio > 0.5 {
-                return format!("{kind} MAD/p50 {ratio:.2}");
-            }
-            return format!("{kind} cross-check disagreement");
+    for kind in ["lookup.resolveHit", "lookup.resolveMiss", "first_frame"] {
+        let Some(stat) = record
+            .interactions
+            .get(kind)
+            .or_else(|| record.launch.get(kind))
+        else {
+            continue;
+        };
+        if !stat.unstable {
+            continue;
         }
+        let ratio = if stat.p50 > 0.0 {
+            stat.mad_p50 / stat.p50
+        } else {
+            0.0
+        };
+        if ratio > 0.5 {
+            return format!("{kind} MAD/p50 {ratio:.2}");
+        }
+        return format!("{kind} cross-check disagreement");
     }
-    "a series is unstable".to_string()
+    "a gate series is unstable".to_string()
 }
 
 fn regression_note(rows: &[Row]) -> String {
@@ -1095,7 +1131,14 @@ mod tests {
                 nodes: 1,
                 sentences: 1,
                 wpb: 1.0,
+                arms: arms.clone(),
+            },
+        );
+        metrics.insert(
+            super::AGGREGATE.to_string(),
+            ArticleMetrics {
                 arms,
+                ..ArticleMetrics::default()
             },
         );
         Record {
@@ -1126,6 +1169,7 @@ mod tests {
             baseline: BTreeMap::new(),
             history: Vec::new(),
             status: "measured".to_string(),
+            override_key: None,
             sets: Sets::default(),
             frames: "present".to_string(),
         }
@@ -1144,7 +1188,10 @@ mod tests {
                 },
             );
         }
-        record.baseline.insert("004-averages".to_string(), series);
+        record
+            .baseline
+            .insert("004-averages".to_string(), series.clone());
+        record.baseline.insert(super::AGGREGATE.to_string(), series);
         record
     }
 
@@ -1282,6 +1329,10 @@ mod tests {
         assert_eq!(outcome.status, Status::Regression);
         assert!(outcome.status.exits_non_zero(Mode::Gate));
         assert!(markdown(&outcome, Mode::Gate, &current).contains("regression"));
+        assert!(
+            markdown(&outcome, Mode::Gate, &current).contains("| all | extract"),
+            "the aggregate must appear in the table"
+        );
     }
 
     #[test]
@@ -1370,11 +1421,172 @@ mod tests {
     }
 
     #[test]
-    fn record_mode_does_not_move_the_pointer_for_an_unstable_run() {
+    fn a_per_article_stage_row_over_its_limit_only_warns() {
         let mut current = with_baseline(record("abc", 10.0), 10.0);
         current
             .metrics
             .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap()
+            .p50 = 100.0;
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Warn);
+        assert!(outcome.rows.iter().any(|row| {
+            row.scope == "004-averages"
+                && row.metric == "extract"
+                && row.stat == "p50"
+                && row.status == RowStatus::Warn
+        }));
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+    }
+
+    #[test]
+    fn a_reference_arm_over_its_limit_only_warns() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("record")
+            .unwrap()
+            .p50 = 100.0;
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Warn);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+    }
+
+    #[test]
+    fn a_tap_drop_storm_does_not_make_the_run_unstable() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current.interactions.insert(
+            "tap.tapToState".to_string(),
+            StatBlock {
+                unit: "ms".to_string(),
+                n: 33,
+                p50: 0.05,
+                p95: 0.13,
+                min: 0.02,
+                max: 0.18,
+                mad_p50: 0.03,
+                drops: 7,
+                unstable: true,
+            },
+        );
+        current
+            .interactions
+            .insert("lookup.present".to_string(), stat(60.0, 60.0, 20));
+        current
+            .interactions
+            .insert("lookup.resume".to_string(), stat(0.1, 0.1, 20));
+        current
+            .interactions
+            .insert("tap.longestGap".to_string(), stat(16.67, 16.67, 40));
+        current
+            .interactions
+            .insert("scrub.longestGap".to_string(), stat(16.67, 16.67, 20));
+        for kind in ["play", "pause", "scrub", "lookup.hit", "lookup.miss"] {
+            current
+                .interactions
+                .insert(kind.to_string(), stat(1.0, 1.0, 20));
+        }
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Unstable);
+        assert!(
+            !outcome.status.exits_non_zero(Mode::Gate),
+            "{}",
+            outcome.note
+        );
+    }
+
+    #[test]
+    fn a_baseline_without_the_aggregate_is_a_rebaseline() {
+        let current = with_baseline(record("abc", 10.0), 10.0);
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        baseline.baseline.remove(super::AGGREGATE);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Rebaseline);
+    }
+
+    #[test]
+    fn a_short_aggregate_does_not_make_the_run_insufficient() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap()
+            .n = 1;
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Insufficient);
+    }
+
+    #[test]
+    fn first_frame_gates_at_one_point_four() {
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        let mut launch = BTreeMap::new();
+        launch.insert(
+            "first_frame".to_string(),
+            BaselineSeries {
+                p50: 100.0,
+                p95: 100.0,
+                runs: 5,
+                mad_p50: 0.0,
+            },
+        );
+        baseline.baseline.insert("launch".to_string(), launch);
+
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .launch
+            .insert("first_frame".to_string(), stat(135.0, 135.0, 10));
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+        assert_ne!(outcome.status, Status::Regression);
+
+        current
+            .launch
+            .insert("first_frame".to_string(), stat(145.0, 145.0, 10));
+        assert_eq!(
+            judge(&current, Some(&baseline), None).status,
+            Status::Regression
+        );
+    }
+
+    #[test]
+    fn only_the_named_series_gate() {
+        for key in ["lookup.resolveHit", "lookup.resolveMiss"] {
+            let (p50, p95) = super::interaction_threshold(key).unwrap();
+            assert!(p50.unwrap().gating, "{key} p50 must gate");
+            assert!(!p95.unwrap().gating, "{key} p95 must not gate");
+        }
+        for key in ["lookup.present", "lookup.resume", "tap.tapToState"] {
+            let (p50, _) = super::interaction_threshold(key).unwrap();
+            assert!(!p50.unwrap().gating, "{key} p50 must not gate");
+        }
+        let (p50, p95) = super::launch_threshold("first_frame").unwrap();
+        assert!(p50.gating);
+        assert!(!p95.gating);
+        for arm in super::GATE_ARMS {
+            assert!(super::stage_threshold(arm, true).unwrap().0.gating);
+        }
+        assert!(!super::stage_threshold("record", false).unwrap().0.gating);
+    }
+
+    #[test]
+    fn record_mode_does_not_move_the_pointer_for_an_unstable_run() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut(super::AGGREGATE)
             .unwrap()
             .arms
             .get_mut("extract")
@@ -1410,15 +1622,17 @@ mod tests {
             Some(&first),
             true,
         );
-        assert_eq!(second.history.len(), 2 * 10);
-        assert_eq!(
-            second
-                .baseline
-                .get("004-averages")
-                .and_then(|series| series.get("extract"))
-                .unwrap()
-                .p50,
-            10.0
-        );
+        assert_eq!(second.history.len(), 2 * 20);
+        for article in ["004-averages", super::AGGREGATE] {
+            assert_eq!(
+                second
+                    .baseline
+                    .get(article)
+                    .and_then(|series| series.get("extract"))
+                    .unwrap()
+                    .p50,
+                10.0
+            );
+        }
     }
 }

@@ -11,8 +11,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::result::{
-    CORPUS, DERIVATION_VERSION, ENVIRONMENT_EVENTS, INTERACTION_KINDS, SCHEMA, STAGE_ARMS, SUITE,
-    TOOL_VERSION, TOTAL_COMPONENTS,
+    AGGREGATE, CORPUS, DERIVATION_VERSION, ENVIRONMENT_EVENTS, GATE_ARMS, INTERACTION_KINDS,
+    SCHEMA, STAGE_ARMS, SUITE, TOOL_VERSION, TOTAL_COMPONENTS,
 };
 use crate::verify::DERIVED_INTERACTIONS;
 
@@ -42,6 +42,7 @@ pub fn document() -> Value {
             "current": "one result, as measured; not published",
             "main": "records/main/<head_sha>.json",
             "accepted": "records/accepted/<head_sha>.json",
+            "overrides": "records/overrides/<head_sha>.json",
             "latest": "latest.json",
             "schema": "schema.json",
         },
@@ -51,6 +52,9 @@ pub fn document() -> Value {
             "derived": ["total"],
             "gating": "p50",
             "warning_only": ["p95"],
+            "gate_arms": GATE_ARMS,
+            "aggregate_article": AGGREGATE,
+            "aggregate_method": "geometric mean across the corpus, per stage arm",
         },
         "article": {
             "fields": ARTICLE_FIELDS,
@@ -78,6 +82,14 @@ pub fn document() -> Value {
             ],
             "reason_max_chars": crate::accept::MAX_REASON_CHARS,
         },
+        "override": {
+            "schema": crate::force::SCHEMA,
+            "fields": [
+                "head_sha", "run_id", "run_url", "reason", "actor", "recorded_at",
+                "status"
+            ],
+            "reason_max_chars": crate::force::MAX_REASON_CHARS,
+        },
         "statuses": [
             "measured", "pass", "warn", "bootstrap", "regression", "rebaseline",
             "unstable", "insufficient", "accepted"
@@ -102,7 +114,9 @@ pub fn write(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{EVENT_PATTERN, document};
-    use crate::result::{ENVIRONMENT_EVENTS, STAGE_ARMS, TOTAL_COMPONENTS};
+    use crate::result::{
+        AGGREGATE, CORPUS, ENVIRONMENT_EVENTS, GATE_ARMS, STAGE_ARMS, TOTAL_COMPONENTS,
+    };
     use crate::verify::DERIVED_INTERACTIONS;
 
     #[test]
@@ -115,6 +129,21 @@ mod tests {
         assert!(arms.iter().any(|value| value == "total"));
         let components = value["stage"]["components"].as_array().unwrap();
         assert_eq!(components.len(), TOTAL_COMPONENTS.len());
+    }
+
+    #[test]
+    fn names_the_reserved_aggregate_article() {
+        let value = document();
+        assert_eq!(value["stage"]["aggregate_article"], AGGREGATE);
+        let gate_arms = value["stage"]["gate_arms"].as_array().unwrap();
+        assert_eq!(gate_arms.len(), GATE_ARMS.len());
+        for arm in GATE_ARMS {
+            assert!(
+                gate_arms.iter().any(|value| value == arm),
+                "missing gate arm {arm}"
+            );
+        }
+        assert!(!CORPUS.contains(&AGGREGATE));
     }
 
     #[test]
