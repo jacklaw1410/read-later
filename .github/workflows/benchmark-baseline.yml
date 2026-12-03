@@ -69,6 +69,12 @@ jobs:
           run-id: ${{ env.RUN_ID }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts/bench
+      - uses: actions/download-artifact@v7
+        with:
+          name: bench-app
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/app
       - name: restore Cargo cache
         uses: actions/cache@v6
         with:
@@ -129,10 +135,16 @@ jobs:
         if: steps.record.outputs.code == '0'
         run: |
           set -euo pipefail
-          tools/telemetrybench/target/debug/telemetrybench verify \
-            --result artifacts/baseline/record.json \
-            --latest artifacts/baseline/latest.next.json \
+          ARGS=(
+            verify
+            --result artifacts/baseline/record.json
+            --latest artifacts/baseline/latest.next.json
             --head-sha "$HEAD_SHA"
+          )
+          if [ -d artifacts/app/interactions ]; then
+            ARGS+=(--interactions "$PWD/artifacts/app/interactions")
+          fi
+          tools/telemetrybench/target/debug/telemetrybench "${ARGS[@]}"
       - name: render the published schema
         run: |
           set -euo pipefail
@@ -309,6 +321,12 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts/bench
+      - uses: actions/download-artifact@v7
+        with:
+          name: bench-app
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/app
       - name: restore Cargo cache
         uses: actions/cache@v6
         with:
@@ -416,11 +434,17 @@ jobs:
       - name: verify the record, pointer and sidecar
         run: |
           set -euo pipefail
-          tools/telemetrybench/target/debug/telemetrybench verify \
-            --result artifacts/baseline/record.json \
-            --latest artifacts/baseline/latest.next.json \
-            --override artifacts/baseline/override.json \
+          ARGS=(
+            verify
+            --result artifacts/baseline/record.json
+            --latest artifacts/baseline/latest.next.json
+            --override artifacts/baseline/override.json
             --head-sha "$HEAD_SHA"
+          )
+          if [ -d artifacts/app/interactions ]; then
+            ARGS+=(--interactions "$PWD/artifacts/app/interactions")
+          fi
+          tools/telemetrybench/target/debug/telemetrybench "${ARGS[@]}"
       - name: publish the immutable record
         if: >-
           steps.reserve.outputs.skip != 'true' &&
