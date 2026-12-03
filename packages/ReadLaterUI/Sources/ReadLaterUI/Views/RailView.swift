@@ -1,9 +1,10 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Speed stack: minus, read-out, plus. Speed only changes on tap. The rail
-/// re-evaluates on a wash tick, so the data-only `Equatable` keeps the stack
-/// out of the tick: the benchmark counts 1 body without it and 0 with it.
+/// Speed stack: minus, read-out, plus. Speed only changes on tap, so the
+/// stack rarely changes while the rail re-evaluates. Data-only `Equatable`:
+/// the tap closures read speed at tap time and speed changes only through
+/// these controls, so a skipped value never goes stale.
 struct SpeedStepper: View, Equatable {
     let speed: Float
     let ladderOpen: Binding<Bool>
@@ -15,7 +16,6 @@ struct SpeedStepper: View, Equatable {
     }
 
     var body: some View {
-        let _ = ReaderBodyProbe.hit("speedStepper")
         VStack(spacing: 0) {
             IconButton(systemName: "minus", label: "Decrease speed") { onStep(-1) }
                 .accessibilityIdentifier(AccessibilityID.railSpeedMinus)
@@ -91,7 +91,6 @@ public struct RailView: View {
     }
 
     public var body: some View {
-        let _ = ReaderBodyProbe.hit("rail")
         VStack(spacing: Theme.controlGap) {
             speedStack
             scrubTrack

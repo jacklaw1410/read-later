@@ -98,7 +98,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     }
 
     public var body: some View {
-        let _ = ReaderBodyProbe.hit("reader")
         ZStack {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in

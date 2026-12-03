@@ -220,7 +220,6 @@ struct ReaderScreen: View {
     @State private var lastProgrammaticFollow = Date.distantPast
 
     var body: some View {
-        let _ = ReaderBodyProbe.hit("screen")
         ZStack {
             VStack(spacing: 0) {
                 chrome
@@ -307,7 +306,6 @@ struct ReaderScreen: View {
         let arrowHandler: (KeyPress) -> KeyPress.Result
 
         var body: some View {
-            let _ = ReaderBodyProbe.hit("readerRail")
             RailView(
                 progress: session.progress,
                 onSpeed: { session.setSpeed($0) },
@@ -376,7 +374,6 @@ struct ReaderScreen: View {
         @Binding var mode: Int
 
         var body: some View {
-            let _ = ReaderBodyProbe.hit("clock")
             Button {
                 mode = (mode + 1) % 3
             } label: {
@@ -527,9 +524,9 @@ struct ReaderScreen: View {
 /// state, and neither reads per-word state. The dot now follows follow state
 /// alone; an off-screen wash is the wash resume control's job.
 ///
-/// No `Equatable`: a tick no longer reaches the parent, and no measurement
-/// showed a skip win on the play, pause or lookup rows.
-struct ReaderChrome: View {
+/// Data-only (closures ignored): these plain values often stay equal while
+/// the screen re-evaluates for playback or lookup.
+struct ReaderChrome: View, Equatable {
     let title: String
     let isFollowing: Bool
     let isFinished: Bool
@@ -543,8 +540,14 @@ struct ReaderChrome: View {
     let onReplay: () -> Void
     let onToggleMarked: () -> Void
 
+    nonisolated static func == (lhs: ReaderChrome, rhs: ReaderChrome) -> Bool {
+        lhs.title == rhs.title
+            && lhs.isFollowing == rhs.isFollowing
+            && lhs.isFinished == rhs.isFinished
+            && lhs.isMarkedFinished == rhs.isMarkedFinished
+    }
+
     var body: some View {
-        let _ = ReaderBodyProbe.hit("chrome")
         HStack(spacing: 8) {
             IconButton(systemName: "chevron.left", label: "Back to library") {
                 onExit()

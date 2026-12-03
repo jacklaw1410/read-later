@@ -21,17 +21,6 @@ Public base: `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev`.
 `insufficient` measurement writes neither, unless an owner forces the move
 (§6). A rerun of a SHA that already has a main record does not rewrite it.
 
-The Debug build counts SwiftUI body evaluations for the reader screen, the
-block loop, each block and the wash-bearing leaves. The interaction driver puts
-`body.<view>` fields on the scripted scrub row, and `result` copies them into
-`diagnostics`. The Markdown table prints them as a non-gated section, so a
-change can show which views ran on a scripted scrub without turning a body
-count into a threshold.
-
-The same driver times one main-thread `TelemetryLog.record` call, median of 20,
-and puts it in `diagnostics` as `telemetry.format`. Compare that number to the
-interaction rows before moving telemetry formatting off the main thread.
-
 ## 1. Environments
 
 Create two environments. Only these two may hold the R2 token.

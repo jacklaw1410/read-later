@@ -48,7 +48,6 @@ public struct BlockView: View {
     }
 
     public var body: some View {
-        let _ = ReaderBodyProbe.hit("block", blockID: block.id)
         blockContent
     }
 
@@ -114,7 +113,6 @@ public struct BlockView: View {
             text: block.text,
             slots: spokenSlots,
             washCursor: washCursor,
-            debugBlockID: block.id,
             playback: playback,
             selectedWordIndex: selectedWordIndex,
             marker: footnote?.marker,
@@ -131,7 +129,6 @@ public struct BlockView: View {
             text: block.text,
             slots: spokenSlots,
             washCursor: washCursor,
-            debugBlockID: block.id,
             playback: playback,
             selectedWordIndex: selectedWordIndex,
             style: .heading,
@@ -153,8 +150,7 @@ public struct BlockView: View {
                 text: block.text,
                 slots: spokenSlots,
                 washCursor: washCursor,
-                debugBlockID: block.id,
-                playback: playback,
+                    playback: playback,
                 selectedWordIndex: selectedWordIndex,
                 marker: footnote?.marker
             ) { slot, word in
@@ -212,8 +208,7 @@ public struct BlockView: View {
                     text: caption,
                     slots: slots,
                     washCursor: washCursor,
-                    debugBlockID: block.id,
-                    playback: playback,
+                            playback: playback,
                     style: .small,
                     tone: .meta
                 ) { slot, word in
@@ -375,8 +370,7 @@ public struct BlockView: View {
                 text: block.text,
                 slots: spokenSlots,
                 washCursor: washCursor,
-                debugBlockID: block.id,
-                playback: playback,
+                    playback: playback,
                 marker: footnote?.marker
             ) { slot, word in
                 tap(slot, word)

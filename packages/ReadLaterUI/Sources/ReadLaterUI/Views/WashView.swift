@@ -27,8 +27,6 @@ public struct WashableText: View {
     /// not taken the page over. The platform view then keeps that word in view
     /// itself; SwiftUI's `scrollTo` cannot address a word inside one block.
     private var autoScroll: Bool
-    /// Benchmark-only identity for per-block body counts. Nil for notes.
-    private var debugBlockID: Int?
     private var onTapWord: (WordSlot?, String) -> Void
     private var onTapMarker: (() -> Void)?
     /// The marker's 44 pt target, reported by the text view in block-local
@@ -40,7 +38,6 @@ public struct WashableText: View {
         text: String,
         slots: [WordSlot],
         washCursor: BlockWashState,
-        debugBlockID: Int? = nil,
         playback: PlaybackState,
         selectedWordIndex: Int? = nil,
         style: WashableTextStyle = .body,
@@ -61,13 +58,11 @@ public struct WashableText: View {
         self.alignment = alignment
         self.marker = marker
         self.autoScroll = autoScroll
-        self.debugBlockID = debugBlockID
         self.onTapWord = onTapWord
         self.onTapMarker = onTapMarker
     }
 
     public var body: some View {
-        let _ = ReaderBodyProbe.hit("washable", blockID: debugBlockID)
         ZStack(alignment: .topLeading) {
             _WashableTextView(
                 text: text,

@@ -10,7 +10,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::result::{INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS, SUITE};
+use crate::result::{
+    AGGREGATE, ArticleMetrics, INTERACTION_KINDS, Record, SCHEMA, STAGE_ARMS, SUITE,
+    aggregate_metrics,
+};
 
 /// A record is a few KB. The cap leaves room for a long history and no more.
 pub const MAX_BYTES: u64 = 1_048_576;
@@ -192,9 +195,10 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
         return Err("runner image is empty".to_string());
     }
     if !record.metrics.is_empty() && !record.config.corpus.is_empty() {
-        let expected: BTreeSet<&str> = record.config.corpus.iter().map(String::as_str).collect();
+        let corpus: BTreeSet<&str> = record.config.corpus.iter().map(String::as_str).collect();
         let actual: BTreeSet<&str> = record.metrics.keys().map(String::as_str).collect();
-        if expected != actual {
+        let extra: Vec<&str> = actual.difference(&corpus).copied().collect();
+        if !corpus.is_subset(&actual) || extra.iter().any(|key| *key != AGGREGATE) {
             return Err("metrics do not match config.corpus".to_string());
         }
     }
@@ -219,10 +223,11 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
             }
             check_stat(stat, &format!("{article}/{arm}"))?;
         }
-        if entry.bytes == 0 && entry.words == 0 {
+        if entry.bytes == 0 && entry.words == 0 && article != AGGREGATE {
             return Err(format!("{article} has no size fields"));
         }
     }
+    check_aggregate(record)?;
 
     let known_interactions: BTreeSet<&str> = INTERACTION_KINDS
         .iter()
@@ -247,6 +252,57 @@ fn check_record(record: &Record, head_sha: &str) -> Result<(), String> {
     check_frames(record)?;
     check_baseline(record)?;
     Ok(())
+}
+
+fn check_aggregate(record: &Record) -> Result<(), String> {
+    let Some(stored) = record.metrics.get(AGGREGATE) else {
+        return Ok(());
+    };
+    let articles: Vec<&ArticleMetrics> = record
+        .metrics
+        .iter()
+        .filter(|(article, _)| article.as_str() != AGGREGATE)
+        .map(|(_, entry)| entry)
+        .collect();
+    if articles.is_empty() {
+        return Err("aggregate article has no corpus articles".to_string());
+    }
+    let expected = aggregate_metrics(articles);
+    for (arm, want) in &expected.arms {
+        let Some(got) = stored.arms.get(arm) else {
+            return Err(format!("{AGGREGATE} is missing the {arm} arm"));
+        };
+        if got.n != want.n {
+            return Err(format!("{AGGREGATE}/{arm} has the wrong sample count"));
+        }
+        for (field, got, want) in [
+            ("p50", got.p50, want.p50),
+            ("p95", got.p95, want.p95),
+            ("min", got.min, want.min),
+            ("max", got.max, want.max),
+        ] {
+            if !close(got, want) {
+                return Err(format!(
+                    "{AGGREGATE}/{arm} {field} does not match the corpus aggregate"
+                ));
+            }
+        }
+    }
+    for arm in stored.arms.keys() {
+        if !expected.arms.contains_key(arm) {
+            return Err(format!("{AGGREGATE} has an unknown aggregate arm {arm}"));
+        }
+    }
+    if stored.bytes != 0 || stored.words != 0 {
+        return Err(format!("{AGGREGATE} must not carry size fields"));
+    }
+    Ok(())
+}
+
+/// Relative tolerance for a recomputed aggregate. A serialised f64 keeps every
+/// significant bit, so this only forgives formatting, not a real mismatch.
+fn close(left: f64, right: f64) -> bool {
+    (left - right).abs() <= 1e-9 * left.abs().max(right.abs()).max(1.0)
 }
 
 fn check_sets(record: &Record) -> Result<(), String> {
@@ -428,7 +484,7 @@ fn check_fingerprints(value: &str, label: &str) -> Result<(), String> {
 mod tests {
     use super::{MAX_BYTES, verify};
     use crate::result::{
-        ArticleMetrics, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA, SUITE,
+        AGGREGATE, ArticleMetrics, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA, SUITE,
     };
     use crate::stats::StatBlock;
     use std::collections::BTreeMap;
@@ -487,7 +543,6 @@ mod tests {
             },
             metrics,
             interactions: BTreeMap::new(),
-            diagnostics: BTreeMap::new(),
             launch: BTreeMap::new(),
             baseline: BTreeMap::new(),
             history: Vec::new(),
@@ -521,6 +576,85 @@ mod tests {
     fn a_valid_record_passes() {
         let path = write("valid", &serde_json::to_string(&record("pass")).unwrap());
         verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    fn record_with_aggregate() -> Record {
+        let mut record = record("pass");
+        let articles: Vec<&ArticleMetrics> = record.metrics.values().collect();
+        record.metrics.insert(
+            AGGREGATE.to_string(),
+            crate::result::aggregate_metrics(articles),
+        );
+        record
+    }
+
+    #[test]
+    fn a_record_with_the_derived_aggregate_passes() {
+        let path = write(
+            "aggregate",
+            &serde_json::to_string(&record_with_aggregate()).unwrap(),
+        );
+        verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    #[test]
+    fn a_drifted_aggregate_is_rejected() {
+        let mut record = record_with_aggregate();
+        let stat = record
+            .metrics
+            .get_mut(AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap();
+        for value in [&mut stat.p50, &mut stat.p95, &mut stat.min, &mut stat.max] {
+            *value *= 1.01;
+        }
+        let path = write("aggregate-drift", &serde_json::to_string(&record).unwrap());
+        let error = verify(&path, None, None, "abc1234", false).unwrap_err();
+        assert!(error.contains("all/extract p50"), "{error}");
+    }
+
+    #[test]
+    fn a_rounding_sized_aggregate_difference_passes() {
+        let mut record = record_with_aggregate();
+        let stat = record
+            .metrics
+            .get_mut(AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap();
+        for value in [&mut stat.p50, &mut stat.p95, &mut stat.min, &mut stat.max] {
+            *value += 5e-10;
+        }
+        let path = write(
+            "aggregate-rounding",
+            &serde_json::to_string(&record).unwrap(),
+        );
+        verify(&path, None, None, "abc1234", false).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_aggregate_arm_is_rejected() {
+        let mut record = record_with_aggregate();
+        record
+            .metrics
+            .get_mut(AGGREGATE)
+            .unwrap()
+            .arms
+            .insert("invented".to_string(), stat());
+        let path = write("aggregate-arm", &serde_json::to_string(&record).unwrap());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
+    }
+
+    #[test]
+    fn a_stray_metrics_key_is_rejected() {
+        let mut record = record("pass");
+        let extra = record.metrics["004-averages"].clone();
+        record.metrics.insert("005-other".to_string(), extra);
+        let path = write("stray", &serde_json::to_string(&record).unwrap());
+        assert!(verify(&path, None, None, "abc1234", false).is_err());
     }
 
     #[test]
