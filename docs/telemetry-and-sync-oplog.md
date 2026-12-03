@@ -193,7 +193,7 @@ compile out of Release and require launch arguments
 | `playback.pause` | `TelemetryLog.swift:60` | `ReaderSession.swift:123`, `:138` | Pause branch or `.speaking` case in toggle | none |
 | `audio.interruption` | `TelemetryLog.swift:89` | `StallProbe.swift:57-60` | An audio interruption began or ended, before the hold or resume | `type` (raw value), `state` |
 | `playback.finished` | `TelemetryLog.swift:62` | `ReaderSession.swift:460` | Speech state becomes `.finished` | none |
-| `playback.speed_change` | `TelemetryLog.swift:69` | `ReaderSession.swift:180` | Reader changes pace | `from`, `to` |
+| `playback.speed_change` | `TelemetryLog.swift:76` | `ReaderSession.swift:224` | Reader changes pace | `from`, `to` |
 | `scrub.commit` | `TelemetryLog.swift:78` | `ReaderSession.swift:206-209` | After restart on scrub release | `fraction` (4 dp), `word` |
 | `scrub.begin` | `TelemetryLog.swift:79` | `ReaderSession.swift:243-245` | Drag begins | `state` (speech state description) |
 | `hold.start` | `TelemetryLog.swift:71` | `ReaderSession.swift:386`, `:394` | Scroll or follow-dot disables auto-follow | `reason`: `scroll`, `follow` |
@@ -236,12 +236,15 @@ The `write` values seen on `store.write` are asserted in
 |---|---|---|---|---|
 | `marker.request` | `TelemetryLog.swift:83` | `apps/apple/Sources/App/DebugProbes.swift:96-100` | `--debug.marker=<n>` click, one per second after 2 s | `index`, `host` (CACurrentMediaTime), `outputLatency` |
 | `frame.second` | `TelemetryLog.swift:84` | `DebugProbes.swift:132-135` | `--debug.frames` on iOS, once per second | `fps`, `longestGapMs` |
-| `frame.tap_window` | `TelemetryLog.swift:85` | `apps/apple/Sources/App/DebugFrameMonitor.swift:115-126` | Tap window closes, five frames after state change or at 120-frame cap | `frames`, `durationMs`, `fps`, `longestGapMs`, `tapToStateMs`, `state` (`changed`/`missing`) |
-| `frame.scrub_window` | `TelemetryLog.swift:86` | `DebugFrameMonitor.swift:96-102` | Scrub drag release | `frames`, `durationMs`, `fps`, `longestGapMs` |
+| `frame.tap_window` | `TelemetryLog.swift:100` | `apps/apple/Sources/App/DebugFrameMonitor.swift:166-178` | Tap window closes, five frames after state change or at 120-frame cap | `frames`, `durationMs`, `fps`, `longestGapMs`, `gapsMs`, `tapToStateMs`, `framesToState`, `state` (`changed`/`missing`) |
+| `frame.scrub_window` | `TelemetryLog.swift:101` | `DebugFrameMonitor.swift:100-110` | Scrub drag release | `frames`, `durationMs`, `fps`, `longestGapMs`, `gapsMs`, `framesToState`, `state` (`committed`) |
+| `frame.speed_window` | `TelemetryLog.swift:102` | `DebugFrameMonitor.swift:113-124`, `:180-192` | Speed handler, closed ten frames after the new rate is in effect | `frames`, `durationMs`, `fps`, `longestGapMs`, `gapsMs`, `applyToStateMs`, `framesToState`, `state` (`applied`/`missing`) |
+| `frame.playback_window` | `TelemetryLog.swift:103` | `DebugFrameMonitor.swift:126-131`, `:194-206` | One second of steady playback | `frames`, `durationMs`, `fps`, `longestGapMs`, `gapsMs`, `framesToState`, `state` (`playing`) |
 
 Frame fields come from `FrameWindowSummary.fields()`
-(`packages/ReadLaterCore/Sources/ReadLaterCore/FrameCounter.swift:71-80`);
-the tap window adds its two keys at `DebugFrameMonitor.swift:119-125`.
+(`packages/ReadLaterCore/Sources/ReadLaterCore/FrameCounter.swift:84-93`).
+`gapsMs` is the ordered adjacent-frame gap list; `framesToState` is added by
+the tap, scrub, speed and playback windows.
 
 ### Benchmark probes
 

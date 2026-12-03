@@ -54,7 +54,8 @@ explicitly named source has no telemetry, and when a build has no commit.
 - `total` is derived from `extract + plan + sha256 + save + seed`; no probe
   `total` field is read. `library`, `record` and `read` are not summed.
 - Interaction statistics are computed once from the measured rows. `play`,
-  `pause`, `scrub`, `lookup.hit` and `lookup.miss` carry the driver's `ms`.
+  `pause`, `scrub`, `speed.apply`, `lookup.hit` and `lookup.miss` carry the
+  driver's `ms`.
   The frame cross-checks (`tap.*`, `scrub.longestGap`) and the paired card
   metrics (`lookup.present`, `lookup.resume`) are derived from event stamps.
 - Measured tap windows are paired with their measured play/pause row, so the
@@ -62,10 +63,18 @@ explicitly named source has no telemetry, and when a build has no commit.
   cross-checked against the shipped `tap.*`, `lookup.start` and card events;
   the tolerance is 1 ms for play/pause and 50 ms or 75% for lookup, whichever
   is larger. A disagreement marks that row `unstable`.
-- `counters` records the measured tap and scrub windows whose longest frame gap
-  is strictly greater than 16.68 ms, one 60 Hz frame period. `n` is the measured
-  window count and `over` is the count over budget. The tap counter uses the
-  same pairing as `tap.tapToState`, so warm-ups and the resume tap are excluded.
+- `counters` records each measured frame window and the frames inside it whose
+  gap is strictly greater than 16.68 ms, one 60 Hz frame period. `n` is the
+  measured window count and `over` is the total over-budget frames, so three
+  late frames in one window count three. Taps use the same pairing as
+  `tap.tapToState`, so warm-ups and the resume tap are excluded; scrub, speed
+  and playback windows are counted after the warm-ups. All four counters are
+  reference rows: their window count and run-to-run spread are too small for a
+  relative limit to decide a pass.
+- Frame windows carry `gapsMs`, the ordered adjacent-frame gaps in
+  milliseconds. Taps, scrubs, speed changes and sustained playback also carry
+  `framesToState` when a state change exists. Telemetry without these fields
+  still parses and falls back to `longestGapMs`.
 - `launch.first_frame` is `launch.first_frame.t - launch.process_start.t`, with
   the first `launch_warmups` launches dropped.
 - Every statistic is in milliseconds. Telemetry `t` is seconds and is converted
@@ -124,7 +133,8 @@ Fingerprints:
   full record, so separate jobs can share a baseline.
 - `events` covers the observed event names and their field keys, minus
   `app.hide`, `app.return`, `audio.interruption`, `marker.request`,
-  `frame.second`, `frame.tap_window`, `frame.scrub_window`, `speech.heartbeat`
+  `frame.second`, `frame.tap_window`, `frame.scrub_window`,
+  `frame.speed_window`, `frame.playback_window`, `speech.heartbeat`
   and `speech.word`. A record that reads only one source therefore has its own
   event fingerprint; run `result` once with all three sources when one record
   must gate all suites. A split stage/app workflow needs a combine step that

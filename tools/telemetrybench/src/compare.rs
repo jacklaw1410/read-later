@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::result::{
     AGGREGATE, BaselineSeries, FRAME_COUNTERS, GATE_ARMS, HistoryRow, INTERACTION_KINDS, Record,
-    STAGE_ARMS, TAP_FRAMES_OVER_BUDGET,
+    STAGE_ARMS,
 };
 use crate::stats::{change, limit, mad, median};
 
@@ -415,7 +415,9 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             continue;
         };
         let base = baseline.counters.get(key);
-        let gating = key == TAP_FRAMES_OVER_BUDGET;
+        // Frame counters stay reference. Their window count is too small and
+        // their run-to-run spread too wide for a relative limit to decide a
+        // pass. The rows still show the count and the movement.
         let mut row = Row {
             scope: "interactions".to_string(),
             metric: key.to_string(),
@@ -424,24 +426,19 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             current: counter.over as f64,
             delta: base.map(|base| change(base.over as f64, counter.over as f64)),
             limit: None,
-            gating,
+            gating: false,
             status: RowStatus::Pass,
             windows: Some((base.map(|base| base.n), counter.n)),
         };
         if let Some(base) = base {
             let limit = (base.over as f64 * 1.5).max(base.over as f64 + 3.0);
             row.limit = Some(limit);
-            row.status = if counter.over as f64 > limit {
-                if gating {
-                    RowStatus::Fail
-                } else {
+            row.status =
+                if counter.over as f64 > limit || row.delta.is_some_and(|delta| delta > 10.0) {
                     RowStatus::Warn
-                }
-            } else if row.delta.is_some_and(|delta| delta > 10.0) {
-                RowStatus::Warn
-            } else {
-                RowStatus::Pass
-            };
+                } else {
+                    RowStatus::Pass
+                };
         }
         if row.status == RowStatus::Fail {
             failed = true;
@@ -1521,6 +1518,7 @@ mod tests {
             ("play", stat(1.0, 1.0, 20)),
             ("pause", stat(1.0, 1.0, 20)),
             ("scrub", stat(1.0, 1.0, 20)),
+            ("speed.apply", stat(1.0, 1.0, 20)),
             ("lookup.hit", stat(12.0, 12.0, 20)),
             ("lookup.miss", stat(12.0, 12.0, 20)),
         ] {
@@ -1587,7 +1585,7 @@ mod tests {
     fn a_tap_counter_is_reference_until_the_baseline_has_one() {
         let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
         current.counters.insert(
-            super::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
             crate::result::CounterBlock { n: 40, over: 30 },
         );
         let baseline = with_baseline(record("base", 10.0), 10.0);
@@ -1604,23 +1602,24 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_counter_gates_when_the_baseline_has_one() {
+    fn a_tap_counter_stays_reference_when_the_baseline_has_one() {
         let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
         current.counters.insert(
-            super::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
             crate::result::CounterBlock { n: 40, over: 10 },
         );
         let mut baseline = with_baseline(record("base", 10.0), 10.0);
         baseline.counters.insert(
-            super::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
             crate::result::CounterBlock { n: 40, over: 1 },
         );
         let outcome = judge(&current, Some(&baseline), None);
         assert!(
             outcome.rows.iter().any(|row| {
-                row.metric == "tap.framesOverBudget" && row.status == RowStatus::Fail
+                row.metric == "tap.framesOverBudget" && row.status == RowStatus::Warn
             })
         );
+        assert!(!outcome.rows.iter().any(|row| row.status == RowStatus::Fail));
     }
 
     #[test]
@@ -1936,7 +1935,14 @@ mod tests {
         current
             .interactions
             .insert("scrub.longestGap".to_string(), stat(16.67, 16.67, 20));
-        for kind in ["play", "pause", "scrub", "lookup.hit", "lookup.miss"] {
+        for kind in [
+            "play",
+            "pause",
+            "scrub",
+            "speed.apply",
+            "lookup.hit",
+            "lookup.miss",
+        ] {
             current
                 .interactions
                 .insert(kind.to_string(), stat(1.0, 1.0, 20));

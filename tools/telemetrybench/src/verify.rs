@@ -21,7 +21,7 @@ pub const MAX_BYTES: u64 = 1_048_576;
 
 /// Interaction series that the result derives from the driver rows and frame
 /// windows, in addition to the five raw kinds.
-pub const DERIVED_INTERACTIONS: [&str; 13] = [
+pub const DERIVED_INTERACTIONS: [&str; 12] = [
     "play.tapToState",
     "pause.tapToState",
     "tap.tapToState",
@@ -32,7 +32,6 @@ pub const DERIVED_INTERACTIONS: [&str; 13] = [
     "lookup.resolveMiss",
     "lookup.present",
     "lookup.resume",
-    "speed.apply",
     "step.utterance",
     "step.block",
 ];
@@ -294,26 +293,20 @@ fn check_counters(record: &Record, interaction_events: Option<&[Event]>) -> Resu
     let recomputed = interaction_events
         .map(|events| crate::result::frame_counters(events, record.config.interaction_warmups));
     for (key, stat_key) in [
-        (crate::result::TAP_FRAMES_OVER_BUDGET, "tap.longestGap"),
-        (crate::result::SCRUB_FRAMES_OVER_BUDGET, "scrub.longestGap"),
+        (
+            crate::result::TAP_FRAMES_OVER_BUDGET,
+            Some("tap.longestGap"),
+        ),
+        (
+            crate::result::SCRUB_FRAMES_OVER_BUDGET,
+            Some("scrub.longestGap"),
+        ),
+        (crate::result::SPEED_FRAMES_OVER_BUDGET, None),
+        (crate::result::PLAYBACK_FRAMES_OVER_BUDGET, None),
     ] {
         let Some(counter) = record.counters.get(key) else {
             continue;
         };
-        if counter.over > counter.n {
-            return Err(format!(
-                "{key} counts more over-budget windows than windows"
-            ));
-        }
-        let Some(stat) = record.interactions.get(stat_key) else {
-            return Err(format!("{key} has no {stat_key} samples"));
-        };
-        if stat.n != counter.n {
-            return Err(format!(
-                "{key} window count {} does not match {stat_key} n {}",
-                counter.n, stat.n
-            ));
-        }
         if let Some(recomputed) = &recomputed
             && let Some(expected) = recomputed.get(key)
             && expected != counter
@@ -323,15 +316,19 @@ fn check_counters(record: &Record, interaction_events: Option<&[Event]>) -> Resu
                 counter.over, counter.n, expected.over, expected.n
             ));
         }
-        if counter.over == 0 && stat.max > crate::result::FRAME_BUDGET_MS {
-            return Err(format!(
-                "{key} says no window is over budget but its max is"
-            ));
-        }
-        if counter.over == counter.n && stat.min <= crate::result::FRAME_BUDGET_MS {
-            return Err(format!(
-                "{key} says every window is over budget but its min is not"
-            ));
+        if let Some(stat_key) = stat_key {
+            let Some(stat) = record.interactions.get(stat_key) else {
+                return Err(format!("{key} has no {stat_key} samples"));
+            };
+            if stat.n != counter.n {
+                return Err(format!(
+                    "{key} window count {} does not match {stat_key} n {}",
+                    counter.n, stat.n
+                ));
+            }
+            if counter.over == 0 && stat.max > crate::result::FRAME_BUDGET_MS {
+                return Err(format!("{key} says no frame is over budget but its max is"));
+            }
         }
     }
     Ok(())
