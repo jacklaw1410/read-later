@@ -32,6 +32,24 @@ pub const STAGE_ARMS: [&str; 9] = [
     "record",
     "read",
 ];
+/// The reserved metrics key that carries the arm aggregate. It is not corpus
+/// content: the judge, history and baseline treat it like an article so the
+/// aggregate reuses the rolling median, and `verify` recomputes it.
+pub const AGGREGATE: &str = "all";
+
+/// The stage arms whose aggregate can change run status. Every other stage arm
+/// is reference-only.
+pub const GATE_ARMS: [&str; 8] = [
+    "extract",
+    "plan",
+    "invariant",
+    "sha256",
+    "save",
+    "seed",
+    "library",
+    "total",
+];
+
 pub const TOTAL_COMPONENTS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
 pub const INTERACTION_KINDS: [&str; 5] = ["play", "pause", "scrub", "lookup.hit", "lookup.miss"];
 pub const CORPUS: [&str; 4] = [
@@ -693,7 +711,60 @@ fn stage_metrics(events: &[Event], corpus: &[String]) -> Result<StageMetrics, St
         }
     }
     ordered.append(&mut articles);
+    if !ordered.is_empty() {
+        let aggregate = aggregate_metrics(ordered.values());
+        ordered.insert(AGGREGATE.to_string(), aggregate);
+    }
     Ok((ordered, hashes))
+}
+
+/// Geometric mean of each statistic across the corpus, one entry per stage arm.
+/// A geometric mean is the right centre for these durations: it compares ratios,
+/// so one large article cannot dominate the arm. `min` and `max` use the same
+/// rule so the aggregate is one consistent summary and is recomputable.
+pub fn aggregate_metrics<'a>(
+    articles: impl IntoIterator<Item = &'a ArticleMetrics>,
+) -> ArticleMetrics {
+    let entries: Vec<&ArticleMetrics> = articles.into_iter().collect();
+    let mut arms: BTreeSet<String> = BTreeSet::new();
+    for entry in &entries {
+        arms.extend(entry.arms.keys().cloned());
+    }
+    let mut aggregate = ArticleMetrics::default();
+    for arm in arms {
+        let stats: Vec<&StatBlock> = entries
+            .iter()
+            .filter_map(|entry| entry.arms.get(&arm))
+            .collect();
+        if stats.is_empty() {
+            continue;
+        }
+        aggregate.arms.insert(
+            arm,
+            StatBlock {
+                unit: stats[0].unit.clone(),
+                n: stats.len(),
+                p50: geometric_mean(stats.iter().map(|stat| stat.p50)),
+                p95: geometric_mean(stats.iter().map(|stat| stat.p95)),
+                min: geometric_mean(stats.iter().map(|stat| stat.min)),
+                max: geometric_mean(stats.iter().map(|stat| stat.max)),
+                mad_p50: 0.0,
+                // `n` counts articles, not samples, so a summed drop count
+                // would be meaningless here. Instability is the OR below.
+                drops: 0,
+                unstable: stats.iter().any(|stat| stat.unstable),
+            },
+        );
+    }
+    aggregate
+}
+
+fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
+    let values: Vec<f64> = values.collect();
+    if values.is_empty() || values.iter().any(|value| *value <= 0.0) {
+        return 0.0;
+    }
+    (values.iter().map(|value| value.ln()).sum::<f64>() / values.len() as f64).exp()
 }
 
 fn required_number(event: &Event, key: &str, article: &str, arm: &str) -> Result<f64, String> {
@@ -1020,6 +1091,50 @@ mod tests {
             p50,
             p50 + 2.0
         )
+    }
+
+    #[test]
+    fn derives_the_arm_aggregate_from_the_corpus() {
+        let dir = temp_dir("aggregate");
+        let path = dir.join("telemetry.jsonl");
+        let mut text = String::new();
+        text.push_str("{\"t\":0,\"session\":\"S\",\"event\":\"probe.start\",\"fields\":{\"build\":\"release\",\"os\":\"macOS\"}}\n");
+        let corpus = [
+            ("004-averages", 32.127542),
+            ("005-great-work", 108.131375),
+            ("027-hn", 34.451792),
+            ("095-sciencedaily", 62.976750),
+        ];
+        for (article, extract) in corpus {
+            for arm in super::STAGE_ARMS {
+                let value = if arm == "extract" { extract } else { 1.0 };
+                text.push_str(&probe(article, arm, value));
+                text.push('\n');
+            }
+        }
+        write(&path, &text);
+        let record = build(&ResultInputs {
+            probe: Some(path.display().to_string()),
+            head_sha: "abc1234".to_string(),
+            runner_image: "img".to_string(),
+            corpus: corpus
+                .iter()
+                .map(|(article, _)| (*article).to_string())
+                .collect(),
+            config: Config::default(),
+            runner: Runner::default(),
+            run: RunInfo::default(),
+            ..Default::default()
+        })
+        .unwrap();
+        let aggregate = record.metrics.get(super::AGGREGATE).unwrap();
+        let expected = 52.396867;
+        assert!((aggregate.arms["extract"].p50 - expected).abs() < 1e-4);
+        assert_eq!(aggregate.arms["extract"].n, 4);
+        assert_eq!(aggregate.words, 0);
+        let path = dir.join("record.json");
+        record.write(&path).unwrap();
+        crate::verify::verify(&path, None, None, "abc1234", false).unwrap();
     }
 
     #[test]

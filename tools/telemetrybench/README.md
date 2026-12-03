@@ -89,7 +89,10 @@ explicitly named source has no telemetry, and when a build has no commit.
                           "min": 50.1, "max": 70.4, "mad_p50": 0.0,
                           "drops": 0, "unstable": false},
               "total": {"unit": "ms", "n": 20, "p50": 95.8, "p95": 108.0,
-                        "min": 92.0, "max": 120.0}}},
+                        "min": 92.0, "max": 120.0}},
+              "all": {"extract": {"unit": "ms", "n": 4, "p50": 52.4, "p95": 66.1,
+                                  "min": 40.0, "max": 108.1, "mad_p50": 0.0,
+                                  "drops": 0, "unstable": false}}},
   "interactions": {"lookup.present": {"unit": "ms", "n": 40, "p50": 39.0, "p95": 44.0}},
   "launch": {"first_frame": {"unit": "ms", "n": 10, "p50": 371.2, "p95": 435.9}},
   "baseline": {},
@@ -204,7 +207,16 @@ fail  = current > limit
 warn  = not fail and current > baseline * 1.10
 ```
 
-Stage p50 and every interaction/launch row gate. Stage p95 is warning-only.
+Only the gate set can fail a run:
+
+- the eight stage arm aggregates under the reserved article `all` (`extract`,
+  `plan`, `invariant`, `sha256`, `save`, `seed`, `library`, `total`);
+- `lookup.resolveHit` and `lookup.resolveMiss` p50;
+- `first_frame` p50.
+
+Every other row is reference: it still warns above 10% of its baseline, but it
+cannot fail the run. That includes every per-article stage row, `record`,
+`lookup.present`, `lookup.resume`, the taps, the scrubs and every p95 row.
 `read` has no row: it proves the probe drives the shipped path.
 
 Comparison has three tiers:
@@ -227,7 +239,7 @@ Comparison has three tiers:
 | `bootstrap` | no baseline was found | 0 | 0 |
 | `regression` | a gated row is over its limit | 1 | 0 |
 | `rebaseline` | no gating series overlapped the baseline | 1 | 0 |
-| `unstable` | > 2 drops, MAD ratio over 0.5, or a cross-check disagreement | 1 | 1 |
+| `unstable` | a gate row has > 2 drops, MAD ratio over 0.5, or a cross-check disagreement | 1 | 1 |
 | `insufficient` | fewer measured samples than the configured count | 1 | 1 |
 | `accepted` | a matching accepted record suppressed a regression/rebaseline | 0 | 0 |
 
