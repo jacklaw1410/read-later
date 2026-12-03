@@ -106,6 +106,7 @@ struct Row {
     current: f64,
     delta: Option<f64>,
     limit: Option<f64>,
+    gating: bool,
     status: RowStatus,
 }
 
@@ -602,10 +603,18 @@ fn build_row(
             current: 0.0,
             delta: None,
             limit: None,
+            gating: threshold
+                .as_ref()
+                .map(|threshold| threshold.gating)
+                .unwrap_or(false),
             status: RowStatus::Missing,
         };
     };
     let Some(baseline) = baseline else {
+        let gating = threshold
+            .as_ref()
+            .map(|threshold| threshold.gating)
+            .unwrap_or(false);
         return Row {
             scope: scope.to_string(),
             metric: metric.to_string(),
@@ -614,6 +623,7 @@ fn build_row(
             current,
             delta: None,
             limit: threshold.map(|threshold| limit(0.0, threshold.factor, threshold.floor)),
+            gating,
             status: RowStatus::Missing,
         };
     };
@@ -631,6 +641,7 @@ fn build_row(
             current,
             delta: Some(change(base_value, current)),
             limit: None,
+            gating: false,
             status: RowStatus::Pass,
         };
     };
@@ -658,6 +669,7 @@ fn build_row(
         current,
         delta: Some(delta),
         limit: Some(limit),
+        gating: threshold.gating,
         status,
     }
 }
@@ -966,6 +978,182 @@ pub fn markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
     text
 }
 
+/// The posted summary. `markdown` stays the durable full-table artifact; this
+/// leads with the verdict and keeps the full stage and app tables collapsed.
+pub fn summary_markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
+    let mut text = String::new();
+    let _ = writeln!(text, "## Benchmark verdict");
+    let _ = writeln!(text);
+    let _ = writeln!(
+        text,
+        "**Status:** `{}` ({} mode, head `{}`)",
+        outcome.status.as_str(),
+        mode_name(mode),
+        current.head_sha
+    );
+    if !outcome.note.is_empty() {
+        let _ = writeln!(text);
+        let _ = writeln!(text, "{}", outcome.note);
+    }
+
+    let _ = writeln!(text);
+    let _ = writeln!(text, "### Warning and failing rows");
+    let _ = writeln!(text);
+    let flagged: Vec<&Row> = outcome
+        .rows
+        .iter()
+        .filter(|row| matches!(row.status, RowStatus::Warn | RowStatus::Fail))
+        .collect();
+    if flagged.is_empty() {
+        let _ = writeln!(text, "_No warning or failing rows._");
+    } else {
+        for row in flagged {
+            let _ = writeln!(text, "{}", warning_bullet(row));
+        }
+    }
+
+    let _ = writeln!(text);
+    let _ = writeln!(text, "### Gating metrics");
+    let _ = writeln!(text);
+    let gating: Vec<&Row> = outcome.rows.iter().filter(|row| row.gating).collect();
+    let bootstrap = outcome.status == Status::Bootstrap;
+    if bootstrap {
+        let _ = writeln!(
+            text,
+            "_Bootstrap: no baseline, so the current measurements are shown in the details below._"
+        );
+    } else if gating.is_empty() {
+        let _ = writeln!(text, "_No gating rows in this comparison._");
+    } else {
+        write_row_table(&mut text, &gating);
+    }
+
+    let (stage, app): (Vec<&Row>, Vec<&Row>) = outcome
+        .rows
+        .iter()
+        .partition(|row| !is_app_scope(&row.scope));
+
+    let _ = writeln!(text);
+    if bootstrap {
+        write_current_detail(&mut text, "Stage metrics (current only)", true, current);
+        let _ = writeln!(text);
+        write_current_detail(&mut text, "App metrics (current only)", false, current);
+    } else {
+        write_row_detail(&mut text, "Stage metrics", &stage);
+        let _ = writeln!(text);
+        write_row_detail(&mut text, "App metrics", &app);
+    }
+    text
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Gate => "gate",
+        Mode::Record => "record",
+    }
+}
+
+fn is_app_scope(scope: &str) -> bool {
+    scope == "interactions" || scope == "launch"
+}
+
+fn warning_bullet(row: &Row) -> String {
+    format!(
+        "- **{}** — scope `{}` · metric `{}` · stat `{}` · baseline {} · current {} · delta {} · limit {}",
+        row.status.as_str(),
+        row.scope,
+        row.metric,
+        row.stat,
+        fmt_optional_ms(row.baseline),
+        fmt_ms(row.current),
+        row.delta.map(fmt_delta).unwrap_or_else(|| "-".to_string()),
+        fmt_optional_ms(row.limit),
+    )
+}
+
+fn fmt_optional_ms(value: Option<f64>) -> String {
+    value.map(fmt_ms).unwrap_or_else(|| "-".to_string())
+}
+
+fn write_row_table(text: &mut String, rows: &[&Row]) {
+    let _ = writeln!(
+        text,
+        "| Scope | Metric | Stat | Baseline | Current | Delta | Limit | Status |"
+    );
+    let _ = writeln!(text, "|---|---|---|---:|---:|---:|---:|---|");
+    for row in rows {
+        let _ = writeln!(
+            text,
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            row.scope,
+            row.metric,
+            row.stat,
+            fmt_optional_ms(row.baseline),
+            fmt_ms(row.current),
+            row.delta.map(fmt_delta).unwrap_or_else(|| "-".to_string()),
+            fmt_optional_ms(row.limit),
+            row.status.as_str()
+        );
+    }
+}
+
+fn write_row_detail(text: &mut String, label: &str, rows: &[&Row]) {
+    let _ = writeln!(text, "<details>");
+    let _ = writeln!(text, "<summary>{label} ({} rows)</summary>", rows.len());
+    let _ = writeln!(text);
+    if rows.is_empty() {
+        let _ = writeln!(text, "_No rows._");
+    } else {
+        write_row_table(text, rows);
+    }
+    let _ = writeln!(text);
+    let _ = writeln!(text, "</details>");
+}
+
+fn write_current_detail(text: &mut String, label: &str, stage: bool, current: &Record) {
+    let _ = writeln!(text, "<details>");
+    let _ = writeln!(text, "<summary>{label}</summary>");
+    let _ = writeln!(text);
+    let has_rows = if stage {
+        current.metrics.values().any(|entry| !entry.arms.is_empty())
+    } else {
+        !current.interactions.is_empty() || !current.launch.is_empty()
+    };
+    if has_rows {
+        let _ = writeln!(text, "| Scope | Metric | Stat | Current |");
+        let _ = writeln!(text, "|---|---|---:|---:|");
+    } else {
+        let _ = writeln!(text, "_No rows._");
+    }
+    if stage {
+        for (article, entry) in ordered_articles(current) {
+            for (arm, stat) in &entry.arms {
+                let _ = writeln!(text, "| {article} | {arm} | p50 | {} |", fmt_ms(stat.p50));
+                let _ = writeln!(text, "| {article} | {arm} | p95 | {} |", fmt_ms(stat.p95));
+            }
+        }
+    } else {
+        for (key, stat) in &current.interactions {
+            let _ = writeln!(
+                text,
+                "| interactions | {key} | p50 | {} |",
+                fmt_ms(stat.p50)
+            );
+            let _ = writeln!(
+                text,
+                "| interactions | {key} | p95 | {} |",
+                fmt_ms(stat.p95)
+            );
+        }
+        for (key, stat) in &current.launch {
+            let _ = writeln!(text, "| launch | {key} | p50 | {} |", fmt_ms(stat.p50));
+            let _ = writeln!(text, "| launch | {key} | p95 | {} |", fmt_ms(stat.p95));
+        }
+    }
+    let _ = writeln!(text);
+    let _ = writeln!(text, "</details>");
+}
+
 fn fmt_ms(value: f64) -> String {
     if value < 1.0 {
         format!("{value:.3} ms")
@@ -1093,7 +1281,10 @@ fn cap_history(history: Vec<HistoryRow>) -> Vec<HistoryRow> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Accepted, Mode, RowStatus, Status, judge, latest_after, markdown, threshold};
+    use super::{
+        Accepted, Mode, RowStatus, Status, judge, latest_after, markdown, summary_markdown,
+        threshold,
+    };
     use crate::result::{
         ArticleMetrics, BaselineSeries, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA,
         SUITE, Sets,
@@ -1634,5 +1825,176 @@ mod tests {
                 10.0
             );
         }
+    }
+
+    #[test]
+    fn summary_leads_with_the_verdict_and_collapses_detail() {
+        let current = with_baseline(record("abc", 200.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Regression);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        let verdict = text.find("## Benchmark verdict").unwrap();
+        let status = text.find("**Status:**").unwrap();
+        let bullets = text.find("### Warning and failing rows").unwrap();
+        let gating = text.find("### Gating metrics").unwrap();
+        let detail = text.find("<details>").unwrap();
+        assert!(verdict < status);
+        assert!(status < bullets);
+        assert!(bullets < gating);
+        assert!(gating < detail);
+        assert!(text[bullets..gating].contains("- **fail**"));
+        assert!(
+            text[gating..detail].contains(
+                "| Scope | Metric | Stat | Baseline | Current | Delta | Limit | Status |"
+            )
+        );
+        assert!(text[detail..].contains("<summary>Stage metrics"));
+        assert!(text[detail..].contains("<summary>App metrics"));
+        assert!(!text.contains("<details open>"));
+    }
+
+    #[test]
+    fn summary_bullet_carries_every_row_field() {
+        let current = with_baseline(record("abc", 200.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        let bullet = text
+            .lines()
+            .find(|line| line.starts_with("- **fail**"))
+            .expect("a failing row must be a bullet");
+        for field in [
+            "scope `all`",
+            "metric `extract`",
+            "stat `p50`",
+            "baseline ",
+            "current ",
+            "delta ",
+            "limit ",
+        ] {
+            assert!(bullet.contains(field), "missing {field}: {bullet}");
+        }
+    }
+
+    #[test]
+    fn summary_gating_table_skips_warning_only_rows() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        for arm in current
+            .metrics
+            .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .values_mut()
+        {
+            arm.p95 = 100.0;
+            arm.max = 100.0;
+        }
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Warn);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        assert!(text.contains("- **warn**"));
+        assert!(text.contains("stat `p95`"));
+        let gating = text.find("### Gating metrics").unwrap();
+        let detail = text.find("<details>").unwrap();
+        assert!(!text[gating..detail].contains("| p95 |"));
+        assert!(text[gating..detail].contains("| p50 |"));
+    }
+
+    #[test]
+    fn clean_summary_has_no_bullets_and_keeps_the_detail() {
+        let current = with_baseline(record("abc", 10.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Pass);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        assert!(text.contains("**Status:** `pass`"));
+        assert!(text.contains("_No warning or failing rows._"));
+        assert!(!text.contains("- **warn**"));
+        assert!(!text.contains("- **fail**"));
+        assert!(text.contains("| all | extract | p50 |"));
+        assert!(text.contains("<summary>Stage metrics"));
+        assert!(text.contains("<summary>App metrics"));
+    }
+
+    #[test]
+    fn summary_keeps_unstable_and_insufficient_context() {
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+
+        let mut unstable_current = with_baseline(record("abc", 10.0), 10.0);
+        unstable_current
+            .metrics
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap()
+            .unstable = true;
+        let unstable = judge(&unstable_current, Some(&baseline), None);
+        let text = summary_markdown(&unstable, Mode::Gate, &unstable_current);
+        assert!(text.contains("**Status:** `unstable`"));
+        assert!(text.contains(&unstable.note));
+
+        let mut short_current = with_baseline(record("abc", 10.0), 10.0);
+        for arm in short_current
+            .metrics
+            .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .values_mut()
+        {
+            arm.n = 1;
+        }
+        let insufficient = judge(&short_current, Some(&baseline), None);
+        let text = summary_markdown(&insufficient, Mode::Gate, &short_current);
+        assert!(text.contains("**Status:** `insufficient`"));
+        assert!(text.contains(&insufficient.note));
+    }
+
+    #[test]
+    fn summary_keeps_app_rows_in_the_app_detail() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .interactions
+            .insert("lookup.resolveHit".to_string(), stat(10.0, 20.0, 20));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        let stage = text
+            .split("<summary>Stage metrics")
+            .nth(1)
+            .unwrap()
+            .split("</details>")
+            .next()
+            .unwrap();
+        let app = text.split("<summary>App metrics").nth(1).unwrap();
+        assert!(stage.contains("| all | extract |"));
+        assert!(!stage.contains("| interactions | lookup.resolveHit |"));
+        assert!(app.contains("| interactions | lookup.resolveHit |"));
+    }
+
+    #[test]
+    fn bootstrap_summary_shows_current_only_detail_without_an_empty_table() {
+        let current = record("abc", 10.0);
+        let outcome = judge(&current, None, None);
+        assert_eq!(outcome.status, Status::Bootstrap);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        assert!(text.contains("**Status:** `bootstrap`"));
+        assert!(text.contains("_Bootstrap: no baseline"));
+        assert!(text.contains("| Scope | Metric | Stat | Current |"));
+        assert!(text.contains("| all | extract | p50 |"));
+        assert!(
+            !text.contains(
+                "| Scope | Metric | Stat | Baseline | Current | Delta | Limit | Status |"
+            )
+        );
+        assert!(!text.contains("<details open>"));
     }
 }

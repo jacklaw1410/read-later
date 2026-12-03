@@ -112,6 +112,12 @@ jobs:
             --result-out artifacts/baseline/record.json
             --latest-out artifacts/baseline/latest.next.json
           )
+          # Keep the rolling baseline compatible with a tool built from a
+          # commit that predates --summary.
+          BENCH_HELP="$(tools/telemetrybench/target/debug/telemetrybench --help 2>/dev/null || true)"
+          case "$BENCH_HELP" in
+            *--summary*) ARGS+=(--summary artifacts/baseline/summary.md) ;;
+          esac
           if [ -f artifacts/baseline/latest.json ]; then
             ARGS+=(--baseline artifacts/baseline/latest.json)
           fi
@@ -213,8 +219,11 @@ jobs:
         run: |
           set -euo pipefail
           {
-            if [ -f artifacts/baseline/table.md ]; then
-              sed -n '/^\*\*Status/,$p' artifacts/baseline/table.md
+            if [ -f artifacts/baseline/summary.md ]; then
+              cat artifacts/baseline/summary.md
+              echo
+            elif [ -f artifacts/baseline/table.md ]; then
+              cat artifacts/baseline/table.md
               echo
             fi
             if [ -f artifacts/baseline/schema.json ] &&
