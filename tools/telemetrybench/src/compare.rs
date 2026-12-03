@@ -1083,19 +1083,33 @@ pub fn summary_markdown(outcome: &Outcome, mode: Mode, current: &Record) -> Stri
     }
 
     let _ = writeln!(text);
-    let _ = writeln!(text, "### Warning and failing rows");
+    let _ = writeln!(text, "### Gating warnings and failures");
     let _ = writeln!(text);
     let flagged: Vec<&Row> = outcome
         .rows
         .iter()
-        .filter(|row| matches!(row.status, RowStatus::Warn | RowStatus::Fail))
+        .filter(|row| {
+            row.status == RowStatus::Fail || (row.gating && row.status == RowStatus::Warn)
+        })
         .collect();
+    let reference_warns = outcome
+        .rows
+        .iter()
+        .filter(|row| !row.gating && row.status == RowStatus::Warn)
+        .count();
     if flagged.is_empty() {
-        let _ = writeln!(text, "_No warning or failing rows._");
+        let _ = writeln!(text, "_No gating rows outside their limits._");
     } else {
         for row in flagged {
             let _ = writeln!(text, "{}", warning_bullet(row));
         }
+    }
+    if reference_warns > 0 {
+        let _ = writeln!(text);
+        let _ = writeln!(
+            text,
+            "_{reference_warns} reference rows are above 10% of the baseline; see the collapsed detail._"
+        );
     }
 
     let _ = writeln!(text);
@@ -2092,7 +2106,7 @@ mod tests {
         let text = summary_markdown(&outcome, Mode::Gate, &current);
         let verdict = text.find("## Benchmark verdict").unwrap();
         let status = text.find("**Status:**").unwrap();
-        let bullets = text.find("### Warning and failing rows").unwrap();
+        let bullets = text.find("### Gating warnings and failures").unwrap();
         let gating = text.find("### Gating metrics").unwrap();
         let detail = text.find("<details>").unwrap();
         assert!(verdict < status);
@@ -2152,8 +2166,8 @@ mod tests {
         assert_eq!(outcome.status, Status::Warn);
 
         let text = summary_markdown(&outcome, Mode::Gate, &current);
-        assert!(text.contains("- **warn**"));
-        assert!(text.contains("stat `p95`"));
+        assert!(!text.contains("- **warn**"));
+        assert!(text.contains("reference rows are above 10%"));
         let gating = text.find("### Gating metrics").unwrap();
         let detail = text.find("<details>").unwrap();
         assert!(!text[gating..detail].contains("| p95 |"));
@@ -2169,7 +2183,7 @@ mod tests {
 
         let text = summary_markdown(&outcome, Mode::Gate, &current);
         assert!(text.contains("**Status:** `pass`"));
-        assert!(text.contains("_No warning or failing rows._"));
+        assert!(text.contains("_No gating rows outside their limits._"));
         assert!(!text.contains("- **warn**"));
         assert!(!text.contains("- **fail**"));
         assert!(text.contains("| all | extract | p50 |"));
