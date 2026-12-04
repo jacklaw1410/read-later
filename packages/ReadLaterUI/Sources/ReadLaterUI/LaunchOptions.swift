@@ -47,6 +47,7 @@ public struct LaunchOptions: Equatable, Sendable {
     /// A seeded article a debug run opens instead of a user-saved one.
     public enum ArticleFixture: String, Equatable, Sendable {
         case readerPresentationFixture = "reader-presentation-fixture"
+        case titleRepeatFixture = "title-repeat-fixture"
     }
 
     public static let flagPrefix = "--debug."
@@ -171,7 +172,7 @@ public struct LaunchOptions: Equatable, Sendable {
             if let parsed = ArticleFixture(rawValue: raw) {
                 articleFixture = parsed
             } else {
-                warnings.append("ignored article=\(raw): expected reader-presentation-fixture")
+                warnings.append("ignored article=\(raw): expected reader-presentation-fixture or title-repeat-fixture")
             }
         }
 

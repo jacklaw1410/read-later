@@ -59,7 +59,7 @@ public enum Ingest {
                 blocks: result.blocks,
                 source: page.url.host ?? page.url.absoluteString,
                 sourceSHA256: sha256(page.html),
-                diagnostics: result.footnoteCounts.diagnostics
+                diagnostics: result.diagnostics
             )
             guard !plan.blocks.isEmpty else { return .failure(.failed) }
             telemetry.record(TelemetryName.planReady, fields: [
