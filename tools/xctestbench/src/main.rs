@@ -11,6 +11,7 @@
 //!                    --target <name> [--destination <json>]
 //!                    [--max-percent-regression <percent>]
 //!                    [--max-regression-seconds <seconds>]
+//!                    [--max-relative-standard-deviation <percent>]
 //! xctestbench report --current <json> [--baseline <json>] --outcome <value>
 //!                    [--markdown <file>]
 //! ```
@@ -34,6 +35,7 @@ use serde::de::DeserializeOwned;
 const DEFAULT_METRIC: &str = "com.apple.dt.XCTMetric_Clock.time.monotonic";
 const DEFAULT_MAX_PERCENT_REGRESSION: f64 = 25.0;
 const DEFAULT_MAX_REGRESSION_SECONDS: f64 = 0.01;
+const DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION: f64 = 25.0;
 
 const USAGE: &str = "\
 usage:
@@ -46,6 +48,7 @@ usage:
                      --target <name> [--destination <json>]
                      [--max-percent-regression <percent>]
                      [--max-regression-seconds <seconds>]
+                     [--max-relative-standard-deviation <percent>]
   xctestbench report --current <json> [--baseline <json>] --outcome <value>
                      [--markdown <file>]
 ";
@@ -124,6 +127,8 @@ fn command_export(raw: &[String]) -> Result<(), String> {
         threshold: Some(Threshold {
             max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
             max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
+            max_percent_relative_standard_deviation:
+                DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
         }),
     };
     write_json(Path::new(args.required("out")?), &record)?;
@@ -144,6 +149,7 @@ fn command_render(raw: &[String]) -> Result<(), String> {
             "destination",
             "max-percent-regression",
             "max-regression-seconds",
+            "max-relative-standard-deviation",
         ],
         &[],
     )?;
@@ -155,12 +161,17 @@ fn command_render(raw: &[String]) -> Result<(), String> {
     let recorded = record.threshold.clone().unwrap_or(Threshold {
         max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
         max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
+        max_percent_relative_standard_deviation: DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
     });
     let threshold = Threshold {
         max_percent_regression: args
             .f64_or("max-percent-regression", recorded.max_percent_regression)?,
         max_regression_seconds: args
             .f64_or("max-regression-seconds", recorded.max_regression_seconds)?,
+        max_percent_relative_standard_deviation: args.f64_or(
+            "max-relative-standard-deviation",
+            recorded.max_percent_relative_standard_deviation,
+        )?,
     };
     let path = render::render(
         &record,

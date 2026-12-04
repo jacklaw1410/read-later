@@ -31,6 +31,7 @@ env:
   FIXTURE: 005-great-work.html
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
+  MAX_RELATIVE_STANDARD_DEVIATION: "25"
 
 jobs:
   extract-gate:
@@ -79,7 +80,8 @@ jobs:
             --project apps/apple/ReadLater.xcodeproj \
             --target ReadLaterPerformanceTests \
             --max-percent-regression "$MAX_PERCENT_REGRESSION" \
-            --max-regression-seconds "$MAX_REGRESSION_SECONDS"
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION"
       - name: run the native gate
         id: gate
         run: |
@@ -122,7 +124,8 @@ jobs:
             --project apps/apple/ReadLater.xcodeproj \
             --target ReadLaterPerformanceTests \
             --max-percent-regression "$MAX_PERCENT_REGRESSION" \
-            --max-regression-seconds "$MAX_REGRESSION_SECONDS"
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION"
       - name: prove the baseline round-trip
         if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
         run: |

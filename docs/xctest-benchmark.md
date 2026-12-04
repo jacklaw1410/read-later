@@ -95,12 +95,14 @@ The renderer writes:
 
 - `maxPercentRegression` = 25
 - `maxRegression` = 0.01 s
-- `maxPercentRelativeStandardDeviation` = 10
+- `maxPercentRelativeStandardDeviation` = 25
 
 XCTest fails a measured mean that is worse than both the absolute and the
-percentage limit. Tune these in `.github/workflows/benchmark-xctest.yml` after
-the first clean main runs. The pull-request job is report-only, so tuning cannot
-block a merge.
+percentage limit. It also fails a single iteration above the run mean by more
+than four times the relative standard deviation limit, so that limit is 25, not
+10. Extract runs of roughly 100 ms regularly show one scheduling outlier above
+40%. Tune these in `.github/workflows/benchmark-xctest.yml` after more main
+runs. The pull-request job is report-only, so tuning cannot block a merge.
 
 ## Prove the gate
 

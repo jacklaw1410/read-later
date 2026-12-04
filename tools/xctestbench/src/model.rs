@@ -66,6 +66,12 @@ pub struct Runner {
 pub struct Threshold {
     pub max_percent_regression: f64,
     pub max_regression_seconds: f64,
+    #[serde(default = "default_max_percent_relative_standard_deviation")]
+    pub max_percent_relative_standard_deviation: f64,
+}
+
+fn default_max_percent_relative_standard_deviation() -> f64 {
+    25.0
 }
 
 impl Samples {

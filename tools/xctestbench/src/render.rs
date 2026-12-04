@@ -137,7 +137,7 @@ fn baseline_plist(record: &Record, threshold: &Threshold) -> Result<String, Stri
 					<key>maxPercentRegression</key>
 					<real>{max_percent:.2}</real>
 					<key>maxPercentRelativeStandardDeviation</key>
-					<real>10.00</real>
+					<real>{max_deviation:.2}</real>
 					<key>maxRegression</key>
 					<real>{max_seconds:.9}</real>
 				</dict>
@@ -154,6 +154,7 @@ fn baseline_plist(record: &Record, threshold: &Threshold) -> Result<String, Stri
         display_name = escape(&display_name),
         max_percent = threshold.max_percent_regression,
         max_seconds = threshold.max_regression_seconds,
+        max_deviation = threshold.max_percent_relative_standard_deviation,
     ))
 }
 
@@ -227,6 +228,7 @@ mod tests {
             &Threshold {
                 max_percent_regression: 25.0,
                 max_regression_seconds: 0.01,
+                max_percent_relative_standard_deviation: 25.0,
             },
         )
         .unwrap();
@@ -234,6 +236,8 @@ mod tests {
         assert!(plist.contains("<real>0.052000000</real>"));
         assert!(plist.contains("com.apple.dt.XCTMetric_Clock.time.monotonic"));
         assert!(plist.contains("<key>maxRegression</key>"));
+        assert!(plist.contains("<key>maxPercentRelativeStandardDeviation</key>"));
+        assert!(plist.contains("<real>25.00</real>"));
         assert!(plist.contains("<key>testExtract()</key>"));
     }
 
