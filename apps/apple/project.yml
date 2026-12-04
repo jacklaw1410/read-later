@@ -109,6 +109,25 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
+  # Release XCTest performance target. It has no app host: the shipped package
+  # path runs directly under the test bundle, so no window server is involved.
+  ReadLaterPerformanceTests:
+    type: bundle.unit-test
+    supportedDestinations: [macOS]
+    bundleId: app.readlater.reader.perftests
+    sources:
+      - path: PerformanceTests
+      - path: ../../fixtures/pages/005-great-work.html
+        buildPhase: resources
+    dependencies:
+      - package: ReadLaterCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.perftests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+
   # One UI-test bundle for both destinations. The journeys are grouped by
   # user-facing feature; the platform differences live in Support/.
   ReadLaterE2ETests:
@@ -144,3 +163,13 @@ schemes:
       targets:
         - ReadLaterE2ETests
         - ReadLaterAppTests
+
+  ReadLater-Performance:
+    build:
+      targets:
+        ReadLaterPerformanceTests: [test]
+    test:
+      config: Release
+      gatherCoverageData: false
+      targets:
+        - ReadLaterPerformanceTests

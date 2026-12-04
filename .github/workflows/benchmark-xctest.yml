@@ -1,0 +1,316 @@
+name: benchmark-xctest
+
+# The native XCTest extract gate. A pull request renders the last main
+# baseline from R2 and runs the Release performance test report-only. A main
+# run measures first, then publishes the next baseline. The old telemetry
+# judge stays where it is; this workflow does not read its baseline.
+#
+# The PR job is a regular check but is not required in branch protection yet.
+# A red run reports a regression without blocking the merge.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: benchmark-xctest-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+env:
+  BUCKET: read-later-dev
+  PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
+  PREFIX: benchmarks/xctest/v1
+  METRIC: com.apple.dt.XCTMetric_Clock.time.monotonic
+  PERF_TEST: ExtractPerformanceTests/testExtractPerformance()
+  FIXTURE: 005-great-work.html
+  MAX_PERCENT_REGRESSION: "25"
+  MAX_REGRESSION_SECONDS: "0.01"
+
+jobs:
+  extract-gate:
+    name: extract-gate (report-only)
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.HEAD_SHA }}
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: xcode version
+        id: xcode
+        run: echo "version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
+      - name: build the baseline tool
+        run: cargo test --manifest-path tools/xctestbench/Cargo.toml
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: pull the main baseline from R2
+        id: baseline
+        run: |
+          set -uo pipefail
+          mkdir -p artifacts/xctest
+          code="$(curl -sSL -o artifacts/xctest/baseline.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/latest.json" || true)"
+          case "$code" in
+            200)
+              jq -e '.schema == 1 and .samples.mean > 0' \
+                artifacts/xctest/baseline.json > /dev/null
+              echo "present=true" >> "$GITHUB_OUTPUT"
+              echo "using baseline from $(jq -r '.head_sha // "unknown"' artifacts/xctest/baseline.json)"
+              ;;
+            404)
+              rm -f artifacts/xctest/baseline.json
+              echo "present=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::no main baseline exists yet; this run only measures"
+              ;;
+            *)
+              echo "::error::cannot read the baseline: HTTP $code"
+              exit 1
+              ;;
+          esac
+      - name: render the XCTest baseline
+        if: steps.baseline.outputs.present == 'true'
+        run: |
+          tools/xctestbench/target/debug/xctestbench render \
+            --record artifacts/xctest/baseline.json \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target ReadLaterPerformanceTests \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS"
+      - name: run the native gate
+        id: gate
+        continue-on-error: true
+        run: |
+          rm -rf apps/apple/build/xctest artifacts/xctest/ReadLaterPerformance.xcresult
+          mkdir -p apps/apple/build artifacts/xctest
+          set +e
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-Performance \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath apps/apple/build/xctest \
+            -resultBundlePath "$PWD/artifacts/xctest/ReadLaterPerformance.xcresult" \
+            -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee artifacts/xctest/xcodebuild.log
+          status="${PIPESTATUS[0]}"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::the native XCTest gate failed; this pull request is report-only"
+          fi
+          exit 0
+      - name: export the measurement
+        if: always() && steps.gate.outputs.status != ''
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results metrics \
+            --path artifacts/xctest/ReadLaterPerformance.xcresult \
+            --format json --compact > artifacts/xctest/metrics.json
+          "$GITHUB_WORKSPACE/tools/xctestbench/target/debug/xctestbench" export \
+            --metrics artifacts/xctest/metrics.json \
+            --test "$PERF_TEST" \
+            --metric "$METRIC" \
+            --fixture "$FIXTURE" \
+            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.xcode.outputs.version }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.run_id }}" \
+            --out artifacts/xctest/current.json
+      - name: check the rendered baseline was used
+        if: always() && steps.baseline.outputs.present == 'true' && steps.gate.outputs.status != ''
+        run: |
+          set -euo pipefail
+          loaded="$(jq -r --arg metric "$METRIC" \
+            '[.. | objects | select(.identifier? == $metric) | .baselineAverage? // empty] | first // empty' \
+            artifacts/xctest/metrics.json)"
+          if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
+            echo "::error::XCTest did not load the rendered baseline for this destination"
+            exit 1
+          fi
+          echo "XCTest loaded baselineAverage=$loaded"
+      - name: report
+        if: always()
+        run: |
+          set -uo pipefail
+          if [ -f artifacts/xctest/current.json ]; then
+            if [ "${{ steps.gate.outcome }}" = "success" ]; then
+              outcome=passed
+            else
+              outcome=failed
+            fi
+            args=(--current artifacts/xctest/current.json
+              --outcome "$outcome"
+              --markdown artifacts/xctest/report.md)
+            if [ -n "$BASELINE" ]; then
+              args+=(--baseline "$BASELINE")
+            fi
+            tools/xctestbench/target/debug/xctestbench report "${args[@]}"
+          else
+            echo "## XCTest extract gate" > artifacts/xctest/report.md
+            echo "" >> artifacts/xctest/report.md
+            echo "The performance test produced no measurement." >> artifacts/xctest/report.md
+          fi
+          cat artifacts/xctest/report.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASELINE: ${{ steps.baseline.outputs.present == 'true' && 'artifacts/xctest/baseline.json' || '' }}
+      - name: enforce the native result
+        if: always()
+        run: |
+          if [ -f artifacts/xctest/current.json ] &&
+             [ "${{ steps.baseline.outputs.present }}" = "true" ] &&
+             [ "${{ steps.gate.outcome }}" != "success" ]; then
+            echo "::error::the native XCTest extract gate failed"
+            exit 1
+          fi
+          if [ ! -f artifacts/xctest/current.json ]; then
+            echo "::error::the performance test produced no measurement"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-xctest-pr
+          path: artifacts/xctest
+          if-no-files-found: ignore
+
+  extract-record:
+    name: extract-record
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    environment:
+      # The only place that can write the XCTest baseline prefix.
+      name: benchmark-write
+    env:
+      HEAD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: xcode version
+        id: xcode
+        run: echo "version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
+      - name: build the baseline tool
+        run: cargo test --manifest-path tools/xctestbench/Cargo.toml
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: run the measurement
+        run: |
+          rm -rf apps/apple/build/xctest artifacts/xctest
+          mkdir -p apps/apple/build artifacts/xctest
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-Performance \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath apps/apple/build/xctest \
+            -resultBundlePath "$PWD/artifacts/xctest/ReadLaterPerformance.xcresult" \
+            -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
+            CODE_SIGNING_ALLOWED=NO
+      - name: export the measurement
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/xctest
+          xcrun xcresulttool get test-results metrics \
+            --path artifacts/xctest/ReadLaterPerformance.xcresult \
+            --format json --compact > artifacts/xctest/metrics.json
+          "$GITHUB_WORKSPACE/tools/xctestbench/target/debug/xctestbench" export \
+            --metrics artifacts/xctest/metrics.json \
+            --test "$PERF_TEST" \
+            --metric "$METRIC" \
+            --fixture "$FIXTURE" \
+            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.xcode.outputs.version }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.run_id }}" \
+            --out artifacts/xctest/record.json
+      - name: report the recorded measurement
+        run: |
+          set -euo pipefail
+          tools/xctestbench/target/debug/xctestbench report \
+            --current artifacts/xctest/record.json \
+            --outcome measured \
+            --markdown artifacts/xctest/report.md
+          cat artifacts/xctest/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: publish the record
+        id: publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          key="$PREFIX/records/main/$HEAD_SHA.json"
+          code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
+          case "$code" in
+            200)
+              # A rerun of the same commit must not rewrite its record.
+              curl -fsSL "$PUBLIC/$key" -o artifacts/xctest/record.json
+              echo "record already present at $key"
+              ;;
+            404)
+              npx --yes wrangler@4 r2 object put "$BUCKET/$key" \
+                --file artifacts/xctest/record.json \
+                --content-type application/json \
+                --cache-control "public, max-age=31536000, immutable" \
+                --remote
+              ;;
+            *)
+              echo "::error::cannot check $key: HTTP $code"
+              exit 1
+              ;;
+          esac
+      - name: publish the pointer last
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          latest=artifacts/xctest/latest.json
+          code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/latest.json" || true)"
+          if [ "$code" = "200" ]; then
+            prev="$(jq -r '.recorded_at // empty' "$latest")"
+            next="$(jq -r '.recorded_at // empty' artifacts/xctest/record.json)"
+            if [[ -n "$prev" && ( "$next" < "$prev" || "$next" == "$prev" ) ]]; then
+              echo "::notice::pointer is already at or past $next; skipping"
+              exit 0
+            fi
+          elif [ "$code" != "404" ]; then
+            echo "::error::cannot read the pointer: HTTP $code"
+            exit 1
+          fi
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/latest.json" \
+            --file artifacts/xctest/record.json \
+            --content-type application/json \
+            --cache-control "public, max-age=60" \
+            --remote
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-xctest-record
+          path: artifacts/xctest
+          if-no-files-found: ignore

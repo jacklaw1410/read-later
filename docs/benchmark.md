@@ -1,9 +1,13 @@
 # Benchmark operations
 
-This file is the owner runbook for the benchmark gate. The workflow files and
-`tools/telemetrybench` are code; the steps below need repository administration
-or the R2 write token, so an agent with a normal installation token cannot do
-them.
+This file is the owner runbook for the telemetry benchmark gate. The workflow
+files and `tools/telemetrybench` are code; the steps below need repository
+administration or the R2 write token, so an agent with a normal installation
+token cannot do them.
+
+The native XCTest extract gate is documented in
+[`xctest-benchmark.md`](xctest-benchmark.md). It uses the
+`benchmarks/xctest/v1` prefix and does not read the objects below.
 
 ## What lives where
 
