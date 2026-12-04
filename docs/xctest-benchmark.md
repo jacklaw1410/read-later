@@ -73,7 +73,8 @@ uses to match a baseline to a host.
 
 The job is report-only because it is not required in branch protection. A red
 check reports the regression. It does not block the merge. If no main baseline
-exists yet, the job measures without a baseline and reports `MEASURED`.
+exists yet, the job measures once, renders that record as a bootstrap baseline,
+and runs the test a second time to prove the native baseline round-trip.
 
 ## Main
 

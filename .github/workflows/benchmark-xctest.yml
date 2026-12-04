@@ -114,6 +114,43 @@ jobs:
             --head-sha "$HEAD_SHA" \
             --run-id "${{ github.run_id }}" \
             --out artifacts/xctest/current.json
+      - name: bootstrap the rendered baseline
+        if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
+        run: |
+          tools/xctestbench/target/debug/xctestbench render \
+            --record artifacts/xctest/current.json \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target ReadLaterPerformanceTests \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS"
+      - name: prove the baseline round-trip
+        if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
+        run: |
+          set -o pipefail
+          rm -rf apps/apple/build/xctest-bootstrap artifacts/xctest/Bootstrap.xcresult
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-Performance \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath apps/apple/build/xctest-bootstrap \
+            -resultBundlePath "$PWD/artifacts/xctest/Bootstrap.xcresult" \
+            -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
+            CODE_SIGNING_ALLOWED=NO
+      - name: check the bootstrap baseline was used
+        if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results metrics \
+            --path artifacts/xctest/Bootstrap.xcresult \
+            --format json --compact > artifacts/xctest/bootstrap-metrics.json
+          loaded="$(jq -r --arg metric "$METRIC" \
+            '[.. | objects | select(.identifier? == $metric) | .baselineAverage? // empty] | first // empty' \
+            artifacts/xctest/bootstrap-metrics.json)"
+          if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
+            echo "::error::the bootstrap XCTest baseline was not loaded"
+            exit 1
+          fi
+          echo "bootstrap baseline loaded: baselineAverage=$loaded"
       - name: check the rendered baseline was used
         if: always() && steps.baseline.outputs.present == 'true'
         run: |
