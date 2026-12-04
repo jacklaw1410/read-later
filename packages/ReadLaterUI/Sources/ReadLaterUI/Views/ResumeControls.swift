@@ -13,8 +13,8 @@ public struct HoldResumeControl: View, Equatable {
         self.onResume = onResume
     }
 
-    /// Data-only: the action closure is ignored in equality, so a wash tick
-    /// that rebuilds the parent must not re-evaluate this control (M7).
+    /// Data-only: the action closure is ignored in equality, so a parent that
+    /// re-evaluates for another reason does not re-run this control.
     nonisolated public static func == (lhs: HoldResumeControl, rhs: HoldResumeControl) -> Bool {
         lhs.isHeld == rhs.isHeld && lhs.isPlaying == rhs.isPlaying
     }
@@ -66,7 +66,7 @@ public struct WashResumeControl: View, Equatable {
     }
 
     /// No data: every instance is identical. The parent gates visibility, so
-    /// the control itself never distinguishes a tick (M7).
+    /// the control itself never distinguishes a re-evaluation.
     nonisolated public static func == (lhs: WashResumeControl, rhs: WashResumeControl) -> Bool {
         true
     }

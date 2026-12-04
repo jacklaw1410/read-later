@@ -73,8 +73,7 @@ public struct IconButton: View, Equatable {
     }
 
     /// Data-only: the action closure is recreated on every parent evaluation
-    /// but captures stable targets, so it never distinguishes a tick. Without
-    /// this the whole button subtree re-evaluates per wash word (M7).
+    /// but captures a stable target, so it never distinguishes one.
     nonisolated public static func == (lhs: IconButton, rhs: IconButton) -> Bool {
         lhs.systemName == rhs.systemName
             && lhs.label == rhs.label

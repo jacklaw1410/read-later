@@ -4,16 +4,60 @@ import Observation
 // MARK: - Wash state
 
 /// Observable wash state for one open document.
+///
+/// The global `wordIndex` feeds the rail, clock, transport and overlay. Block
+/// views never read it: each block gets its own `BlockWashState`, and only the
+/// block losing the wash and the block gaining it change on a tick.
 @Observable
 @MainActor
 public final class WashState {
-    public var wordIndex: Int?
+    public private(set) var wordIndex: Int?
+
+    @ObservationIgnored private var cursors: [Int: BlockWashState] = [:]
+    @ObservationIgnored private var blockIDOfWord: ((Int) -> Int?)?
 
     public init(wordIndex: Int? = nil) {
         self.wordIndex = wordIndex
     }
 
+    /// Moves the wash. Only the block losing it and the block gaining it
+    /// observe a change; the old block clears first so a same-block tick
+    /// still updates exactly one cursor.
+    public func move(to newIndex: Int?) {
+        let oldIndex = wordIndex
+        wordIndex = newIndex
+        syncCursors(from: oldIndex, to: newIndex)
+    }
+
+    /// Prepares one cursor per rendered block and fixes the word-to-block map.
+    /// Called once when the reader opens, before the first tick.
+    public func register(blockIDs: [Int], blockIDOfWord: @escaping (Int) -> Int?) {
+        for blockID in blockIDs where cursors[blockID] == nil {
+            cursors[blockID] = BlockWashState()
+        }
+        self.blockIDOfWord = blockIDOfWord
+        syncCursors(from: nil, to: wordIndex)
+    }
+
+    /// The per-block wash input. The cursor is stable for the life of the
+    /// reader, so a block view observes only its own word index.
+    public func cursor(for blockID: Int) -> BlockWashState {
+        if let cursor = cursors[blockID] { return cursor }
+        let cursor = BlockWashState()
+        cursors[blockID] = cursor
+        return cursor
+    }
+
     public func emphasis(for index: Int, isPlaying: Bool, selectedWordIndex: Int?) -> WordEmphasis {
+        Self.emphasis(for: index, wordIndex: wordIndex, isPlaying: isPlaying, selectedWordIndex: selectedWordIndex)
+    }
+
+    public static func emphasis(
+        for index: Int,
+        wordIndex: Int?,
+        isPlaying: Bool,
+        selectedWordIndex: Int?
+    ) -> WordEmphasis {
         let isSpokenWord = wordIndex == index
         let isSelected = selectedWordIndex == index
         if isSpokenWord && isSelected { return .coincide }
@@ -22,6 +66,27 @@ public final class WashState {
         return .none
     }
 
+    private func syncCursors(from old: Int?, to new: Int?) {
+        let oldBlock = old.flatMap { blockIDOfWord?($0) }
+        let newBlock = new.flatMap { blockIDOfWord?($0) }
+        if oldBlock != newBlock, let oldBlock {
+            cursors[oldBlock]?.wordIndex = nil
+        }
+        if let newBlock {
+            cursors[newBlock]?.wordIndex = new
+        }
+    }
+}
+
+/// Wash position inside one block. `nil` means the wash is somewhere else.
+@Observable
+@MainActor
+public final class BlockWashState {
+    public fileprivate(set) var wordIndex: Int?
+
+    public init(wordIndex: Int? = nil) {
+        self.wordIndex = wordIndex
+    }
 }
 
 // MARK: - Playback state

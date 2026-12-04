@@ -57,9 +57,14 @@ struct WashMark: Hashable, Sendable {
 /// `none`. A block normally carries zero to two marks (current/paused word,
 /// selected word).
 @MainActor
-func washMarks(slots: [WordSlot], wash: WashState, playback: PlaybackState, selectedWordIndex: Int?) -> [WashMark] {
+func washMarks(slots: [WordSlot], wordIndex: Int?, playback: PlaybackState, selectedWordIndex: Int?) -> [WashMark] {
     slots.compactMap { slot in
-        let emphasis = wash.emphasis(for: slot.index, isPlaying: playback.isPlaying, selectedWordIndex: selectedWordIndex)
+        let emphasis = WashState.emphasis(
+            for: slot.index,
+            wordIndex: wordIndex,
+            isPlaying: playback.isPlaying,
+            selectedWordIndex: selectedWordIndex
+        )
         guard emphasis.isMarked else { return nil }
         return WashMark(range: slot.range, emphasis: emphasis)
     }

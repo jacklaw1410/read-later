@@ -4,10 +4,9 @@ import SwiftUI
 /// right for previous and next sentence. The identifiers are the canonical
 /// rail IDs, so each control keeps one identifier for the tests.
 ///
-/// Data-only `Equatable`: the parent rebuilds per wash tick, but the glyphs
-/// only change on play/finish transitions. The action closures are recreated
-/// on every parent evaluation yet capture stable targets, so they never
-/// distinguish a tick (M7 second cut).
+/// Data-only `Equatable`: the glyphs only change on play/finish transitions,
+/// and the action closures, though recreated with the parent, capture stable
+/// targets.
 public struct BottomTransport: View, Equatable {
     private let isPlaying: Bool
     private let isFinished: Bool
