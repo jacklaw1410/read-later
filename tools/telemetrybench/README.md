@@ -142,12 +142,15 @@ Fingerprints:
 
 ## CI
 
-`.github/workflows/benchmark.yml` measures in two parallel `macos-15` jobs. Each
-job uploads its raw telemetry and a `runner.json`, and never compares on its own.
-A short Ubuntu job downloads both, checks that the runner metadata agrees, and
-runs one `result` over the stage file, `interactions/` and the launch directories.
-That single record is what `compare` judges. The split exists for wall clock; the
-combine exists because the event fingerprint is observed-source specific.
+`.github/workflows/benchmark.yml` runs the stage suite twice on separate
+`macos-15` runners and the app suite once. Each job uploads its raw telemetry and
+a `runner.json`, and never compares on its own. A short Ubuntu job keeps the
+stage attempt with the lower geometric mean of the gated arm p50s, checks that
+the runner metadata agrees, and runs one `result` over the kept stage file,
+`interactions/` and the launch directories. That single record is what `compare`
+judges. The split exists for wall clock; the combine exists because the event
+fingerprint is observed-source specific; the second stage attempt exists
+because a shared runner host can be much slower with the same code.
 
 The stage job caches SwiftPM output so a repeat run does not recompile the whole
 package graph; `swift test` still rebuilds what the checkout changed. The app is
@@ -280,7 +283,9 @@ commit replaces that commit's rows. A record mode run recomputes each
 plus the MAD of p50). A config or runner change does not start a fresh history:
 the rolling median mixes cohorts until cohort-aware baselines land. A removed
 series keeps its prior baseline entry, so a later run can compare against it
-again.
+again. A pointer with fewer than five aggregate rows derives the missing `all`
+history from each commit's per-article rows; if that still leaves the aggregate
+short, the judge synthesizes it from the per-article baseline series.
 
 An accepted record is JSON with exactly these fields:
 
