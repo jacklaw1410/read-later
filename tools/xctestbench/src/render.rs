@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{Destination, Record};
+use crate::model::{Destination, Record, Threshold};
 
 /// Xcode only consults a shared baseline for the destination whose UUID is
 /// listed in `Info.plist`. One destination is enough for the pinned CI runner.
@@ -12,8 +12,7 @@ pub fn render(
     project: &Path,
     target: &str,
     destination: &Destination,
-    max_percent_regression: f64,
-    max_regression_seconds: f64,
+    threshold: &Threshold,
 ) -> Result<PathBuf, String> {
     let target_uuid = target_uuid(&project.join("project.pbxproj"), target)?;
     let bundle = project
@@ -25,7 +24,7 @@ pub fn render(
 
     fs::write(bundle.join("Info.plist"), info_plist(destination))
         .map_err(|error| format!("cannot write Info.plist: {error}"))?;
-    let baseline = baseline_plist(record, max_percent_regression, max_regression_seconds)?;
+    let baseline = baseline_plist(record, threshold)?;
     let baseline_path = bundle.join(format!("{DESTINATION_UUID}.plist"));
     fs::write(&baseline_path, baseline)
         .map_err(|error| format!("cannot write {}: {error}", baseline_path.display()))?;
@@ -112,11 +111,7 @@ fn info_plist(destination: &Destination) -> String {
     )
 }
 
-fn baseline_plist(
-    record: &Record,
-    max_percent_regression: f64,
-    max_regression_seconds: f64,
-) -> Result<String, String> {
+fn baseline_plist(record: &Record, threshold: &Threshold) -> Result<String, String> {
     let (class, method) = record.baseline_names()?;
     let display_name = match record.head_sha.as_deref() {
         Some(sha) => format!("R2 main {}", &sha[..sha.len().min(12)]),
@@ -157,8 +152,8 @@ fn baseline_plist(
         metric = escape(&record.metric),
         mean = record.samples.mean,
         display_name = escape(&display_name),
-        max_percent = max_percent_regression,
-        max_seconds = max_regression_seconds,
+        max_percent = threshold.max_percent_regression,
+        max_seconds = threshold.max_regression_seconds,
     ))
 }
 
@@ -174,7 +169,9 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{baseline_plist, info_plist, target_uuid};
-    use crate::model::{Destination, LocalComputer, Record, Runner, Samples, TargetDevice};
+    use crate::model::{
+        Destination, LocalComputer, Record, Runner, Samples, TargetDevice, Threshold,
+    };
     use std::fs;
 
     fn record() -> Record {
@@ -225,7 +222,14 @@ mod tests {
 
     #[test]
     fn renders_the_native_baseline() {
-        let plist = baseline_plist(&record(), 25.0, 0.01).unwrap();
+        let plist = baseline_plist(
+            &record(),
+            &Threshold {
+                max_percent_regression: 25.0,
+                max_regression_seconds: 0.01,
+            },
+        )
+        .unwrap();
         assert!(plist.contains("<key>baselineAverage</key>"));
         assert!(plist.contains("<real>0.052000000</real>"));
         assert!(plist.contains("com.apple.dt.XCTMetric_Clock.time.monotonic"));

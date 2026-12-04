@@ -30,7 +30,11 @@ final class ExtractPerformanceTests: XCTestCase {
         let options = XCTMeasureOptions()
         options.iterationCount = Self.iterations
         measure(metrics: [XCTClockMetric()], options: options) {
-            _ = try? extractor.extract(html: html, source: source, httpStatus: 200)
+            do {
+                _ = try extractor.extract(html: html, source: source, httpStatus: 200)
+            } catch {
+                XCTFail("extract failed inside the measured block: \(error)")
+            }
         }
     }
 }

@@ -63,8 +63,10 @@ uses to match a baseline to a host.
 
 1. Pull `latest.json` from R2.
 2. Render `.xcbaseline` under
-   `apps/apple/ReadLater.xcodeproj/xcshareddata/xcbaselines/` for the current
-   runner. The target bundle name comes from `project.pbxproj`.
+   `apps/apple/ReadLater.xcodeproj/xcshareddata/xcbaselines/` for the destination
+   stored in the baseline record. The target bundle name comes from
+   `project.pbxproj`. A different runner fingerprint is therefore reported as a
+   missing baseline, not silently measured against another host.
 3. Run the Release test with `xcodebuild test`.
 4. Export the measured values from the result bundle.
 5. Write a summary and fail the check when the native baseline fails.

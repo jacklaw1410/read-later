@@ -148,17 +148,26 @@ fn command_render(raw: &[String]) -> Result<(), String> {
         &[],
     )?;
     let record: Record = read_json(Path::new(args.required("record")?))?;
-    let destination = match args.value("destination") {
+    let destination: model::Destination = match args.value("destination") {
         Some(path) => read_json(Path::new(path))?,
-        None => host::destination()?,
+        None => record.destination.clone(),
+    };
+    let recorded = record.threshold.clone().unwrap_or(Threshold {
+        max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
+        max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
+    });
+    let threshold = Threshold {
+        max_percent_regression: args
+            .f64_or("max-percent-regression", recorded.max_percent_regression)?,
+        max_regression_seconds: args
+            .f64_or("max-regression-seconds", recorded.max_regression_seconds)?,
     };
     let path = render::render(
         &record,
         Path::new(args.required("project")?),
         args.required("target")?,
         &destination,
-        args.f64_or("max-percent-regression", DEFAULT_MAX_PERCENT_REGRESSION)?,
-        args.f64_or("max-regression-seconds", DEFAULT_MAX_REGRESSION_SECONDS)?,
+        &threshold,
     )?;
     println!("rendered {}", path.display());
     Ok(())

@@ -15,6 +15,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: benchmark-xctest-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
@@ -40,23 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ env.HEAD_SHA }}
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: echo "version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
-      - name: build the baseline tool
-        run: cargo test --manifest-path tools/xctestbench/Cargo.toml
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
+      - uses: ./.github/actions/xctest-setup
+        id: setup
       - name: pull the main baseline from R2
         id: baseline
         run: |
@@ -92,11 +82,10 @@ jobs:
             --max-regression-seconds "$MAX_REGRESSION_SECONDS"
       - name: run the native gate
         id: gate
-        continue-on-error: true
         run: |
+          set -o pipefail
           rm -rf apps/apple/build/xctest artifacts/xctest/ReadLaterPerformance.xcresult
           mkdir -p apps/apple/build artifacts/xctest
-          set +e
           xcodebuild test \
             -project apps/apple/ReadLater.xcodeproj \
             -scheme ReadLater-Performance \
@@ -106,14 +95,8 @@ jobs:
             -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee artifacts/xctest/xcodebuild.log
-          status="${PIPESTATUS[0]}"
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-          if [ "$status" -ne 0 ]; then
-            echo "::warning::the native XCTest gate failed; this pull request is report-only"
-          fi
-          exit 0
       - name: export the measurement
-        if: always() && steps.gate.outputs.status != ''
+        if: always()
         run: |
           set -euo pipefail
           xcrun xcresulttool get test-results metrics \
@@ -125,14 +108,14 @@ jobs:
             --metric "$METRIC" \
             --fixture "$FIXTURE" \
             --runner-image "macos-15-${ImageVersion:-unknown}" \
-            --xcode "${{ steps.xcode.outputs.version }}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
             --head-sha "$HEAD_SHA" \
             --run-id "${{ github.run_id }}" \
             --out artifacts/xctest/current.json
       - name: check the rendered baseline was used
-        if: always() && steps.baseline.outputs.present == 'true' && steps.gate.outputs.status != ''
+        if: always() && steps.baseline.outputs.present == 'true'
         run: |
           set -euo pipefail
           loaded="$(jq -r --arg metric "$METRIC" \
@@ -202,22 +185,8 @@ jobs:
       HEAD_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: echo "version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
-      - name: build the baseline tool
-        run: cargo test --manifest-path tools/xctestbench/Cargo.toml
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
+      - uses: ./.github/actions/xctest-setup
+        id: setup
       - name: run the measurement
         run: |
           rm -rf apps/apple/build/xctest artifacts/xctest
@@ -243,7 +212,7 @@ jobs:
             --metric "$METRIC" \
             --fixture "$FIXTURE" \
             --runner-image "macos-15-${ImageVersion:-unknown}" \
-            --xcode "${{ steps.xcode.outputs.version }}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
             --head-sha "$HEAD_SHA" \

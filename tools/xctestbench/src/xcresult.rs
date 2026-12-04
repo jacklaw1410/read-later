@@ -48,7 +48,11 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Vec
                 }
                 if let Some(measurements) = value.get("measurements").and_then(Value::as_array) {
                     for measurement in measurements {
-                        if let Some(number) = measurement.get("value").and_then(Value::as_f64) {
+                        if let Some(number) = measurement.as_f64() {
+                            values.push(number);
+                        } else if let Some(number) =
+                            measurement.get("value").and_then(Value::as_f64)
+                        {
                             values.push(number);
                         }
                     }
@@ -106,11 +110,11 @@ mod tests {
                 "testRuns": [
                     {"metrics": [{
                         "identifier": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-                        "measurements": [{"value": 0.02}, {"value": 0.03}]
+                        "measurements": [0.02, 0.03]
                     }]},
                     {"metrics": [{
                         "identifier": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-                        "measurements": [{"value": 0.04}]
+                        "measurements": [0.04]
                     }]}
                 ]
             }
