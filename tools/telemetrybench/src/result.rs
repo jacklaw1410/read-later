@@ -789,7 +789,7 @@ pub fn aggregate_metrics<'a>(
     aggregate
 }
 
-fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
+pub(crate) fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
     let values: Vec<f64> = values.collect();
     if values.is_empty() || values.iter().any(|value| *value <= 0.0) {
         return 0.0;
