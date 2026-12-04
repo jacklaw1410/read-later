@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::result::{
     AGGREGATE, BaselineSeries, FRAME_COUNTERS, GATE_ARMS, HistoryRow, INTERACTION_KINDS, Record,
-    STAGE_ARMS,
+    STAGE_ARMS, geometric_mean,
 };
 use crate::stats::{change, limit, mad, median};
 
@@ -263,6 +263,89 @@ impl Outcome {
     }
 }
 
+/// Aggregate rows landed after the per-article rows, so a pointer written
+/// before a full aggregate window existed can gate on fewer runs than the
+/// articles it summarizes. Derive the missing aggregate from the per-article
+/// baselines until the next record backfills its history.
+fn effective_baseline(baseline: &Record) -> BTreeMap<String, BTreeMap<String, BaselineSeries>> {
+    let mut series = baseline.baseline.clone();
+    let Some(aggregate) = series.get(AGGREGATE) else {
+        return series;
+    };
+    let short = aggregate.is_empty() || aggregate.values().any(|stat| stat.runs < MEDIAN_RUNS);
+    if !short {
+        return series;
+    }
+
+    let mut history = baseline.history.clone();
+    backfill_aggregate_history(&mut history);
+    let mut rows: BTreeMap<String, Vec<&HistoryRow>> = BTreeMap::new();
+    for row in &history {
+        if row.scope == "stage" && row.article.as_deref() == Some(AGGREGATE) {
+            rows.entry(row.arm.clone()).or_default().push(row);
+        }
+    }
+    let mut derived = BTreeMap::new();
+    for (arm, values) in rows {
+        let tail: Vec<&HistoryRow> = values
+            .iter()
+            .rev()
+            .take(MEDIAN_RUNS)
+            .rev()
+            .copied()
+            .collect();
+        if tail.len() < MEDIAN_RUNS {
+            continue;
+        }
+        let p50s: Vec<f64> = tail.iter().map(|row| row.p50).collect();
+        let p95s: Vec<f64> = tail.iter().map(|row| row.p95).collect();
+        derived.insert(
+            arm,
+            BaselineSeries {
+                p50: median(&p50s),
+                p95: median(&p95s),
+                runs: tail.len(),
+                mad_p50: mad(&p50s),
+            },
+        );
+    }
+
+    for arm in STAGE_ARMS.iter().copied().chain(["total"]) {
+        if derived.contains_key(arm) {
+            continue;
+        }
+        let stats: Vec<&BaselineSeries> = series
+            .iter()
+            .filter(|(article, _)| article.as_str() != AGGREGATE)
+            .filter_map(|(_, arms)| arms.get(arm))
+            .collect();
+        if stats.len() < 2 {
+            continue;
+        }
+        let runs = stats.iter().map(|stat| stat.runs).min().unwrap_or(0);
+        if runs < MEDIAN_RUNS {
+            continue;
+        }
+        derived.insert(
+            arm.to_string(),
+            BaselineSeries {
+                p50: geometric_mean(stats.iter().map(|stat| stat.p50)),
+                p95: geometric_mean(stats.iter().map(|stat| stat.p95)),
+                runs,
+                mad_p50: 0.0,
+            },
+        );
+    }
+
+    if !derived.is_empty() {
+        series
+            .entry(AGGREGATE.to_string())
+            .or_default()
+            .extend(derived);
+    }
+    series
+}
+
 pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Accepted>) -> Outcome {
     let Some(baseline) = baseline else {
         return Outcome::new(
@@ -272,6 +355,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         );
     };
 
+    let baseline_series = effective_baseline(baseline);
     let context = context_changes(baseline, current);
     let mut rows = Vec::new();
     let mut compared = 0usize;
@@ -294,10 +378,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             let Some((p50, p95)) = stage_threshold(arm, gating) else {
                 continue;
             };
-            let base = baseline
-                .baseline
-                .get(article)
-                .and_then(|arms| arms.get(arm));
+            let base = baseline_series.get(article).and_then(|arms| arms.get(arm));
             if base.is_none() && !aggregate {
                 added.insert(format!("{article}/{arm}"));
             }
@@ -333,8 +414,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         let Some((p50, p95)) = interaction_threshold(key) else {
             continue;
         };
-        let base = baseline
-            .baseline
+        let base = baseline_series
             .get("interactions")
             .and_then(|series| series.get(key));
         if base.is_none() && optional_frame_series(key) {
@@ -379,8 +459,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         let Some((p50, p95)) = launch_threshold(key) else {
             continue;
         };
-        let base = baseline
-            .baseline
+        let base = baseline_series
             .get("launch")
             .and_then(|series| series.get(key));
         if base.is_none() {
@@ -452,7 +531,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
     // A series that the baseline has and the current record does not is a
     // benchmark-set loss. Per-article arms need this walk; the union in
     // `sets.arms` cannot see one article losing an arm.
-    for (article, series) in &baseline.baseline {
+    for (article, series) in &baseline_series {
         if article == "interactions" || article == "launch" || article == AGGREGATE {
             continue;
         }
@@ -473,7 +552,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             rows.push(row);
         }
     }
-    if let Some(series) = baseline.baseline.get("interactions") {
+    if let Some(series) = baseline_series.get("interactions") {
         for (key, base) in series {
             if current.interactions.contains_key(key) {
                 continue;
@@ -507,7 +586,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             rows.push(row);
         }
     }
-    if let Some(series) = baseline.baseline.get("launch") {
+    if let Some(series) = baseline_series.get("launch") {
         for (key, base) in series {
             if current.launch.contains_key(key) {
                 continue;
@@ -1333,6 +1412,7 @@ pub fn latest_after(current: &Record, prior: Option<&Record>, append: bool) -> R
             p95: stat.p95,
         });
     }
+    backfill_aggregate_history(&mut history);
     history = cap_history(history);
 
     let mut baseline = prior
@@ -1378,6 +1458,53 @@ pub fn latest_after(current: &Record, prior: Option<&Record>, append: bool) -> R
     latest.history = history;
     latest.baseline = baseline;
     latest
+}
+
+/// Older records have per-article stage rows but no aggregate row because the
+/// aggregate landed later. Derive it from the articles in the same commit so
+/// the gating series sees the same five-run window as the articles it groups.
+fn backfill_aggregate_history(history: &mut Vec<HistoryRow>) {
+    let mut order: Vec<String> = Vec::new();
+    let mut grouped: BTreeMap<String, Vec<HistoryRow>> = BTreeMap::new();
+    for row in history.drain(..) {
+        if !grouped.contains_key(&row.commit) {
+            order.push(row.commit.clone());
+        }
+        grouped.entry(row.commit.clone()).or_default().push(row);
+    }
+
+    let mut rebuilt = Vec::with_capacity(history.capacity());
+    for commit in order {
+        let rows = grouped.remove(&commit).expect("grouped commit");
+        let existing: BTreeSet<String> = rows
+            .iter()
+            .filter(|row| row.scope == "stage" && row.article.as_deref() == Some(AGGREGATE))
+            .map(|row| row.arm.clone())
+            .collect();
+        let mut arms: BTreeMap<String, Vec<&HistoryRow>> = BTreeMap::new();
+        for row in &rows {
+            if row.scope == "stage" && row.article.as_deref() != Some(AGGREGATE) {
+                arms.entry(row.arm.clone()).or_default().push(row);
+            }
+        }
+        let mut derived = Vec::new();
+        for (arm, values) in arms {
+            if existing.contains(&arm) || values.len() < 2 {
+                continue;
+            }
+            derived.push(HistoryRow {
+                commit: commit.clone(),
+                scope: "stage".to_string(),
+                article: Some(AGGREGATE.to_string()),
+                arm,
+                p50: geometric_mean(values.iter().map(|row| row.p50)),
+                p95: geometric_mean(values.iter().map(|row| row.p95)),
+            });
+        }
+        rebuilt.extend(rows);
+        rebuilt.extend(derived);
+    }
+    *history = rebuilt;
 }
 
 fn cap_history(history: Vec<HistoryRow>) -> Vec<HistoryRow> {
@@ -1959,8 +2086,17 @@ mod tests {
 
     #[test]
     fn a_baseline_without_the_aggregate_is_a_rebaseline() {
-        let current = with_baseline(record("abc", 10.0), 10.0);
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
         let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        let extra = current.metrics["004-averages"].clone();
+        current
+            .metrics
+            .insert("005-great-work".to_string(), extra.clone());
+        baseline.metrics.insert("005-great-work".to_string(), extra);
+        let series = baseline.baseline["004-averages"].clone();
+        baseline
+            .baseline
+            .insert("005-great-work".to_string(), series);
         baseline.baseline.remove(super::AGGREGATE);
         let outcome = judge(&current, Some(&baseline), None);
         assert_eq!(outcome.status, Status::Rebaseline);
@@ -2093,6 +2229,72 @@ mod tests {
                 10.0
             );
         }
+    }
+
+    #[test]
+    fn history_backfills_an_aggregate_for_older_commits() {
+        let mut prior = record("base", 10.0);
+        prior.history = vec![
+            super::HistoryRow {
+                commit: "old".to_string(),
+                scope: "stage".to_string(),
+                article: Some("004-averages".to_string()),
+                arm: "extract".to_string(),
+                p50: 10.0,
+                p95: 10.0,
+            },
+            super::HistoryRow {
+                commit: "old".to_string(),
+                scope: "stage".to_string(),
+                article: Some("005-great-work".to_string()),
+                arm: "extract".to_string(),
+                p50: 40.0,
+                p95: 40.0,
+            },
+        ];
+        let latest = latest_after(&record("new", 20.0), Some(&prior), true);
+        let derived: Vec<&super::HistoryRow> = latest
+            .history
+            .iter()
+            .filter(|row| {
+                row.commit == "old"
+                    && row.article.as_deref() == Some(super::AGGREGATE)
+                    && row.arm == "extract"
+            })
+            .collect();
+        assert_eq!(derived.len(), 1);
+        assert!((derived[0].p50 - 20.0).abs() < 1e-9);
+        assert_eq!(latest.baseline[super::AGGREGATE]["extract"].runs, 2);
+        assert!((latest.baseline[super::AGGREGATE]["extract"].p50 - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_aggregate_baseline_falls_back_to_its_articles() {
+        let mut baseline = with_baseline(record("base", 100.0), 100.0);
+        let article = baseline.baseline.get_mut("004-averages").unwrap();
+        for stat in article.values_mut() {
+            stat.p50 = 10.0;
+            stat.p95 = 10.0;
+        }
+        let mut other = article.clone();
+        for stat in other.values_mut() {
+            stat.p50 = 40.0;
+            stat.p95 = 40.0;
+        }
+        baseline
+            .baseline
+            .insert("005-great-work".to_string(), other);
+        baseline
+            .baseline
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .get_mut("extract")
+            .unwrap()
+            .runs = 4;
+
+        let current = record("abc", 30.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Regression);
     }
 
     #[test]

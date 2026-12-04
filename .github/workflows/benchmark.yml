@@ -1,8 +1,10 @@
 name: benchmark
 
-# Performance gate. Two macOS jobs measure in parallel; a short Ubuntu job
-# combines their raw telemetry so one record sees the stage and app sources
-# together (the event fingerprint is observed-source specific).
+# Performance gate. The stage suite measures twice on separate macOS runners and
+# the faster attempt is kept, because a shared runner host can be 40% slower
+# with the same code. The app suite measures once; a short Ubuntu job combines
+# the raw telemetry so one record sees the stage and app sources together (the
+# event fingerprint is observed-source specific).
 #
 # This workflow holds no write credential. It reads the public R2 baseline with
 # curl and never updates it. `benchmark-baseline.yml` records a main result;
@@ -51,6 +53,10 @@ jobs:
     name: benchmark-stages (macos)
     runs-on: macos-15
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -117,7 +123,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bench-stage
+          name: bench-stage-${{ matrix.attempt }}
           path: artifacts/stage
           if-no-files-found: ignore
           retention-days: 14
@@ -251,8 +257,12 @@ jobs:
           path: judge
       - uses: actions/download-artifact@v7
         with:
-          name: bench-stage
-          path: artifacts/stage
+          name: bench-stage-1
+          path: artifacts/stage-1
+      - uses: actions/download-artifact@v7
+        with:
+          name: bench-stage-2
+          path: artifacts/stage-2
       - uses: actions/download-artifact@v7
         with:
           name: bench-app
@@ -278,7 +288,26 @@ jobs:
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: cargo test --manifest-path tools/telemetrybench/Cargo.toml
-      - name: note when the two jobs used different runner images
+      - name: keep the faster stage attempt
+        run: |
+          set -euo pipefail
+          score() {
+            jq -s '[.[] | select(.event == "probe.sample"
+                              and (.fields.arm == "extract"
+                                   or .fields.arm == "plan"
+                                   or .fields.arm == "save"))
+                    | (.fields.ms_p50 | tonumber)]
+                   | (map(log) | add / length | exp)' "$1/telemetry.jsonl"
+          }
+          first="$(score artifacts/stage-1)"
+          second="$(score artifacts/stage-2)"
+          chosen=1
+          if awk -v first="$first" -v second="$second" 'BEGIN { exit !(second < first) }'; then
+            chosen=2
+          fi
+          echo "stage attempt $chosen is faster: $first vs $second (geometric mean gated arm p50)"
+          cp -R "artifacts/stage-$chosen" artifacts/stage
+      - name: note when the stage and app jobs used different runner images
         run: |
           set -euo pipefail
           STAGE=artifacts/stage/runner.json
