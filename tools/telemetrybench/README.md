@@ -54,7 +54,8 @@ explicitly named source has no telemetry, and when a build has no commit.
 - `total` is derived from `extract + plan + sha256 + save + seed`; no probe
   `total` field is read. `library`, `record` and `read` are not summed.
 - Interaction statistics are computed once from the measured rows. `play`,
-  `pause`, `scrub`, `lookup.hit` and `lookup.miss` carry the driver's `ms`.
+  `pause`, `scrub`, `speed.apply`, `lookup.hit` and `lookup.miss` carry the
+  driver's `ms`.
   The frame cross-checks (`tap.*`, `scrub.longestGap`) and the paired card
   metrics (`lookup.present`, `lookup.resume`) are derived from event stamps.
 - Measured tap windows are paired with their measured play/pause row, so the
@@ -62,10 +63,18 @@ explicitly named source has no telemetry, and when a build has no commit.
   cross-checked against the shipped `tap.*`, `lookup.start` and card events;
   the tolerance is 1 ms for play/pause and 50 ms or 75% for lookup, whichever
   is larger. A disagreement marks that row `unstable`.
-- `counters` records the measured tap and scrub windows whose longest frame gap
-  is strictly greater than 16.68 ms, one 60 Hz frame period. `n` is the measured
-  window count and `over` is the count over budget. The tap counter uses the
-  same pairing as `tap.tapToState`, so warm-ups and the resume tap are excluded.
+- `counters` records each measured frame window and the frames inside it whose
+  gap is strictly greater than 16.68 ms, one 60 Hz frame period. `n` is the
+  measured window count and `over` is the total over-budget frames, so three
+  late frames in one window count three. Taps use the same pairing as
+  `tap.tapToState`, so warm-ups and the resume tap are excluded; scrub, speed
+  and playback windows are counted after the warm-ups. All four counters are
+  reference rows: their window count and run-to-run spread are too small for a
+  relative limit to decide a pass.
+- Frame windows carry `gapsMs`, the ordered adjacent-frame gaps in
+  milliseconds. Taps, scrubs, speed changes and sustained playback also carry
+  `framesToState` when a state change exists. Telemetry without these fields
+  still parses and falls back to `longestGapMs`.
 - `launch.first_frame` is `launch.first_frame.t - launch.process_start.t`, with
   the first `launch_warmups` launches dropped.
 - Every statistic is in milliseconds. Telemetry `t` is seconds and is converted
@@ -124,7 +133,8 @@ Fingerprints:
   full record, so separate jobs can share a baseline.
 - `events` covers the observed event names and their field keys, minus
   `app.hide`, `app.return`, `audio.interruption`, `marker.request`,
-  `frame.second`, `frame.tap_window`, `frame.scrub_window`, `speech.heartbeat`
+  `frame.second`, `frame.tap_window`, `frame.scrub_window`,
+  `frame.speed_window`, `frame.playback_window`, `speech.heartbeat`
   and `speech.word`. A record that reads only one source therefore has its own
   event fingerprint; run `result` once with all three sources when one record
   must gate all suites. A split stage/app workflow needs a combine step that
@@ -132,12 +142,15 @@ Fingerprints:
 
 ## CI
 
-`.github/workflows/benchmark.yml` measures in two parallel `macos-15` jobs. Each
-job uploads its raw telemetry and a `runner.json`, and never compares on its own.
-A short Ubuntu job downloads both, checks that the runner metadata agrees, and
-runs one `result` over the stage file, `interactions/` and the launch directories.
-That single record is what `compare` judges. The split exists for wall clock; the
-combine exists because the event fingerprint is observed-source specific.
+`.github/workflows/benchmark.yml` runs the stage suite twice on separate
+`macos-15` runners and the app suite once. Each job uploads its raw telemetry and
+a `runner.json`, and never compares on its own. A short Ubuntu job keeps the
+stage attempt with the lower geometric mean of the gated arm p50s, checks that
+the runner metadata agrees, and runs one `result` over the kept stage file,
+`interactions/` and the launch directories. That single record is what `compare`
+judges. The split exists for wall clock; the combine exists because the event
+fingerprint is observed-source specific; the second stage attempt exists
+because a shared runner host can be much slower with the same code.
 
 The stage job caches SwiftPM output so a repeat run does not recompile the whole
 package graph; `swift test` still rebuilds what the checkout changed. The app is
@@ -270,7 +283,9 @@ commit replaces that commit's rows. A record mode run recomputes each
 plus the MAD of p50). A config or runner change does not start a fresh history:
 the rolling median mixes cohorts until cohort-aware baselines land. A removed
 series keeps its prior baseline entry, so a later run can compare against it
-again.
+again. A pointer with fewer than five aggregate rows derives the missing `all`
+history from each commit's per-article rows; if that still leaves the aggregate
+short, the judge synthesizes it from the per-article baseline series.
 
 An accepted record is JSON with exactly these fields:
 

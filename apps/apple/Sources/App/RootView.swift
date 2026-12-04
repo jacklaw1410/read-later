@@ -253,12 +253,9 @@ struct ReaderScreen: View {
 
     private var reader: some View {
         ReaderView(
-            document: session.document,
-            blockRoles: session.blockRoles,
-            wash: session.washState,
+            input: session.readerInput,
             playback: session.playbackState,
             selectedWordIndex: session.lookup.selectedWordIndex,
-            spoken: session.spoken,
             autoScroll: session.playbackState.autoScroll && !session.playbackState.isScrubbing,
             isScrubbing: session.playbackState.isScrubbing,
             returnToken: returnToken,
@@ -527,9 +524,8 @@ struct ReaderScreen: View {
 /// state, and neither reads per-word state. The dot now follows follow state
 /// alone; an off-screen wash is the wash resume control's job.
 ///
-/// Equatable (data-only, closures ignored): the parent rebuilds every tick
-/// with identical values, and without this the bar, menu and icon buttons
-/// re-evaluate per wash word (M7).
+/// Data-only (closures ignored): these plain values often stay equal while
+/// the screen re-evaluates for playback or lookup.
 struct ReaderChrome: View, Equatable {
     let title: String
     let isFollowing: Bool

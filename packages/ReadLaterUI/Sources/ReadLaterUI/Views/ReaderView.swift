@@ -1,17 +1,16 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Reads a document in order. The body renders `document.bodyBlocks`; notes
+/// Reads a document in order. The body renders `input.blocks`; notes
 /// render in a `Notes` section at the end. The caller owns the player and any
 /// overlay: the player sits below the scroll view, the overlay layers on top.
 public struct ReaderView<Player: View, Overlay: View>: View {
-    private let document: ReadLaterCore.Document
-    /// Built once when the document opens. Read here, never recomputed in `body`.
-    private let blockRoles: BlockRoles
-    private let wash: WashState
+    /// Article-wide data and one input per block. Built once when the document
+    /// opens. It holds no document-wide wash model, so a wash tick cannot
+    /// invalidate this view.
+    private let input: ReaderInput
     private let playback: PlaybackState
     private let selectedWordIndex: Int?
-    private let spoken: SpokenWordNumbering
     private let autoScroll: Bool
     private let isScrubbing: Bool
     /// Bumped by the caller to scroll back to the wash block. Leaving Hold
@@ -43,12 +42,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     @State private var firstFrameProbe: ReaderFirstFrameProbe?
 
     public init(
-        document: ReadLaterCore.Document,
-        blockRoles: BlockRoles,
-        wash: WashState,
+        input: ReaderInput,
         playback: PlaybackState,
         selectedWordIndex: Int? = nil,
-        spoken: SpokenWordNumbering,
         autoScroll: Bool,
         isScrubbing: Bool = false,
         returnToken: Int = 0,
@@ -62,12 +58,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         @ViewBuilder player: @escaping () -> Player,
         @ViewBuilder overlay: @escaping () -> Overlay
     ) {
-        self.document = document
-        self.blockRoles = blockRoles
-        self.wash = wash
+        self.input = input
         self.playback = playback
         self.selectedWordIndex = selectedWordIndex
-        self.spoken = spoken
         self.autoScroll = autoScroll
         self.isScrubbing = isScrubbing
         self.returnToken = returnToken
@@ -82,18 +75,12 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         self.overlay = overlay
     }
 
-    /// True when this block holds the word the voice is on.
-    private func holdsWash(_ blockID: Int) -> Bool {
-        guard let index = wash.wordIndex else { return false }
-        return spoken.byBlock[blockID]?.contains { $0.index == index } ?? false
-    }
-
     private var metaLine: String {
-        let host = document.url?.host() ?? "pasted text"
+        let host = input.document.url?.host() ?? "pasted text"
         // Short enough for one line at the narrowest window. The counts are
         // the voice's own numbers, so the subhead cannot claim a word the
         // reader will not hear.
-        return "\(host) · \(blockRoles.spokenWordCount) words · \(blockRoles.skippedRegionCount) skipped"
+        return "\(host) · \(input.blockRoles.spokenWordCount) words · \(input.blockRoles.skippedRegionCount) skipped"
     }
 
     /// The embed open-original action for one block. Nil unless the caller
@@ -107,8 +94,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     /// The block holding the wash word, for the return scroll. Per-block
     /// `scrollTo` is the accepted grain: SwiftUI cannot address a word.
     private var washBlockID: Int? {
-        guard let index = wash.wordIndex else { return nil }
-        return spoken.word(at: index)?.blockID
+        input.blocks.first { $0.washCursor.wordIndex != nil }?.id
     }
 
     public var body: some View {
@@ -117,7 +103,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text(document.title)
+                            Text(input.document.title)
                                 .font(Theme.title())
                                 .foregroundStyle(Theme.ink)
                                 .padding(.bottom, 8)
@@ -125,35 +111,29 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                                 .font(Theme.caption())
                                 .foregroundStyle(Theme.inkSecondary)
                                 .padding(.bottom, 12)
-                            ForEach(blockRoles.readableBlocks) { block in
+                            ForEach(input.blocks) { item in
                                 BlockView(
-                                    block: block,
-                                    wash: wash,
+                                    block: item.block,
+                                    washCursor: item.washCursor,
                                     playback: playback,
                                     selectedWordIndex: selectedWordIndex,
-                                    spoken: spoken,
-                                    footnote: blockRoles.footnotes[block.id],
-                                    followsWash: autoScroll && holdsWash(block.id),
+                                    slots: item.slots,
+                                    footnote: item.footnote,
+                                    autoScroll: autoScroll,
                                     onTapWord: onTapWord,
                                     onTapNote: onTapNote,
-                                    onOpenOriginal: openOriginalAction(for: block)
+                                    onOpenOriginal: openOriginalAction(for: item.block)
                                 )
-                                .id(block.id)
+                                .id(item.id)
                                 .background {
                                     // The wash anchor is independent of follow
                                     // state: a held or paused reader still needs
-                                    // to know the wash left the viewport.
-                                    if holdsWash(block.id) {
-                                        GeometryReader { geo in
-                                            Color.clear.preference(
-                                                key: WashAnchorKey.self,
-                                                value: geo.frame(in: .named("readerScroll")).midY
-                                            )
-                                        }
-                                    }
+                                    // to know the wash left the viewport. The
+                                    // anchor observes only this block's cursor.
+                                    BlockWashAnchor(cursor: item.washCursor)
                                 }
                             }
-                            if !blockRoles.noteBlocks.isEmpty {
+                            if !input.blockRoles.noteBlocks.isEmpty {
                                 notesSection
                             }
                         }
@@ -196,14 +176,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                     .onPreferenceChange(ViewportHeightKey.self) { height in
                         viewportHeight = height
                         reportVisibility()
-                    }
-                    .onChange(of: wash.wordIndex) {
-                        // No wash, no return target: report visible so a stale
-                        // anchor cannot pin the wash resume control on.
-                        if wash.wordIndex == nil {
-                            washMidY = nil
-                            reportVisibility()
-                        }
                     }
                     .onChange(of: returnToken) {
                         guard returnToken > 0, let id = washBlockID else { return }
@@ -257,9 +229,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 .font(Theme.mono())
                 .foregroundStyle(Theme.inkSecondary)
             Divider()
-            ForEach(blockRoles.noteBlocks) { note in
+            ForEach(input.blockRoles.noteBlocks) { note in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    WashableText(text: note.text, slots: [], wash: WashState(), playback: PlaybackState(), style: .note) { _, word in
+                    WashableText(text: note.text, slots: [], washCursor: BlockWashState(), playback: PlaybackState(), style: .note) { _, word in
                         onTapWord(note.id, nil, word)
                     }
                 }
@@ -267,6 +239,23 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             }
         }
         .padding(.top, 18)
+    }
+}
+
+/// Reports the anchor for the one block that holds the wash. Each block owns
+/// one instance, and only the cursor for that block changes on a wash tick.
+private struct BlockWashAnchor: View {
+    let cursor: BlockWashState
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: WashAnchorKey.self,
+                value: cursor.wordIndex == nil
+                    ? nil
+                    : geo.frame(in: .named("readerScroll")).midY
+            )
+        }
     }
 }
 

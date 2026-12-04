@@ -20,6 +20,17 @@ final class ReaderSession {
     let playbackState = PlaybackState()
     let lookup: LookupController
 
+    /// The pure Reader input, built once after the cursors are registered.
+    /// It carries no document-wide wash model: each block input owns its
+    /// cursor, so one wash tick changes only the two affected block inputs.
+    @ObservationIgnored private(set) lazy var readerInput = ReaderInput(
+        document: document,
+        blockRoles: blockRoles,
+        spoken: spoken
+    ) { blockID in
+        washState.cursor(for: blockID)
+    }
+
     /// The entry this open belongs to, from the seed. Empty when no library
     /// row could be read; a mark then fails instead of guessing a second key.
     let entryKey: String
@@ -97,6 +108,12 @@ final class ReaderSession {
         }
         speech.onWord = { [weak self] range in self?.advance(to: range) }
         speech.onStateChange = { [weak self] state in self?.speechStateChanged(state) }
+        // Register before the first tick so the first wash already routes to
+        // one block cursor. The map decides which block loses and gains it.
+        let spoken = self.spoken
+        washState.register(blockIDs: blockRoles.readableBlocks.map(\.id)) { index in
+            spoken.word(at: index)?.blockID
+        }
         if let startWord = seed.startWord { begin(at: startWord) }
     }
 
@@ -122,7 +139,7 @@ final class ReaderSession {
     func begin(at wordIndex: Int) {
         guard spoken.totalWords > 0 else { return }
         let clamped = min(max(wordIndex, 0), spoken.totalWords - 1)
-        washState.wordIndex = clamped
+        washState.move(to: clamped)
         if clamped > 0 { latch.stash(clamped) } else { latch.clear() }
         playbackState.isFinished = false
     }
@@ -192,7 +209,7 @@ final class ReaderSession {
     @discardableResult
     private func startSpeaking(at wordIndex: Int) -> Bool {
         playbackState.isFinished = false
-        washState.wordIndex = min(max(wordIndex, 0), max(spoken.totalWords - 1, 0))
+        washState.move(to: min(max(wordIndex, 0), max(spoken.totalWords - 1, 0)))
         playbackState.isPlaying = true
         if wordIndex > 0, speech.canRestart {
             guard speech.restart(fromWord: wordIndex) else { return false }
@@ -215,6 +232,9 @@ final class ReaderSession {
     }
 
     func setSpeed(_ value: Float) {
+        #if DEBUG
+        DebugFrameMonitor.shared.noteSpeedChange()
+        #endif
         let from = playbackState.speed
         playbackState.speed = value
         speedStore.save(value)
@@ -222,6 +242,9 @@ final class ReaderSession {
         // The synthesizer cannot change tempo mid-utterance, so the controller
         // restarts the current utterance and keeps the word.
         speech.rate = value
+        #if DEBUG
+        DebugFrameMonitor.shared.noteSpeedApplied()
+        #endif
     }
 
     func scrub(toFraction fraction: Double) {
@@ -248,7 +271,7 @@ final class ReaderSession {
             "fraction": String(format: "%.4f", fraction),
             "word": String(index),
         ])
-        washState.wordIndex = index
+        washState.move(to: index)
         playbackState.isPlaying = speech.state == .speaking
 
         checkpoint(source: "scrub")
@@ -262,7 +285,7 @@ final class ReaderSession {
     func previewScrub(toFraction fraction: Double) {
         guard spoken.totalWords > 0 else { return }
         let index = wordIndex(for: fraction)
-        washState.wordIndex = index
+        washState.move(to: index)
         playbackState.isPlaying = false
     }
 
@@ -366,11 +389,11 @@ final class ReaderSession {
         let word = spoken.firstWordOfUtterance[utterance]
         if speech.state == .speaking {
             speech.restart(fromUtterance: utterance)
-            washState.wordIndex = word
+            washState.move(to: word)
             playbackState.isPlaying = true
         } else {
             latch.stash(word)
-            washState.wordIndex = word
+            washState.move(to: word)
             playbackState.isPlaying = false
         }
         checkpoint(source: "step")
@@ -380,11 +403,11 @@ final class ReaderSession {
         playbackState.isFinished = false
         if speech.state == .speaking {
             speech.restart(fromWord: word)
-            washState.wordIndex = word
+            washState.move(to: word)
             playbackState.isPlaying = true
         } else {
             latch.stash(word)
-            washState.wordIndex = word
+            washState.move(to: word)
             playbackState.isPlaying = false
         }
         checkpoint(source: "seek")
@@ -412,7 +435,7 @@ final class ReaderSession {
 
     func stop() {
         speech.stop()
-        washState.wordIndex = nil
+        washState.move(to: nil)
         playbackState.isPlaying = false
         playbackState.isFinished = false
         endHold(outcome: .close)
@@ -465,7 +488,7 @@ final class ReaderSession {
 
     func simulateWash(toWord index: Int) {
         guard let slot = spoken.word(at: index) else { return }
-        washState.wordIndex = slot.index
+        washState.move(to: slot.index)
         playbackState.isPlaying = true
     }
     #endif
@@ -477,7 +500,7 @@ final class ReaderSession {
         guard let index = spoken.wordIndex(utteranceIndex: range.utteranceIndex, blockRange: range.range) else {
             return
         }
-        washState.wordIndex = index
+        washState.move(to: index)
         playbackState.isPlaying = playbackState.isPlaying
         record(index, source: "tick")
     }

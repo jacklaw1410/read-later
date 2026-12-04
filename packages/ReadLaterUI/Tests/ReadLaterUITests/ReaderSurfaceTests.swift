@@ -233,11 +233,12 @@ final class ReaderSurfaceTests: XCTestCase {
     #if canImport(SwiftUI)
     private func view(for block: Block) -> BlockView {
         let plan = BlockPlan(source: "test", sourceSHA256: "00", blocks: [block])
+        let spoken = SpokenWordNumbering(plan: plan)
         return BlockView(
             block: block,
-            wash: WashState(),
+            washCursor: BlockWashState(),
             playback: PlaybackState(),
-            spoken: SpokenWordNumbering(plan: plan),
+            slots: spoken.byBlock[block.id] ?? [],
             onTapWord: { _, _, _ in },
             onTapNote: { _ in }
         )

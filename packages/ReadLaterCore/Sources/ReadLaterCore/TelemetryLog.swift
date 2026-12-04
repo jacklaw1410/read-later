@@ -99,6 +99,8 @@ public enum TelemetryName {
     public static let frameSecond = "frame.second"
     public static let frameTapWindow = "frame.tap_window"
     public static let frameScrubWindow = "frame.scrub_window"
+    public static let frameSpeedWindow = "frame.speed_window"
+    public static let framePlaybackWindow = "frame.playback_window"
     /// First presented Reader frame: the first display-link tick after
     /// `reader.entered`, so it marks paint and cannot precede the intent mark.
     /// Reader open time is report-only, not gated.

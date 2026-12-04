@@ -11,7 +11,7 @@ import SwiftUI
 public struct WashableText: View {
     private var text: String
     private var slots: [WordSlot]
-    private var wash: WashState
+    private var washCursor: BlockWashState
     private var playback: PlaybackState
     private var selectedWordIndex: Int?
     private var style: WashableTextStyle
@@ -26,7 +26,7 @@ public struct WashableText: View {
     /// True when this block holds the word the voice is on and the reader has
     /// not taken the page over. The platform view then keeps that word in view
     /// itself; SwiftUI's `scrollTo` cannot address a word inside one block.
-    private var followsWash: Bool
+    private var autoScroll: Bool
     private var onTapWord: (WordSlot?, String) -> Void
     private var onTapMarker: (() -> Void)?
     /// The marker's 44 pt target, reported by the text view in block-local
@@ -37,27 +37,27 @@ public struct WashableText: View {
     public init(
         text: String,
         slots: [WordSlot],
-        wash: WashState,
+        washCursor: BlockWashState,
         playback: PlaybackState,
         selectedWordIndex: Int? = nil,
         style: WashableTextStyle = .body,
         tone: WashableTextTone = .ink,
         alignment: NSTextAlignment = .natural,
         marker: String? = nil,
-        followsWash: Bool = false,
+        autoScroll: Bool = false,
         onTapWord: @escaping (WordSlot?, String) -> Void,
         onTapMarker: (() -> Void)? = nil
     ) {
         self.text = text
         self.slots = slots
-        self.wash = wash
+        self.washCursor = washCursor
         self.playback = playback
         self.selectedWordIndex = selectedWordIndex
         self.style = style
         self.tone = tone
         self.alignment = alignment
         self.marker = marker
-        self.followsWash = followsWash
+        self.autoScroll = autoScroll
         self.onTapWord = onTapWord
         self.onTapMarker = onTapMarker
     }
@@ -67,12 +67,17 @@ public struct WashableText: View {
             _WashableTextView(
                 text: text,
                 slots: slots,
-                marks: washMarks(slots: slots, wash: wash, playback: playback, selectedWordIndex: selectedWordIndex),
+                marks: washMarks(
+                    slots: slots,
+                    wordIndex: washCursor.wordIndex,
+                    playback: playback,
+                    selectedWordIndex: selectedWordIndex
+                ),
                 style: style,
                 tone: tone,
                 alignment: alignment,
                 marker: marker,
-                followsWash: followsWash,
+                followsWash: autoScroll && washCursor.wordIndex != nil,
                 onTapWord: onTapWord,
                 onTapMarker: onTapMarker,
                 onMarkerRect: { rect in

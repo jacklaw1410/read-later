@@ -6,12 +6,12 @@ import SwiftUI
 /// but carry no `WordSlot`, so the caller passes nil and the raw word.
 public struct BlockView: View {
     private let block: ReadLaterCore.Block
-    private let wash: WashState
+    private let washCursor: BlockWashState
     private let playback: PlaybackState
     private let selectedWordIndex: Int?
-    private let spoken: SpokenWordNumbering
+    private let slots: [WordSlot]
     private let footnote: FootnoteAttachment?
-    private let followsWash: Bool
+    private let autoScroll: Bool
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
     /// Opens the embed's original page. Nil until the caller supplies an
@@ -25,23 +25,23 @@ public struct BlockView: View {
 
     public init(
         block: ReadLaterCore.Block,
-        wash: WashState,
+        washCursor: BlockWashState,
         playback: PlaybackState,
         selectedWordIndex: Int? = nil,
-        spoken: SpokenWordNumbering,
+        slots: [WordSlot],
         footnote: FootnoteAttachment? = nil,
-        followsWash: Bool = false,
+        autoScroll: Bool = false,
         onTapWord: @escaping (Int, WordSlot?, String) -> Void,
         onTapNote: @escaping (Int) -> Void,
         onOpenOriginal: (() -> Void)? = nil
     ) {
         self.block = block
-        self.wash = wash
+        self.washCursor = washCursor
         self.playback = playback
         self.selectedWordIndex = selectedWordIndex
-        self.spoken = spoken
+        self.slots = slots
         self.footnote = footnote
-        self.followsWash = followsWash
+        self.autoScroll = autoScroll
         self.onTapWord = onTapWord
         self.onTapNote = onTapNote
         self.onOpenOriginal = onOpenOriginal
@@ -102,9 +102,7 @@ public struct BlockView: View {
 
     // MARK: - Spoken bodies
 
-    private var spokenSlots: [WordSlot] {
-        spoken.byBlock[block.id] ?? []
-    }
+    private var spokenSlots: [WordSlot] { slots }
 
     private func tap(_ slot: WordSlot?, _ word: String) {
         onTapWord(block.id, slot, word)
@@ -114,11 +112,11 @@ public struct BlockView: View {
         WashableText(
             text: block.text,
             slots: spokenSlots,
-            wash: wash,
+            washCursor: washCursor,
             playback: playback,
             selectedWordIndex: selectedWordIndex,
             marker: footnote?.marker,
-            followsWash: followsWash
+            autoScroll: autoScroll
         ) { slot, word in
             tap(slot, word)
         } onTapMarker: {
@@ -130,12 +128,12 @@ public struct BlockView: View {
         WashableText(
             text: block.text,
             slots: spokenSlots,
-            wash: wash,
+            washCursor: washCursor,
             playback: playback,
             selectedWordIndex: selectedWordIndex,
             style: .heading,
             marker: footnote?.marker,
-            followsWash: followsWash
+            autoScroll: autoScroll
         ) { slot, word in
             tap(slot, word)
         } onTapMarker: {
@@ -151,8 +149,8 @@ public struct BlockView: View {
             WashableText(
                 text: block.text,
                 slots: spokenSlots,
-                wash: wash,
-                playback: playback,
+                washCursor: washCursor,
+                    playback: playback,
                 selectedWordIndex: selectedWordIndex,
                 marker: footnote?.marker
             ) { slot, word in
@@ -167,7 +165,7 @@ public struct BlockView: View {
     // MARK: - Skip shell bodies
 
     private var skippedProseBody: some View {
-        WashableText(text: block.text, slots: [], wash: WashState(), playback: PlaybackState(), tone: .skip) { _, word in
+        WashableText(text: block.text, slots: [], washCursor: BlockWashState(), playback: PlaybackState(), tone: .skip) { _, word in
             tap(nil, word)
         }
     }
@@ -209,8 +207,8 @@ public struct BlockView: View {
                 WashableText(
                     text: caption,
                     slots: slots,
-                    wash: wash,
-                    playback: playback,
+                    washCursor: washCursor,
+                            playback: playback,
                     style: .small,
                     tone: .meta
                 ) { slot, word in
@@ -250,7 +248,7 @@ public struct BlockView: View {
                             WashableText(
                                 text: cell,
                                 slots: [],
-                                wash: WashState(),
+                                washCursor: BlockWashState(),
                                 playback: PlaybackState(),
                                 style: .small,
                                 tone: .skip,
@@ -371,8 +369,8 @@ public struct BlockView: View {
             WashableText(
                 text: block.text,
                 slots: spokenSlots,
-                wash: wash,
-                playback: playback,
+                washCursor: washCursor,
+                    playback: playback,
                 marker: footnote?.marker
             ) { slot, word in
                 tap(slot, word)
