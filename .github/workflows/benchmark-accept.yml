@@ -112,7 +112,7 @@ jobs:
             message "Not accepted: the head moved from \`$SHA\` to \`$HEAD_NOW\` while the acceptance ran. Comment again on the new head."
             exit 1
           fi
-          RUN="$(gh run list --repo "$REPO" --workflow benchmark.yml \
+          RUN="$(gh run list --repo "$REPO" --workflow benchmark-telemetry.yml \
             --commit "$SHA" --limit 50 \
             --json databaseId,conclusion,createdAt,event,url |
             jq -c '[.[]

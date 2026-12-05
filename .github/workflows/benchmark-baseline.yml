@@ -10,12 +10,12 @@ name: benchmark-baseline
 
 on:
   workflow_run:
-    workflows: [benchmark]
+    workflows: [benchmark-telemetry]
     types: [completed]
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful benchmark.yml run whose artifact is recorded
+        description: Successful benchmark-telemetry.yml run whose artifact is recorded
         required: true
       head_sha:
         description: Commit that run measured; must be an ancestor of main
@@ -314,7 +314,7 @@ jobs:
           gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --json headSha,conclusion,status,workflowName,url > artifacts/run.json
           if ! jq -e --arg sha "$HEAD_SHA" '
-              .workflowName == "benchmark" and
+              .workflowName == "benchmark-telemetry" and
               .status == "completed" and
               .conclusion == "success" and
               .headSha == $sha
