@@ -3,13 +3,14 @@ import ReadLaterCore
 import ReadLaterStore
 import ReadLaterUI
 
-/// Opens the resume store and seeds it for a debug launch. Kept out of
-/// `AppModel` so the model holds observable state and wording only.
+/// Opens the resume store and seeds it for a debug or benchmark launch. Kept
+/// out of `AppModel` so the model holds observable state and wording only.
 enum StoreBootstrap {
     /// Application Support/ReadLater. Shared with the debug reset, so a test
     /// launch deletes the same directory this opens.
     nonisolated static var storeDirectory: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        if let benchmark = BenchmarkLaunch.options.storeDirectory { return benchmark }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("ReadLater", isDirectory: true)
     }
 
@@ -26,11 +27,11 @@ enum StoreBootstrap {
         )
     }
 
-    /// Debug-only seeding for device latency runs (M2/M4 treatment). The
-    /// article arrives as base64 in `--debug.seedTextB64` and lands in the
-    /// store with its place at word zero, so the test opens the newest
+    /// Debug seeding for device latency runs (M2/M4 treatment), followed by
+    /// the Release benchmark seed. The article arrives as base64 and lands in
+    /// the store with its place at word zero, so the test opens the newest
     /// library row instead of typing the raw text. Runs before the library
-    /// refresh, so the row is there on launch. Debug builds only.
+    /// refresh, so the row is there on launch.
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
         #if DEBUG
@@ -50,15 +51,35 @@ enum StoreBootstrap {
         }
         guard let b64 = DebugLaunch.options.seedTextB64,
               let data = Data(base64Encoded: b64),
-              let text = String(data: data, encoding: .utf8),
-              let document = PasteLoader.document(from: text, title: nil) else { return }
+              let text = String(data: data, encoding: .utf8) else { return }
+        _ = seed(text: text, into: store, telemetry: telemetry, source: "seed")
+        #endif
+        BenchmarkLaunch.seedIfRequested(store: store, telemetry: telemetry)
+    }
+
+    /// One text-to-store path for the Debug and benchmark seeds. Returns the
+    /// document only when both the save and the place write land.
+    @MainActor
+    static func seed(
+        text: String,
+        into store: ReadLaterStore.Store?,
+        telemetry: TelemetryHub,
+        source: String
+    ) -> ReadLaterCore.Document? {
+        guard let store, let document = PasteLoader.document(from: text, title: nil) else {
+            return nil
+        }
         telemetry.record(TelemetryName.planReady, fields: [
             "source": EntrySource.rawText.rawValue,
             "words": String(document.plan.spokenWords),
             "thread": "main",
         ])
-        try? store.save(document: document)
-        try? store.recordPosition(of: document, wordIndex: 0, source: "seed")
-        #endif
+        do {
+            try store.save(document: document)
+            try store.recordPosition(of: document, wordIndex: 0, source: source)
+            return document
+        } catch {
+            return nil
+        }
     }
 }

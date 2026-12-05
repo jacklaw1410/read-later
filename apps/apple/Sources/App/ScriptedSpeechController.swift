@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import ReadLaterCore
 
@@ -158,4 +157,3 @@ final class ScriptedSpeechController: SpeechController {
         state = .finished
     }
 }
-#endif

@@ -40,9 +40,13 @@ final class AppModel {
     }
 
     /// The one place the voice is chosen. Production always gets the system
-    /// synthesizer; a debug launch can substitute the scripted voice.
+    /// synthesizer; a debug or benchmark launch can substitute the scripted
+    /// voice.
     @MainActor
     private static func makeSpeech(telemetry: TelemetryHub) -> SpeechController {
+        if let benchmark = BenchmarkLaunch.makeSpeech() {
+            return benchmark
+        }
         #if DEBUG
         return DebugLaunch.makeSpeech(telemetry: telemetry)
         #else

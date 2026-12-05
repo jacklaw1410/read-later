@@ -169,6 +169,9 @@ struct RootView: View {
             await DebugBenchmark.runIfRequested(app: model, telemetry: telemetry)
         }
         #endif
+        .task {
+            await BenchmarkInteractions.runIfRequested(app: model, telemetry: telemetry)
+        }
         #endif
     }
 

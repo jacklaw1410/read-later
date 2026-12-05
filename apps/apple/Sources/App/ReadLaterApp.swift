@@ -32,6 +32,7 @@ struct ReadLaterApp: App {
         #else
         telemetry.configure()
         #endif
+        BenchmarkLaunch.prepare(telemetry: telemetry)
         telemetry.record(TelemetryName.processStart, fields: [
             "uptime": String(format: "%.6f", ProcessInfo.processInfo.systemUptime),
         ])

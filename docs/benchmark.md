@@ -47,6 +47,31 @@ app to reach the foreground and present a window, then terminates it. It does
 not use the Debug launch exit hook. The baseline record states
 `"configuration": "release"`.
 
+### Interaction
+
+- Target: `ReadLaterInteractionPerformanceTests` in `apps/apple`.
+- Scheme: `ReadLater-InteractionPerformance`, test action pinned to Release.
+- Test: `InteractionPerformanceTests/testReleaseInteractionDriverCompletes`.
+- Fixture: `fixtures/bench/interaction.txt`, passed as base64 at launch.
+- Driver: play, pause, scrub, lookup hit, lookup miss and card close, with
+  configurable warm-up and measured iterations.
+- Metric: none gated yet. The run records telemetry intent rows so later
+  tickets can attach signpost metrics.
+
+The runner launches the Release app with `--benchmark.` arguments. The app seeds
+the fixture into the resume store, opens the newest saved place, selects the
+scripted voice and runs after `reader.entered`. The runner passes
+`--benchmark.storeDir` so the fixture never lands in the user's store; a
+benchmark launch without it uses a benchmark-owned directory. A normal launch passes
+none of these arguments, so it keeps the system voice and its own store. The
+lookup hit uses the bundled demo pack and the miss uses a non-word, so neither
+needs the network.
+
+`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts, and
+default to three warm-ups and twenty measured iterations. Every intent writes a
+`benchmark.interaction` row with its phase, outcome and the state each wait
+observed, and the run closes with one `benchmark.done` row.
+
 ## Manifests
 
 The test identity, arm and fixture mapping lives in a reviewed manifest, not in
@@ -79,7 +104,8 @@ under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
 
 ## Pull request
 
-`benchmark` runs one matrix job per suite, both report-only in branch protection:
+`benchmark` runs the stage and launch suites, both report-only in branch
+protection. The interaction suite is not in the pull-request matrix yet.
 
 1. Pull `<suite>/latest.json` from R2.
 2. Render it as an XCTest baseline for the pinned destination.
@@ -156,6 +182,11 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `apps/apple/PerformanceTests/StagePerformanceHarness.swift`
 - `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift`
 - `apps/apple/LaunchPerformanceTests/LaunchPerformanceTests.swift`
+- `apps/apple/InteractionPerformanceTests/InteractionPerformanceTests.swift`
+- `apps/apple/Sources/App/BenchmarkLaunch.swift`
+- `apps/apple/Sources/App/BenchmarkInteractions.swift`
+- `apps/apple/Sources/App/BenchmarkTelemetry.swift`
+- `fixtures/bench/interaction.txt`
 - `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
