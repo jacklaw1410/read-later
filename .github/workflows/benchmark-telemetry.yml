@@ -10,22 +10,12 @@ name: benchmark-telemetry
 # curl and never updates it. `benchmark-baseline.yml` records a main result;
 # `benchmark-accept.yml` writes a scoped acceptance for one pull-request head.
 #
-# The gate job is named `benchmark` and is a required status check. That is why
-# a pull request has no path filter: a filtered-out run would never report, and
-# the merge would wait forever. Docs-only pull requests pay the measurement.
+# The workflow is retired from the pull request and main-push paths. It stays
+# manually runnable for diagnostics until #130 deletes it with its acceptance
+# path. The native XCTest gate in `benchmark.yml` is the PR performance gate.
 
 on:
-  # No paths filter: `benchmark` is required on every pull request.
-  pull_request:
-  push:
-    branches: [main]
-    paths:
-      - "apps/apple/**"
-      - "packages/**"
-      - "contracts/**"
-      - "fixtures/**"
-      - "tools/telemetrybench/**"
-      - ".github/workflows/benchmark-telemetry.yml"
+  # Diagnostics only. #130 retires this workflow and its acceptance path.
   workflow_dispatch:
 
 permissions:
@@ -39,13 +29,12 @@ env:
   CORPUS: "027-hn,095-sciencedaily,004-averages,005-great-work"
   BASELINE_URL: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev/benchmarks/v1/latest.json
   HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  # A pull request gates against the pointer. A main push or dispatch records
-  # the next baseline: record mode keeps the new numbers even on a regression,
-  # and refuses to write when the measurement is unstable or short.
+  # A dispatch on main records the next baseline; record mode keeps the new
+  # numbers even on a regression, and refuses to write when the measurement is
+  # unstable or short. A dispatch on another branch gates against the pointer.
   BENCH_MODE: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') && 'record' || 'gate' }}
-  # The judge must not come from the pull request it judges. Build
-  # telemetrybench from the base commit; the head checkout is only measured and
-  # hashed for the corpus fingerprint.
+  # A manual run builds telemetrybench from the checked-out commit and hashes
+  # the same checkout for the corpus fingerprint.
   JUDGE_REF: ${{ github.event.pull_request.base.sha || github.sha }}
 
 jobs:
@@ -419,8 +408,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The required status check. Job names are what a branch protection rule
-  # matches, and the measurement job names may move; this one stays `benchmark`.
+  # Keeps the historical `benchmark` name for diagnostic runs. #130 removes
+  # this job with the workflow; branch protection no longer requires it.
   benchmark:
     name: benchmark
     needs: [benchmark-report]
