@@ -143,7 +143,11 @@ Fingerprints:
 ## CI
 
 `.github/workflows/benchmark-telemetry.yml` runs the stage suite twice on separate
-`macos-15` runners and the app suite once. Each job uploads its raw telemetry and
+`macos-15` runners and the app suite once. It is retired from pull request and
+main-push triggers and runs only by manual `workflow_dispatch` for diagnostics;
+the pull-request performance gate is the native XCTest workflow in
+`benchmark.yml`. Deletion of this workflow and its acceptance path remains with
+the retirement ticket, #130. Each job uploads its raw telemetry and
 a `runner.json`, and never compares on its own. A short Ubuntu job keeps the
 stage attempt with the lower geometric mean of the gated arm p50s, checks that
 the runner metadata agrees, and runs one `result` over the kept stage file,
@@ -161,18 +165,15 @@ context note, not a failure: the record uses the stage values and the comparison
 continues, with a workflow warning that names the keys that differ.
 
 The workflow has no write credential. It reads `benchmarks/v1/latest.json` and
-`records/accepted/<head-sha>.json` from the public bucket with `curl`. Only a
+`records/accepted/<sha>.json` from the public bucket with `curl`. Only a
 `404` means bootstrap or no acceptance; any other HTTP status fails the job
 rather than silently turning the gate off. The judge (`result` and `compare`) is
-built from the pull request's base commit, so a pull request cannot change the
-code that judges its own numbers; the head checkout supplies the measured code
-and the corpus hashes, and its `tools/telemetrybench` tests run in the same job.
+built from the checked-out commit; that checkout supplies the measured code and
+the corpus hashes, and its `tools/telemetrybench` tests run in the same job.
 
-On a pull request `BENCH_MODE=gate`: a `fail` row is a red check. The required
-check is the `benchmark` aggregator job, so the pull-request trigger has no path
-filter; a filtered-out run would never report and the merge would wait forever.
-On a `main` push or dispatch `BENCH_MODE=record`: regression and rebaseline keep
-the new numbers, while unstable and short runs write no pointer.
+A dispatch on `main` sets `BENCH_MODE=record`: regression and rebaseline keep
+the new numbers, while unstable and short runs write no pointer. A dispatch on
+another branch sets `gate`: a `fail` row is a red check.
 
 On `bootstrap` the summary lists the current stage and app measurements with no
 baseline columns, so a first run is readable instead of showing one empty

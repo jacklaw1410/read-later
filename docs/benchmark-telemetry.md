@@ -5,6 +5,11 @@ files and `tools/telemetrybench` are code; the steps below need repository
 administration or the R2 write token, so an agent with a normal installation
 token cannot do them.
 
+The workflow is retired from pull request and main-push triggers. It runs only
+by manual `workflow_dispatch` for diagnostics; the pull-request performance
+gate is the native XCTest workflow in `benchmark.yml`. Deletion of this workflow
+and its acceptance path remains with the retirement ticket, #130.
+
 The native benchmark gate is documented in
 [`benchmark.md`](benchmark.md). It uses the
 `benchmarks/native/v2` prefix and does not read the objects below.
@@ -119,6 +124,9 @@ Use the observed spread to confirm or adjust the floor and factor in
 sample counts during seeding.
 
 ## 5. Enforcement drill
+
+This drill describes the retired pull-request path. It cannot run while the
+workflow is dispatch-only; #130 deletes the drill with the acceptance path.
 
 1. On a pull request, make a stage change that clearly exceeds the limit.
 2. The `benchmark` check turns red; the summary names the row.
