@@ -35,6 +35,7 @@ env:
   # The bootstrap rerun only proves that XCTest loads the rendered baseline.
   # It runs on a cold DerivedData, so its thresholds must not enforce regression.
   MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000"
+  MAX_REGRESSION_SECONDS_BOOTSTRAP: "1000"
   MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "100"
 
 jobs:
@@ -55,14 +56,17 @@ jobs:
       - name: pull the main baseline from R2
         id: baseline
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p artifacts/benchmark
           code="$(curl -sSL -o artifacts/benchmark/baseline.json -w '%{http_code}' \
             "$PUBLIC/$PREFIX/latest.json" || true)"
           case "$code" in
             200)
-              jq -e '.schema == 1 and .samples.mean > 0' \
-                artifacts/benchmark/baseline.json > /dev/null
+              if ! jq -e '.schema == 1 and .samples.mean > 0' \
+                artifacts/benchmark/baseline.json > /dev/null; then
+                echo "::error::cannot read the baseline: malformed record"
+                exit 1
+              fi
               echo "present=true" >> "$GITHUB_OUTPUT"
               echo "using baseline from $(jq -r '.head_sha // "unknown"' artifacts/benchmark/baseline.json)"
               ;;
@@ -128,7 +132,7 @@ jobs:
             --project apps/apple/ReadLater.xcodeproj \
             --target ReadLaterPerformanceTests \
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
-            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
       - name: prove the baseline round-trip
         if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
@@ -217,9 +221,7 @@ jobs:
 
   extract-record:
     name: extract-record
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 30
     environment:

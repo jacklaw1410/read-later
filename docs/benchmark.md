@@ -108,7 +108,8 @@ runs. The pull-request job is report-only, so tuning cannot block a merge.
 
 1. Add a deliberate delay to `SwiftSoupExtractor.extract`, for example
    `Thread.sleep(forTimeInterval: 0.15)`.
-2. Run the `benchmark` workflow for a branch.
+2. Open a pull request with the delay. `extract-gate` only runs on
+   `pull_request`.
 3. The `extract-gate` job fails on the native XCTest baseline.
 4. Remove the delay. The same branch passes against the same baseline.
 
@@ -117,7 +118,8 @@ Do not commit the deliberate delay.
 ## Bootstrap and rollback
 
 The first `extract-record` run on `main` seeds the prefix. Before that run, pull
-requests measure without a baseline and report `MEASURED`.
+requests measure without a baseline and report `passed` after the bootstrap
+round-trip.
 
 To roll back the gate, disable the `benchmark` workflow or remove it from
 required checks. The old telemetry judge and its R2 prefix are untouched. The
