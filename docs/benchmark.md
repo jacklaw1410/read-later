@@ -134,7 +134,8 @@ benchmark export --metrics <json> --manifest <json> --runner-image <id> \
   --xcode <version> [--destination <json>] --head-sha <sha> \
   [--max-percent-regression <percent>] [--max-regression-seconds <seconds>] \
   [--max-relative-standard-deviation <percent>] --out <json>
-benchmark render --record <json> --project <ReadLater.xcodeproj> --target <name>
+benchmark render --record <json> --manifest <json> \
+  --project apps/apple/ReadLater.xcodeproj --target <name>
 benchmark report --current <json> [--baseline <json>] --outcome <value> \
   --markdown <file>
 ```
@@ -143,7 +144,8 @@ benchmark report --current <json> [--baseline <json>] --outcome <value> \
 selects every manifest row. A metric selector can be the exact identifier, a
 display name such as `launch`, or the last dotted component of the identifier.
 The record stores the identifier Xcode actually reported, so the rendered
-baseline is keyed by the same value.
+baseline is keyed by the same value. `render` refuses a record that lacks any
+gated manifest row, so a partial baseline cannot leave new arms unbaselined.
 
 ## Sources
 

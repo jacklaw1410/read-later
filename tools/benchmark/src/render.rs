@@ -3,11 +3,45 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{Destination, Record, Threshold};
+use crate::model::{Destination, Manifest, Record, Threshold};
 
 /// Xcode only consults a shared baseline for the destination whose UUID is
 /// listed in `Info.plist`. One destination is enough for the pinned CI runner.
 const DESTINATION_UUID: &str = "A4B5B2D1-1A2E-4A62-9F7A-3C6D5E8B9F01";
+
+/// A baseline is usable only when every gated row in the manifest has a
+/// measured row. A partial record would leave the missing tests unbaselined
+/// and let XCTest pass them without a comparison.
+pub fn ensure_gated_rows(record: &Record, manifest: &Manifest) -> Result<(), String> {
+    if manifest.suite != record.suite {
+        return Err(format!(
+            "manifest suite {} does not match record suite {}",
+            manifest.suite, record.suite
+        ));
+    }
+    let missing: Vec<&str> = manifest
+        .rows
+        .iter()
+        .filter(|row| row.gated)
+        .filter(|row| {
+            !record.rows.iter().any(|measured| {
+                measured.gated
+                    && measured.test == row.test
+                    && measured.arm == row.arm
+                    && measured.fixture == row.fixture
+            })
+        })
+        .map(|row| row.test.as_str())
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the baseline has no gated row for: {}",
+            missing.join(", ")
+        ))
+    }
+}
 
 pub fn render(
     record: &Record,
@@ -187,9 +221,10 @@ fn escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{baseline_plist, info_plist, target_uuid};
+    use super::{baseline_plist, ensure_gated_rows, info_plist, target_uuid};
     use crate::model::{
-        Destination, LocalComputer, Record, Row, Runner, Samples, TargetDevice, Threshold,
+        Destination, LocalComputer, Manifest, ManifestRow, Record, Row, Runner, Samples,
+        TargetDevice, Threshold,
     };
     use std::fs;
 
@@ -222,6 +257,20 @@ mod tests {
             run_id: None,
             recorded_at: None,
             threshold: None,
+        }
+    }
+
+    fn manifest() -> Manifest {
+        Manifest {
+            suite: "stage".to_string(),
+            configuration: "release".to_string(),
+            rows: vec![ManifestRow {
+                test: "StagePerformanceTests/testAggregateExtract()".to_string(),
+                metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+                arm: "extract".to_string(),
+                fixture: "aggregate".to_string(),
+                gated: true,
+            }],
         }
     }
 
@@ -263,6 +312,25 @@ mod tests {
         assert!(plist.contains("<key>maxPercentRelativeStandardDeviation</key>"));
         assert!(plist.contains("<real>25.00</real>"));
         assert!(plist.contains("<key>testAggregateExtract()</key>"));
+    }
+
+    #[test]
+    fn accepts_a_baseline_with_every_gated_row() {
+        ensure_gated_rows(&record(), &manifest()).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_baseline_missing_a_gated_row() {
+        let mut manifest = manifest();
+        manifest.rows.push(ManifestRow {
+            test: "StagePerformanceTests/testAggregatePlan()".to_string(),
+            metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+            arm: "plan".to_string(),
+            fixture: "aggregate".to_string(),
+            gated: true,
+        });
+        let error = ensure_gated_rows(&record(), &manifest).unwrap_err();
+        assert!(error.contains("StagePerformanceTests/testAggregatePlan()"));
     }
 
     #[test]

@@ -103,6 +103,7 @@ jobs:
           set -euo pipefail
           tools/benchmark/target/debug/benchmark render \
             --record artifacts/benchmark/baseline.json \
+            --manifest "$MANIFEST" \
             --project apps/apple/ReadLater.xcodeproj \
             --target "$TARGET" \
             --max-percent-regression "$MAX_PERCENT_REGRESSION" \
@@ -155,6 +156,7 @@ jobs:
           set -euo pipefail
           tools/benchmark/target/debug/benchmark render \
             --record artifacts/benchmark/current.json \
+            --manifest "$MANIFEST" \
             --project apps/apple/ReadLater.xcodeproj \
             --target "$TARGET" \
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
@@ -182,15 +184,30 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$bundle" \
             --format json --compact > artifacts/benchmark/check-metrics.json
-          metric="$(jq -r '.rows[] | select(.gated) | .metric' artifacts/benchmark/current.json | head -1)"
-          loaded="$(jq -r --arg metric "$metric" \
-            '[.. | objects | select(.identifier? == $metric) | .baselineAverage? // empty] | first // empty' \
-            artifacts/benchmark/check-metrics.json)"
-          if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
-            echo "::error::XCTest did not load the rendered baseline for this destination"
+          missing=0
+          count=0
+          while IFS=$'\t' read -r test metric; do
+            count=$((count + 1))
+            loaded="$(jq -r --arg test "$test" --arg metric "$metric" '
+              [ .. | objects
+                | select(.testIdentifier? != null)
+                | (.testIdentifier | sub("\\(\\)$"; "")) as $id
+                | ($test | sub("\\(\\)$"; "")) as $want
+                | select($id == $want or ($id | endswith("/" + $want)) or ($id | split(".") | last) == $want)
+                | .testRuns[]? | .metrics[]?
+                | select(.identifier? == $metric)
+                | .baselineAverage? // empty
+              ] | first // empty
+            ' artifacts/benchmark/check-metrics.json)"
+            if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
+              echo "::error::XCTest did not load a baseline for $test ($metric)"
+              missing=1
+            fi
+          done < <(jq -r '.rows[] | select(.gated) | [.test, .metric] | @tsv' artifacts/benchmark/current.json)
+          if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-          echo "XCTest loaded baselineAverage=$loaded"
+          echo "XCTest loaded baselines for $count gated rows"
       - name: report
         if: always()
         run: |

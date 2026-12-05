@@ -4,8 +4,9 @@
 //! ```text
 //! benchmark export --metrics <json> --manifest <json> --runner-image <id>
 //!                  --xcode <version> [--destination <json>] --out <json>
-//! benchmark render --record <json> --project <ReadLater.xcodeproj>
-//!                  --target <name> [--destination <json>]
+//! benchmark render --record <json> --manifest <json>
+//!                  --project <ReadLater.xcodeproj> --target <name>
+//!                  [--destination <json>]
 //!                  [--max-percent-regression <percent>]
 //!                  [--max-regression-seconds <seconds>]
 //!                  [--max-relative-standard-deviation <percent>]
@@ -41,8 +42,9 @@ usage:
                    [--max-percent-regression <percent>]
                    [--max-regression-seconds <seconds>]
                    [--max-relative-standard-deviation <percent>] --out <json>
-  benchmark render --record <json> --project <ReadLater.xcodeproj>
-                   --target <name> [--destination <json>]
+  benchmark render --record <json> --manifest <json>
+                   --project <ReadLater.xcodeproj> --target <name>
+                   [--destination <json>]
                    [--max-percent-regression <percent>]
                    [--max-regression-seconds <seconds>]
                    [--max-relative-standard-deviation <percent>]
@@ -159,6 +161,7 @@ fn command_render(raw: &[String]) -> Result<(), String> {
     args.reject_unknown(
         &[
             "record",
+            "manifest",
             "project",
             "target",
             "destination",
@@ -172,6 +175,8 @@ fn command_render(raw: &[String]) -> Result<(), String> {
     if !record.has_gated_rows() {
         return Err("the record has no gated rows to render".to_string());
     }
+    let manifest: Manifest = read_json(Path::new(args.required("manifest")?))?;
+    render::ensure_gated_rows(&record, &manifest)?;
     let destination: model::Destination = match args.value("destination") {
         Some(path) => read_json(Path::new(path))?,
         None => record.destination.clone(),
