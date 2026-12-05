@@ -1,142 +1,156 @@
 # Native benchmark gate
 
-The first native performance gate. One Release XCTest performance test measures
-the shipped SwiftSoup extractor against one committed fixture. The record
-travels through R2 and is rendered back into Xcode's own baseline format on the
-next run.
+The native performance gate. Release XCTest performance tests measure the
+shipped stage arms over the committed corpus and the Release app launch
+interval. The record travels through R2, CI renders it into an XCTest baseline
+for the pinned destination, and XCTest compares the next run.
 
 The old telemetry judge is unchanged. It keeps its own baseline and stays
-report-only. This gate uses a different R2 prefix and never reads
-`benchmarks/v1`.
+report-only while the XCTest gate is rolled out.
 
 ## What runs
 
+### Stage
+
 - Target: `ReadLaterPerformanceTests` in `apps/apple`.
 - Scheme: `ReadLater-Performance`, test action pinned to Release.
-- Test: `ExtractPerformanceTests/testExtractPerformance`.
-- Fixture: `fixtures/pages/005-great-work.html`, bundled as a test resource.
+- Tests: `StagePerformanceTests`.
+- Corpus: `027-hn`, `095-sciencedaily`, `004-averages`, `005-great-work`, all
+  from `fixtures/pages/` and bundled as test resources.
 - Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations.
 
-The test parses the fixture once and checks that the shipped extractor returns
-blocks. That correctness check runs before `measure`. The measured block calls
-the same `SwiftSoupExtractor.extract` path with the same fixture.
+Every gated arm (`extract`, `plan`, `invariant`, `sha256`, `save`, `seed`,
+`library`, `record`) has one aggregate test over the four fixtures and one test
+per fixture. Only the aggregate test is rendered into the XCTest baseline, so a
+deliberate regression in any aggregate arm fails the native gate. The
+per-article rows are exported for the report and do not fail the gate.
+
+The reference-only arm (`read`) keeps an aggregate row and per-article rows in
+the report. It is never rendered into the baseline.
+`total` is derived by the report from `extract + plan + sha256 + save + seed`;
+it is not measured as a test. `library`, `record` and `read` are not summed
+with it, and `invariant` stays its own gated row.
+
+Stage p95 is not gated. The report carries the mean, standard deviation, sample
+count, baseline, delta and limit for every row.
+
+### Launch
+
+- Target: `ReadLaterLaunchPerformanceTests` in `apps/apple`.
+- Scheme: `ReadLater-LaunchPerformance`, test action pinned to Release.
+- Test: `LaunchPerformanceTests/testLaunchPerformance`, 10 iterations.
+- Metric: the existing `app.readlater` / `ttfw` / `launch` signpost interval,
+  measured with `XCTOSSignpostMetric`.
+
+The UI benchmark launches a fresh Release app for each iteration, waits for the
+app to reach the foreground and present a window, then terminates it. It does
+not use the Debug launch exit hook. The baseline record states
+`"configuration": "release"`.
+
+## Manifests
+
+The test identity, arm and fixture mapping lives in a reviewed manifest, not in
+a test-name parser:
+
+- `benchmarks/native/stage-rows.json`
+- `benchmarks/native/launch-rows.json`
+
+A gated manifest row is rendered as an XCTest baseline row. A reference row is
+exported to the report but is not rendered.
 
 ## R2 layout
 
-- `benchmarks/native/v1/latest.json` — the current baseline record. Last write.
-- `benchmarks/native/v1/records/main/<sha>.json` — immutable main records.
+All writes use the existing public `read-later-dev` bucket under
+`benchmarks/native/v2/`.
 
-A record is portable and independent of Xcode's plist layout:
+- `stage/latest.json` — current stage baseline. Last write.
+- `stage/records/main/<sha>.json` — immutable stage records.
+- `launch/latest.json` — current launch baseline. Last write.
+- `launch/records/main/<sha>.json` — immutable launch records.
 
-```json
-{
-  "schema": 1,
-  "test": "ExtractPerformanceTests/testExtractPerformance()",
-  "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-  "fixture": "005-great-work.html",
-  "samples": {
-    "count": 20,
-    "mean": 0.052,
-    "standard_deviation": 0.001,
-    "values": [0.051, 0.053]
-  },
-  "destination": {
-    "local_computer": {"model_code": "Mac14,2"},
-    "target_device": {"model_code": "Mac14,2"},
-    "target_architecture": "arm64"
-  },
-  "runner": {
-    "image": "macos-15-20250714",
-    "xcode": "Xcode 16.4",
-    "os": "macos15",
-    "architecture": "arm64"
-  }
-}
-```
+A missing pointer is a normal first run. The job measures, renders a bootstrap
+baseline from that measurement, reruns the suite to prove the round-trip, and
+publishes nothing on a pull request. A main run writes the record and then the
+pointer.
 
-The destination block is abbreviated above. The tool writes every field Xcode
-uses to match a baseline to a host.
+The record keeps the runner image, Xcode version, architecture, destination and
+the measured configuration. The baseline is rendered for that destination UUID
+under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
 
 ## Pull request
 
-`extract-gate` runs on `macos-15`.
+`benchmark` runs one matrix job per suite, both report-only in branch protection:
 
-1. Pull `latest.json` from R2.
-2. Render `.xcbaseline` under
-   `apps/apple/ReadLater.xcodeproj/xcshareddata/xcbaselines/` for the destination
-   stored in the baseline record. The target bundle name comes from
-   `project.pbxproj`. A different runner fingerprint is therefore reported as a
-   missing baseline, not silently measured against another host.
-3. Run the Release test with `xcodebuild test`.
-4. Export the measured values from the result bundle.
-5. Write a summary and fail the check when the native baseline fails.
-
-The job is report-only because it is not required in branch protection. A red
-check reports the regression. It does not block the merge. If no main baseline
-exists yet, the job measures once, renders that record as a bootstrap baseline,
-and runs the test a second time to prove the native baseline round-trip.
+1. Pull `<suite>/latest.json` from R2.
+2. Render it as an XCTest baseline for the pinned destination.
+3. Run the Release suite.
+4. Export every row from the result bundle into `current.json`.
+5. If there was no baseline, render a bootstrap baseline from `current.json`,
+   rerun the suite, and check that XCTest loaded `baselineAverage`.
+6. Report the table and fail the job when the native baseline fails.
 
 ## Main
 
-`extract-record` runs on `macos-15` after a push to `main`.
+The record job runs the same suite without a baseline fetch:
 
-1. Run the same Release test. Any failure stops this job.
-2. Export mean, standard deviation, sample count, runner image, Xcode version,
-   run destination, head SHA and run ID.
+1. Measure the suite.
+2. Export the full record, including reference rows.
 3. Publish `records/main/<sha>.json` as immutable.
 4. Publish `latest.json` last.
 
-A rerun of the same commit does not rewrite its record. The pointer only moves
-forward by `recorded_at`, so a delayed run cannot replace a newer baseline.
-
 ## Thresholds
 
-The renderer writes:
+The renderer writes the XCTest baseline thresholds:
 
 - `maxPercentRegression` = 25
 - `maxRegression` = 0.01 s
 - `maxPercentRelativeStandardDeviation` = 25
 
-XCTest fails a measured mean that is worse than both the absolute and the
-percentage limit. It also fails a single iteration above the run mean by more
-than four times the relative standard deviation limit, so that limit is 25, not
-10. Extract runs of roughly 100 ms regularly show one scheduling outlier above
-40%. Tune these in `.github/workflows/benchmark.yml` after more main
-runs. The pull-request job is report-only, so tuning cannot block a merge.
+The report limit uses the larger of the percentage budget and the absolute
+budget, matching the old telemetry rule.
 
 ## Prove the gate
 
-1. Add a deliberate delay to `SwiftSoupExtractor.extract`, for example
-   `Thread.sleep(forTimeInterval: 0.15)`.
-2. Open a pull request with the delay. `extract-gate` only runs on
-   `pull_request`.
-3. The `extract-gate` job fails on the native XCTest baseline.
-4. Remove the delay. The same branch passes against the same baseline.
+Stage:
 
-Do not commit the deliberate delay.
+1. Add a deliberate delay to a gated arm, for example
+   `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
+2. Open a pull request with the delay. The `gate (stage)` job fails on the
+   native XCTest baseline.
 
-## Bootstrap and rollback
+Launch:
 
-The first `extract-record` run on `main` seeds the prefix. Before that run, pull
-requests measure without a baseline and report `passed` after the bootstrap
-round-trip.
-
-To roll back the gate, disable the `benchmark` workflow or remove it from
-required checks. The old telemetry judge and its R2 prefix are untouched. The
-Native records stay readable under `benchmarks/native/v1`.
-
-The workflow needs the `benchmark-write` environment with the existing
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets.
+1. Add a deliberate delay before the first frame, for example
+   `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
+2. Open a pull request. The `gate (launch)` job fails on the measured launch
+   interval.
 
 ## Tool
 
-`tools/benchmark` owns the record and baseline logic:
+`tools/benchmark` owns the record, baseline and report logic:
 
-```text
-benchmark export --metrics <json> --test <Class/test> --metric <id> ...
+```bash
+benchmark export --metrics <json> --manifest <json> --runner-image <id> \
+  --xcode <version> [--destination <json>] --head-sha <sha> \
+  [--max-percent-regression <percent>] [--max-regression-seconds <seconds>] \
+  [--max-relative-standard-deviation <percent>] --out <json>
 benchmark render --record <json> --project <ReadLater.xcodeproj> --target <name>
-benchmark report --current <json> [--baseline <json>] --outcome <value>
+benchmark report --current <json> [--baseline <json>] --outcome <value> \
+  --markdown <file>
 ```
 
-`export` reads `xcrun xcresulttool get test-results metrics`. `render` writes
-`Info.plist` and the baseline plist. `report` writes the job summary.
+`export` reads `xcrun xcresulttool get test-results metrics --format json` and
+selects every manifest row. A metric selector can be the exact identifier, a
+display name such as `launch`, or the last dotted component of the identifier.
+The record stores the identifier Xcode actually reported, so the rendered
+baseline is keyed by the same value.
+
+## Sources
+
+- `apps/apple/PerformanceTests/StagePerformanceTests.swift`
+- `apps/apple/LaunchPerformanceTests/LaunchPerformanceTests.swift`
+- `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
+- `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
+- `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
+  `launch` signpost interval.
+- `.github/workflows/benchmark.yml`

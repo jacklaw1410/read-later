@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -112,50 +114,66 @@ fn info_plist(destination: &Destination) -> String {
 }
 
 fn baseline_plist(record: &Record, threshold: &Threshold) -> Result<String, String> {
-    let (class, method) = record.baseline_names()?;
     let display_name = match record.head_sha.as_deref() {
-        Some(sha) => format!("R2 main {}", &sha[..sha.len().min(12)]),
-        None => "R2 main".to_string(),
+        Some(sha) => format!("{} main {}", record.suite, &sha[..sha.len().min(12)]),
+        None => format!("{} baseline", record.suite),
     };
-    Ok(format!(
+
+    let mut classes: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> = BTreeMap::new();
+    for row in record.gated_rows() {
+        let (class, method) = row.baseline_names()?;
+        classes
+            .entry(class)
+            .or_default()
+            .entry(method)
+            .or_default()
+            .insert(row.metric.clone(), row.samples.mean);
+    }
+
+    let mut text = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>classNames</key>
 	<dict>
-		<key>{class}</key>
-		<dict>
-			<key>{method}</key>
-			<dict>
-				<key>{metric}</key>
-				<dict>
-					<key>baselineAverage</key>
-					<real>{mean:.9}</real>
-					<key>baselineIntegrationDisplayName</key>
-					<string>{display_name}</string>
-					<key>maxPercentRegression</key>
-					<real>{max_percent:.2}</real>
-					<key>maxPercentRelativeStandardDeviation</key>
-					<real>{max_deviation:.2}</real>
-					<key>maxRegression</key>
-					<real>{max_seconds:.9}</real>
-				</dict>
-			</dict>
-		</dict>
-	</dict>
-</dict>
-</plist>
 "#,
-        class = escape(&class),
-        method = escape(&method),
-        metric = escape(&record.metric),
-        mean = record.samples.mean,
-        display_name = escape(&display_name),
-        max_percent = threshold.max_percent_regression,
-        max_seconds = threshold.max_regression_seconds,
-        max_deviation = threshold.max_percent_relative_standard_deviation,
-    ))
+    );
+    for (class, methods) in classes {
+        writeln!(text, "\t\t<key>{}</key>\n\t\t<dict>", escape(&class))
+            .map_err(|error| error.to_string())?;
+        for (method, metrics) in methods {
+            writeln!(text, "\t\t\t<key>{}</key>\n\t\t\t<dict>", escape(&method))
+                .map_err(|error| error.to_string())?;
+            for (metric, mean) in metrics {
+                writeln!(
+                    text,
+                    "\t\t\t\t<key>{}</key>\n\t\t\t\t<dict>\
+                     \n\t\t\t\t\t<key>baselineAverage</key>\
+                     \n\t\t\t\t\t<real>{mean:.9}</real>\
+                     \n\t\t\t\t\t<key>baselineIntegrationDisplayName</key>\
+                     \n\t\t\t\t\t<string>{}</string>\
+                     \n\t\t\t\t\t<key>maxPercentRegression</key>\
+                     \n\t\t\t\t\t<real>{:.2}</real>\
+                     \n\t\t\t\t\t<key>maxPercentRelativeStandardDeviation</key>\
+                     \n\t\t\t\t\t<real>{:.2}</real>\
+                     \n\t\t\t\t\t<key>maxRegression</key>\
+                     \n\t\t\t\t\t<real>{:.9}</real>\
+                     \n\t\t\t\t</dict>",
+                    escape(&metric),
+                    escape(&display_name),
+                    threshold.max_percent_regression,
+                    threshold.max_percent_relative_standard_deviation,
+                    threshold.max_regression_seconds,
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            text.push_str("\t\t\t</dict>\n");
+        }
+        text.push_str("\t\t</dict>\n");
+    }
+    text.push_str("\t</dict>\n</dict>\n</plist>\n");
+    Ok(text)
 }
 
 fn escape(value: &str) -> String {
@@ -171,22 +189,28 @@ fn escape(value: &str) -> String {
 mod tests {
     use super::{baseline_plist, info_plist, target_uuid};
     use crate::model::{
-        Destination, LocalComputer, Record, Runner, Samples, TargetDevice, Threshold,
+        Destination, LocalComputer, Record, Row, Runner, Samples, TargetDevice, Threshold,
     };
     use std::fs;
 
     fn record() -> Record {
         Record {
-            schema: 1,
-            test: "ExtractPerformanceTests/testExtract()".to_string(),
-            metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
-            fixture: "005-great-work.html".to_string(),
-            samples: Samples {
-                count: 2,
-                mean: 0.052,
-                standard_deviation: 0.001,
-                values: vec![0.051, 0.053],
-            },
+            schema: 2,
+            suite: "stage".to_string(),
+            configuration: "release".to_string(),
+            rows: vec![Row {
+                test: "StagePerformanceTests/testAggregateExtract()".to_string(),
+                metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+                arm: "extract".to_string(),
+                fixture: "aggregate".to_string(),
+                gated: true,
+                samples: Samples {
+                    count: 2,
+                    mean: 0.052,
+                    standard_deviation: 0.001,
+                    values: vec![0.051, 0.053],
+                },
+            }],
             destination: destination(),
             runner: Runner {
                 image: "macos-15".to_string(),
@@ -238,7 +262,7 @@ mod tests {
         assert!(plist.contains("<key>maxRegression</key>"));
         assert!(plist.contains("<key>maxPercentRelativeStandardDeviation</key>"));
         assert!(plist.contains("<real>25.00</real>"));
-        assert!(plist.contains("<key>testExtract()</key>"));
+        assert!(plist.contains("<key>testAggregateExtract()</key>"));
     }
 
     #[test]

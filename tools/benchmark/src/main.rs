@@ -2,18 +2,15 @@
 //! that record as an XCTest baseline, and report the gate.
 //!
 //! ```text
-//! benchmark export --metrics <json> --test <Class/test> --metric <id>
-//!                    --fixture <name> --runner-image <id> --xcode <version>
-//!                    [--runner-os <os>] [--architecture <arch>]
-//!                    [--head-sha <sha>] [--run-id <id>]
-//!                    [--destination <json>] --out <json>
+//! benchmark export --metrics <json> --manifest <json> --runner-image <id>
+//!                  --xcode <version> [--destination <json>] --out <json>
 //! benchmark render --record <json> --project <ReadLater.xcodeproj>
-//!                    --target <name> [--destination <json>]
-//!                    [--max-percent-regression <percent>]
-//!                    [--max-regression-seconds <seconds>]
-//!                    [--max-relative-standard-deviation <percent>]
+//!                  --target <name> [--destination <json>]
+//!                  [--max-percent-regression <percent>]
+//!                  [--max-regression-seconds <seconds>]
+//!                  [--max-relative-standard-deviation <percent>]
 //! benchmark report --current <json> [--baseline <json>] --outcome <value>
-//!                    [--markdown <file>]
+//!                  [--markdown <file>]
 //! ```
 
 mod args;
@@ -28,42 +25,41 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use args::Args;
-use model::{Record, Runner, Samples, Threshold};
+use model::{
+    DEFAULT_MAX_PERCENT_REGRESSION, DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+    DEFAULT_MAX_REGRESSION_SECONDS, Manifest, Record, Row, Runner, Samples, Threshold,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-const DEFAULT_METRIC: &str = "com.apple.dt.XCTMetric_Clock.time.monotonic";
-const DEFAULT_MAX_PERCENT_REGRESSION: f64 = 25.0;
-const DEFAULT_MAX_REGRESSION_SECONDS: f64 = 0.01;
-const DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION: f64 = 25.0;
-
 const USAGE: &str = "\
 usage:
-  benchmark export --metrics <json> --test <Class/test> --metric <id>
-                     --fixture <name> --runner-image <id> --xcode <version>
-                     [--runner-os <os>] [--architecture <arch>]
-                     [--head-sha <sha>] [--run-id <id>]
-                     [--destination <json>] --out <json>
+  benchmark export --metrics <json> --manifest <json> --runner-image <id>
+                   --xcode <version> [--destination <json>]
+                   [--runner-os <name>] [--architecture <name>]
+                   [--head-sha <sha>] [--run-id <id>]
+                   [--max-percent-regression <percent>]
+                   [--max-regression-seconds <seconds>]
+                   [--max-relative-standard-deviation <percent>] --out <json>
   benchmark render --record <json> --project <ReadLater.xcodeproj>
-                     --target <name> [--destination <json>]
-                     [--max-percent-regression <percent>]
-                     [--max-regression-seconds <seconds>]
-                     [--max-relative-standard-deviation <percent>]
+                   --target <name> [--destination <json>]
+                   [--max-percent-regression <percent>]
+                   [--max-regression-seconds <seconds>]
+                   [--max-relative-standard-deviation <percent>]
   benchmark report --current <json> [--baseline <json>] --outcome <value>
-                     [--markdown <file>]
-";
+                   [--markdown <file>]";
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let Some((command, rest)) = raw.split_first() else {
-        println!("{USAGE}");
+        eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     };
     let outcome = match command.as_str() {
         "export" => command_export(rest),
         "render" => command_render(rest),
         "report" => command_report(rest),
-        "--help" | "-h" | "help" => {
+        "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
@@ -71,8 +67,8 @@ fn main() -> ExitCode {
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
+        Err(error) => {
+            eprintln!("benchmark: {error}");
             ExitCode::FAILURE
         }
     }
@@ -83,9 +79,7 @@ fn command_export(raw: &[String]) -> Result<(), String> {
     args.reject_unknown(
         &[
             "metrics",
-            "test",
-            "metric",
-            "fixture",
+            "manifest",
             "runner-image",
             "xcode",
             "runner-os",
@@ -93,27 +87,42 @@ fn command_export(raw: &[String]) -> Result<(), String> {
             "head-sha",
             "run-id",
             "destination",
+            "max-percent-regression",
+            "max-regression-seconds",
+            "max-relative-standard-deviation",
             "out",
         ],
         &[],
     )?;
 
     let metrics: serde_json::Value = read_json(Path::new(args.required("metrics")?))?;
-    let metric = args.value("metric").unwrap_or(DEFAULT_METRIC);
-    let test = args.required("test")?;
-    let values = xcresult::measurements(&metrics, test, metric)?;
-    let samples = Samples::from_values(values)?;
+    let manifest: Manifest = read_json(Path::new(args.required("manifest")?))?;
+    if manifest.rows.is_empty() {
+        return Err("the manifest has no rows".to_string());
+    }
+
+    let mut rows = Vec::with_capacity(manifest.rows.len());
+    for row in &manifest.rows {
+        let measurement = xcresult::measurements(&metrics, &row.test, &row.metric)?;
+        rows.push(Row {
+            test: row.test.clone(),
+            metric: measurement.identifier,
+            arm: row.arm.clone(),
+            fixture: row.fixture.clone(),
+            gated: row.gated,
+            samples: Samples::from_values(measurement.values)?,
+        });
+    }
 
     let destination = match args.value("destination") {
         Some(path) => read_json(Path::new(path))?,
         None => host::destination()?,
     };
     let record = Record {
-        schema: 1,
-        test: test.to_string(),
-        metric: metric.to_string(),
-        fixture: args.required("fixture")?.to_string(),
-        samples,
+        schema: 2,
+        suite: manifest.suite,
+        configuration: manifest.configuration,
+        rows,
         destination,
         runner: Runner {
             image: args.required("runner-image")?.to_string(),
@@ -125,16 +134,22 @@ fn command_export(raw: &[String]) -> Result<(), String> {
         run_id: args.value("run-id").map(str::to_string),
         recorded_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
         threshold: Some(Threshold {
-            max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
-            max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
-            max_percent_relative_standard_deviation:
+            max_percent_regression: args
+                .f64_or("max-percent-regression", DEFAULT_MAX_PERCENT_REGRESSION)?,
+            max_regression_seconds: args
+                .f64_or("max-regression-seconds", DEFAULT_MAX_REGRESSION_SECONDS)?,
+            max_percent_relative_standard_deviation: args.f64_or(
+                "max-relative-standard-deviation",
                 DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+            )?,
         }),
     };
     write_json(Path::new(args.required("out")?), &record)?;
     println!(
-        "{} samples, mean {:.4} s, standard deviation {:.4} s",
-        record.samples.count, record.samples.mean, record.samples.standard_deviation
+        "{} rows over {} fixtures, {} gated",
+        record.rows.len(),
+        record.rows.iter().filter(|row| row.is_aggregate()).count(),
+        record.gated_rows().count(),
     );
     Ok(())
 }
@@ -154,6 +169,9 @@ fn command_render(raw: &[String]) -> Result<(), String> {
         &[],
     )?;
     let record: Record = read_json(Path::new(args.required("record")?))?;
+    if !record.has_gated_rows() {
+        return Err("the record has no gated rows to render".to_string());
+    }
     let destination: model::Destination = match args.value("destination") {
         Some(path) => read_json(Path::new(path))?,
         None => record.destination.clone(),

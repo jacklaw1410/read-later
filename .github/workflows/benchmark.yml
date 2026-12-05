@@ -1,11 +1,10 @@
 name: benchmark
 
-# The native benchmark gate. A pull request renders the last main
-# baseline from R2 and runs the Release performance test report-only. A main
-# run measures first, then publishes the next baseline. The old telemetry
-# judge stays where it is; this workflow does not read its baseline.
+# The native benchmark gate. A pull request renders the last main baseline
+# from R2 and runs the Release performance tests report-only. A main run
+# measures first, then publishes the next baseline for its suite.
 #
-# The PR job is a regular check but is not required in branch protection yet.
+# The PR jobs are regular checks but are not required in branch protection yet.
 # A red run reports a regression without blocking the merge.
 
 on:
@@ -25,10 +24,7 @@ concurrency:
 env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
-  PREFIX: benchmarks/native/v1
-  METRIC: com.apple.dt.XCTMetric_Clock.time.monotonic
-  PERF_TEST: ExtractPerformanceTests/testExtractPerformance()
-  FIXTURE: 005-great-work.html
+  PREFIX: benchmarks/native/v2
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
@@ -39,18 +35,38 @@ env:
   MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "100"
 
 jobs:
-  extract-gate:
-    name: extract-gate (report-only)
+  gate:
+    name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: stage
+            scheme: ReadLater-Performance
+            target: ReadLaterPerformanceTests
+            manifest: benchmarks/native/stage-rows.json
+            result: ReadLaterPerformance.xcresult
+            bootstrap: StageBootstrap.xcresult
+          - suite: launch
+            scheme: ReadLater-LaunchPerformance
+            target: ReadLaterLaunchPerformanceTests
+            manifest: benchmarks/native/launch-rows.json
+            result: ReadLaterLaunchPerformance.xcresult
+            bootstrap: LaunchBootstrap.xcresult
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      SUITE: ${{ matrix.suite }}
+      SCHEME: ${{ matrix.scheme }}
+      TARGET: ${{ matrix.target }}
+      MANIFEST: ${{ matrix.manifest }}
+      RESULT: ${{ matrix.result }}
+      BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
+      DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ env.HEAD_SHA }}
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: pull the main baseline from R2
@@ -59,116 +75,117 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts/benchmark
           code="$(curl -sSL -o artifacts/benchmark/baseline.json -w '%{http_code}' \
-            "$PUBLIC/$PREFIX/latest.json" || true)"
+            "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          present=false
           case "$code" in
             200)
-              if ! jq -e '.schema == 1 and .samples.mean > 0' \
-                artifacts/benchmark/baseline.json > /dev/null; then
+              if ! jq -e --arg suite "$SUITE" \
+                '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
+                artifacts/benchmark/baseline.json >/dev/null; then
                 echo "::error::cannot read the baseline: malformed record"
                 exit 1
               fi
-              echo "present=true" >> "$GITHUB_OUTPUT"
-              echo "using baseline from $(jq -r '.head_sha // "unknown"' artifacts/benchmark/baseline.json)"
+              present=true
               ;;
             404)
+              echo "::notice::no $SUITE baseline yet; this run bootstraps one"
               rm -f artifacts/benchmark/baseline.json
-              echo "present=false" >> "$GITHUB_OUTPUT"
-              echo "::warning::no main baseline exists yet; this run only measures"
               ;;
             *)
               echo "::error::cannot read the baseline: HTTP $code"
               exit 1
               ;;
           esac
+          echo "present=$present" >> "$GITHUB_OUTPUT"
       - name: render the XCTest baseline
         if: steps.baseline.outputs.present == 'true'
         run: |
+          set -euo pipefail
           tools/benchmark/target/debug/benchmark render \
             --record artifacts/benchmark/baseline.json \
             --project apps/apple/ReadLater.xcodeproj \
-            --target ReadLaterPerformanceTests \
+            --target "$TARGET" \
             --max-percent-regression "$MAX_PERCENT_REGRESSION" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION"
-      - name: run the native gate
+      - name: run the measured suite
         id: gate
+        continue-on-error: true
         run: |
-          set -o pipefail
-          rm -rf apps/apple/build/benchmark artifacts/benchmark/ReadLaterPerformance.xcresult
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
           mkdir -p apps/apple/build artifacts/benchmark
           xcodebuild test \
             -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-Performance \
-            -destination 'platform=macOS,arch=arm64' \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/ReadLaterPerformance.xcresult" \
-            -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
-            CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee artifacts/benchmark/xcodebuild.log
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO
       - name: export the measurement
         if: always()
         run: |
           set -euo pipefail
+          if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+            echo "::warning::the performance test produced no result bundle"
+            exit 0
+          fi
           xcrun xcresulttool get test-results metrics \
-            --path artifacts/benchmark/ReadLaterPerformance.xcresult \
+            --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
-          "$GITHUB_WORKSPACE/tools/benchmark/target/debug/benchmark" export \
+          tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
-            --test "$PERF_TEST" \
-            --metric "$METRIC" \
-            --fixture "$FIXTURE" \
+            --manifest "$MANIFEST" \
             --runner-image "macos-15-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
             --head-sha "$HEAD_SHA" \
             --run-id "${{ github.run_id }}" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
             --out artifacts/benchmark/current.json
-      - name: bootstrap the rendered baseline
-        if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
+      - name: prove the bootstrap baseline round-trip
+        id: bootstrap
+        if: always() && steps.baseline.outputs.present != 'true' && steps.gate.outcome == 'success'
+        continue-on-error: true
         run: |
+          set -euo pipefail
           tools/benchmark/target/debug/benchmark render \
             --record artifacts/benchmark/current.json \
             --project apps/apple/ReadLater.xcodeproj \
-            --target ReadLaterPerformanceTests \
+            --target "$TARGET" \
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
-      - name: prove the baseline round-trip
-        if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
-        run: |
-          set -o pipefail
-          rm -rf apps/apple/build/benchmark-bootstrap artifacts/benchmark/Bootstrap.xcresult
+          rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
+          mkdir -p apps/apple/build/benchmark-bootstrap
           xcodebuild test \
             -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-Performance \
-            -destination 'platform=macOS,arch=arm64' \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
-            -resultBundlePath "$PWD/artifacts/benchmark/Bootstrap.xcresult" \
-            -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
+            -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
             CODE_SIGNING_ALLOWED=NO
-      - name: check the bootstrap baseline was used
-        if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
-        run: |
-          set -euo pipefail
-          xcrun xcresulttool get test-results metrics \
-            --path artifacts/benchmark/Bootstrap.xcresult \
-            --format json --compact > artifacts/benchmark/bootstrap-metrics.json
-          loaded="$(jq -r --arg metric "$METRIC" \
-            '[.. | objects | select(.identifier? == $metric) | .baselineAverage? // empty] | first // empty' \
-            artifacts/benchmark/bootstrap-metrics.json)"
-          if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
-            echo "::error::the bootstrap XCTest baseline was not loaded"
-            exit 1
-          fi
-          echo "bootstrap baseline loaded: baselineAverage=$loaded"
       - name: check the rendered baseline was used
-        if: always() && steps.baseline.outputs.present == 'true'
+        id: check
+        if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
         run: |
           set -euo pipefail
-          loaded="$(jq -r --arg metric "$METRIC" \
+          bundle="$RESULT"
+          if [ "${{ steps.baseline.outputs.present }}" != "true" ]; then
+            bundle="$BOOTSTRAP_RESULT"
+          fi
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$bundle" \
+            --format json --compact > artifacts/benchmark/check-metrics.json
+          metric="$(jq -r '.rows[] | select(.gated) | .metric' artifacts/benchmark/current.json | head -1)"
+          loaded="$(jq -r --arg metric "$metric" \
             '[.. | objects | select(.identifier? == $metric) | .baselineAverage? // empty] | first // empty' \
-            artifacts/benchmark/metrics.json)"
+            artifacts/benchmark/check-metrics.json)"
           if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
             echo "::error::XCTest did not load the rendered baseline for this destination"
             exit 1
@@ -178,91 +195,114 @@ jobs:
         if: always()
         run: |
           set -uo pipefail
-          if [ -f artifacts/benchmark/current.json ]; then
-            if [ "${{ steps.gate.outcome }}" = "success" ]; then
-              outcome=passed
-            else
-              outcome=failed
-            fi
-            args=(--current artifacts/benchmark/current.json
-              --outcome "$outcome"
-              --markdown artifacts/benchmark/report.md)
-            if [ -n "$BASELINE" ]; then
-              args+=(--baseline "$BASELINE")
-            fi
-            tools/benchmark/target/debug/benchmark report "${args[@]}"
-          else
-            echo "## Native benchmark gate" > artifacts/benchmark/report.md
-            echo "" >> artifacts/benchmark/report.md
-            echo "The performance test produced no measurement." >> artifacts/benchmark/report.md
+          if [ ! -f artifacts/benchmark/current.json ]; then
+            echo "::warning::the benchmark produced no measurement"
+            exit 0
           fi
+          outcome=failed
+          if [ "${{ steps.gate.outcome }}" = "success" ] &&
+             [ "${{ steps.check.outcome }}" = "success" ] &&
+             { [ "${{ steps.baseline.outputs.present }}" = "true" ] ||
+               [ "${{ steps.bootstrap.outcome }}" = "success" ]; }; then
+            outcome=passed
+          fi
+          args=(--current artifacts/benchmark/current.json --outcome "$outcome" --markdown artifacts/benchmark/report.md)
+          if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+            args+=(--baseline artifacts/benchmark/baseline.json)
+          fi
+          tools/benchmark/target/debug/benchmark report "${args[@]}"
           cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
-        env:
-          BASELINE: ${{ steps.baseline.outputs.present == 'true' && 'artifacts/benchmark/baseline.json' || '' }}
-      - name: enforce the native result
+      - name: enforce the native gate
         if: always()
         run: |
-          if [ -f artifacts/benchmark/current.json ] &&
-             [ "${{ steps.baseline.outputs.present }}" = "true" ] &&
-             [ "${{ steps.gate.outcome }}" != "success" ]; then
-            echo "::error::the native Native benchmark gate failed"
-            exit 1
-          fi
+          set -euo pipefail
           if [ ! -f artifacts/benchmark/current.json ]; then
             echo "::error::the performance test produced no measurement"
+            exit 1
+          fi
+          if [ "${{ steps.baseline.outputs.present }}" = "true" ] &&
+             [ "${{ steps.gate.outcome }}" != "success" ]; then
+            echo "::error::the native $SUITE benchmark gate failed"
+            exit 1
+          fi
+          if [ "${{ steps.check.outcome }}" != "success" ]; then
+            echo "::error::the rendered baseline was not loaded"
+            exit 1
+          fi
+          if [ "${{ steps.baseline.outputs.present }}" != "true" ] &&
+             [ "${{ steps.bootstrap.outcome }}" != "success" ]; then
+            echo "::error::the bootstrap baseline round-trip failed"
             exit 1
           fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-pr
+          name: benchmark-${{ matrix.suite }}
           path: artifacts/benchmark
           if-no-files-found: ignore
 
-  extract-record:
-    name: extract-record
+  record:
+    name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 30
     environment:
       # The only place that can write the XCTest baseline prefix.
       name: benchmark-write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: stage
+            scheme: ReadLater-Performance
+            manifest: benchmarks/native/stage-rows.json
+            result: ReadLaterPerformance.xcresult
+          - suite: launch
+            scheme: ReadLater-LaunchPerformance
+            manifest: benchmarks/native/launch-rows.json
+            result: ReadLaterLaunchPerformance.xcresult
     env:
       HEAD_SHA: ${{ github.sha }}
+      SUITE: ${{ matrix.suite }}
+      SCHEME: ${{ matrix.scheme }}
+      MANIFEST: ${{ matrix.manifest }}
+      RESULT: ${{ matrix.result }}
+      DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: run the measurement
         run: |
+          set -euo pipefail
           rm -rf apps/apple/build/benchmark artifacts/benchmark
           mkdir -p apps/apple/build artifacts/benchmark
           xcodebuild test \
             -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-Performance \
-            -destination 'platform=macOS,arch=arm64' \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/ReadLaterPerformance.xcresult" \
-            -only-testing:ReadLaterPerformanceTests/ExtractPerformanceTests/testExtractPerformance \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO
       - name: export the measurement
         run: |
           set -euo pipefail
-          mkdir -p artifacts/benchmark
           xcrun xcresulttool get test-results metrics \
-            --path artifacts/benchmark/ReadLaterPerformance.xcresult \
+            --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
-          "$GITHUB_WORKSPACE/tools/benchmark/target/debug/benchmark" export \
+          tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
-            --test "$PERF_TEST" \
-            --metric "$METRIC" \
-            --fixture "$FIXTURE" \
+            --manifest "$MANIFEST" \
             --runner-image "macos-15-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
             --head-sha "$HEAD_SHA" \
             --run-id "${{ github.run_id }}" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
             --out artifacts/benchmark/record.json
       - name: report the recorded measurement
         run: |
@@ -279,7 +319,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          key="$PREFIX/records/main/$HEAD_SHA.json"
+          key="$PREFIX/$SUITE/records/main/$HEAD_SHA.json"
           code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
           case "$code" in
             200)
@@ -306,7 +346,7 @@ jobs:
         run: |
           set -euo pipefail
           latest=artifacts/benchmark/latest.json
-          code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/latest.json" || true)"
+          code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
           if [ "$code" = "200" ]; then
             prev="$(jq -r '.recorded_at // empty' "$latest")"
             next="$(jq -r '.recorded_at // empty' artifacts/benchmark/record.json)"
@@ -318,7 +358,7 @@ jobs:
             echo "::error::cannot read the pointer: HTTP $code"
             exit 1
           fi
-          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/latest.json" \
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/latest.json" \
             --file artifacts/benchmark/record.json \
             --content-type application/json \
             --cache-control "public, max-age=60" \
@@ -326,6 +366,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-record
+          name: benchmark-record-${{ matrix.suite }}
           path: artifacts/benchmark
           if-no-files-found: ignore

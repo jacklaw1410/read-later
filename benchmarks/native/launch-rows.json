@@ -1,0 +1,13 @@
+{
+  "suite": "launch",
+  "configuration": "release",
+  "rows": [
+    {
+      "test": "LaunchPerformanceTests/testLaunchPerformance()",
+      "metric": "launch",
+      "arm": "launch",
+      "fixture": "aggregate",
+      "gated": true
+    }
+  ]
+}
