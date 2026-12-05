@@ -254,31 +254,19 @@ enum DebugBenchmark {
     }
 
     private static func lastT(_ telemetry: TelemetryHub) -> Double {
-        telemetry.telemetryLog.tail(1).last?.t ?? 0
+        BenchmarkTelemetry.lastT(telemetry)
     }
 
-    /// True when an event with this name is newer than `after`. Telemetry `t`
-    /// is process-relative; the caller takes the last event's `t` before the
-    /// intent, so a synchronous event still counts as new.
-    ///
-    /// The check runs before each wait, so an event recorded synchronously by
-    /// the handler is seen with no added delay. The scan is non-copying and
-    /// runs once per main-loop turn.
+    /// The Debug driver keeps its 1 ms poll, so its recorded latencies stay
+    /// comparable with the existing baseline.
     private static func waitForEvent(
         _ name: String,
         telemetry: TelemetryHub,
         after: Double = 0,
         timeout: TimeInterval
     ) async -> Bool {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            if Task.isCancelled { return false }
-            if telemetry.telemetryLog.contains(event: name, atOrAfter: after) {
-                return true
-            }
-            try? await Task.sleep(nanoseconds: 1_000_000)
-        }
-        return false
+        await BenchmarkTelemetry.waitForEvent(
+            name, telemetry: telemetry, after: after, timeout: timeout)
     }
 
     // MARK: - Launch exit
