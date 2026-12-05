@@ -7,7 +7,7 @@ token cannot do them.
 
 The native benchmark gate is documented in
 [`benchmark.md`](benchmark.md). It uses the
-`benchmarks/native/v1` prefix and does not read the objects below.
+`benchmarks/native/v2` prefix and does not read the objects below.
 
 ## What lives where
 

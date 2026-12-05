@@ -1,8 +1,19 @@
 use serde_json::Value;
 
+/// One metric selected from the result bundle. `identifier` is the value Xcode
+/// writes into a baseline, which can differ from the manifest's selector.
+#[derive(Debug)]
+pub struct Measurement {
+    pub identifier: String,
+    pub values: Vec<f64>,
+}
+
 /// Read the measurements for one test and metric from
 /// `xcrun xcresulttool get test-results metrics --format json`.
-pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Vec<f64>, String> {
+///
+/// `metric` matches the exact metric identifier, a display name such as
+/// `launch`, or the last dotted component of a signpost metric identifier.
+pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Measurement, String> {
     let tests = json
         .as_array()
         .or_else(|| json.get("tests").and_then(Value::as_array))
@@ -32,6 +43,7 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Vec
         ));
     }
 
+    let mut identifier = None;
     let mut values = Vec::new();
     for test in matching {
         let runs = test
@@ -43,8 +55,14 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Vec
                 continue;
             };
             for value in metrics {
-                if value.get("identifier").and_then(Value::as_str) != Some(metric) {
+                if !metric_matches(value, metric) {
                     continue;
+                }
+                if identifier.is_none() {
+                    identifier = value
+                        .get("identifier")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                 }
                 if let Some(measurements) = value.get("measurements").and_then(Value::as_array) {
                     for measurement in measurements {
@@ -86,7 +104,25 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Vec
             }
         ));
     }
-    Ok(values)
+    Ok(Measurement {
+        identifier: identifier.unwrap_or_else(|| metric.to_string()),
+        values,
+    })
+}
+
+fn metric_matches(metric: &Value, selector: &str) -> bool {
+    let identifier = metric.get("identifier").and_then(Value::as_str);
+    if identifier == Some(selector) {
+        return true;
+    }
+    let named = metric
+        .get("displayName")
+        .and_then(Value::as_str)
+        .or_else(|| metric.get("name").and_then(Value::as_str));
+    if named == Some(selector) {
+        return true;
+    }
+    identifier.is_some_and(|identifier| identifier.rsplit('.').next() == Some(selector))
 }
 
 fn test_matches(identifier: &str, filter: &str) -> bool {
@@ -106,7 +142,7 @@ mod tests {
     fn reads_values_across_test_runs() {
         let json = json!([
             {
-                "testIdentifier": "ExtractPerformanceTests/testExtract()",
+                "testIdentifier": "StagePerformanceTests/testAggregateExtract()",
                 "testRuns": [
                     {"metrics": [{
                         "identifier": "com.apple.dt.XCTMetric_Clock.time.monotonic",
@@ -119,13 +155,37 @@ mod tests {
                 ]
             }
         ]);
-        let values = measurements(
+        let measurement = measurements(
             &json,
-            "ExtractPerformanceTests/testExtract",
+            "StagePerformanceTests/testAggregateExtract",
             "com.apple.dt.XCTMetric_Clock.time.monotonic",
         )
         .unwrap();
-        assert_eq!(values, vec![0.02, 0.03, 0.04]);
+        assert_eq!(
+            measurement.identifier,
+            "com.apple.dt.XCTMetric_Clock.time.monotonic"
+        );
+        assert_eq!(measurement.values, vec![0.02, 0.03, 0.04]);
+    }
+
+    #[test]
+    fn matches_a_signpost_by_display_name() {
+        let json = json!([{
+            "testIdentifier": "LaunchPerformanceTests/testLaunchPerformance()",
+            "testRuns": [{"metrics": [{
+                "identifier": "com.apple.dt.XCTMetric_OSSignpost",
+                "displayName": "launch",
+                "measurements": [0.5]
+            }]}]
+        }]);
+        let measurement = measurements(
+            &json,
+            "LaunchPerformanceTests/testLaunchPerformance()",
+            "launch",
+        )
+        .unwrap();
+        assert_eq!(measurement.identifier, "com.apple.dt.XCTMetric_OSSignpost");
+        assert_eq!(measurement.values, vec![0.5]);
     }
 
     #[test]

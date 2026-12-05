@@ -1,0 +1,321 @@
+{
+  "suite": "stage",
+  "configuration": "release",
+  "rows": [
+    {
+      "test": "StagePerformanceTests/testAggregateExtract()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "extract",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregatePlan()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "plan",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateInvariant()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "invariant",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateSha256()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "sha256",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateSave()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "save",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateSeed()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "seed",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateLibrary()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "library",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateRecord()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "record",
+      "fixture": "aggregate",
+      "gated": true
+    },
+    {
+      "test": "StagePerformanceTests/testAggregateRead()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "read",
+      "fixture": "aggregate",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testExtract027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "extract",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testExtract095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "extract",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testExtract004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "extract",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testExtract005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "extract",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testPlan027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "plan",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testPlan095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "plan",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testPlan004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "plan",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testPlan005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "plan",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testInvariant027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "invariant",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testInvariant095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "invariant",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testInvariant004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "invariant",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testInvariant005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "invariant",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSha256027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "sha256",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSha256095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "sha256",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSha256004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "sha256",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSha256005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "sha256",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSave027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "save",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSave095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "save",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSave004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "save",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSave005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "save",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSeed027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "seed",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSeed095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "seed",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSeed004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "seed",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSeed005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "seed",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testLibrary027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "library",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testLibrary095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "library",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testLibrary004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "library",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testLibrary005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "library",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRecord027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "record",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRecord095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "record",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRecord004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "record",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRecord005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "record",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRead027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "read",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRead095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "read",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRead004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "read",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRead005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "read",
+      "fixture": "005-great-work",
+      "gated": false
+    }
+  ]
+}
