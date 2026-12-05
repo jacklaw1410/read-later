@@ -47,7 +47,6 @@ impl Args {
         self.value(key).ok_or_else(|| format!("missing --{key}"))
     }
 
-    #[cfg(test)]
     pub fn flag(&self, key: &str) -> bool {
         self.flags.contains(key)
     }

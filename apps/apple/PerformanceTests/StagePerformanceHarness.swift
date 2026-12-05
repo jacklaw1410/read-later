@@ -11,11 +11,13 @@ import XCTest
 /// One aggregate test per gated arm is rendered into the XCTest baseline. The
 /// per-article tests and the reference-only arms are exported for the report
 /// but are not rendered, so they never fail the native gate.
-final class StagePerformanceTests: XCTestCase {
+/// Shared setup and measurement for the generated matrix in
+/// `StagePerformanceTests.generated.swift`.
+class StagePerformanceHarness: XCTestCase {
     private static let iterations = 20
     private static let corpus = ["027-hn", "095-sciencedaily", "004-averages", "005-great-work"]
 
-    private enum Arm: String {
+    enum Arm: String {
         case extract
         case plan
         case invariant
@@ -61,70 +63,9 @@ final class StagePerformanceTests: XCTestCase {
         }
     }
 
-    // MARK: - Gated aggregate arms
-
-    func testAggregateExtract() throws { try measure(.extract) }
-    func testAggregatePlan() throws { try measure(.plan) }
-    func testAggregateInvariant() throws { try measure(.invariant) }
-    func testAggregateSha256() throws { try measure(.sha256) }
-    func testAggregateSave() throws { try measure(.save) }
-    func testAggregateSeed() throws { try measure(.seed) }
-    func testAggregateLibrary() throws { try measure(.library) }
-    func testAggregateRecord() throws { try measure(.record) }
-
-    // MARK: - Per-article rows
-
-    func testExtract027Hn() throws { try measure(.extract, fixture: "027-hn") }
-    func testExtract095Sciencedaily() throws { try measure(.extract, fixture: "095-sciencedaily") }
-    func testExtract004Averages() throws { try measure(.extract, fixture: "004-averages") }
-    func testExtract005GreatWork() throws { try measure(.extract, fixture: "005-great-work") }
-
-    func testPlan027Hn() throws { try measure(.plan, fixture: "027-hn") }
-    func testPlan095Sciencedaily() throws { try measure(.plan, fixture: "095-sciencedaily") }
-    func testPlan004Averages() throws { try measure(.plan, fixture: "004-averages") }
-    func testPlan005GreatWork() throws { try measure(.plan, fixture: "005-great-work") }
-
-    func testInvariant027Hn() throws { try measure(.invariant, fixture: "027-hn") }
-    func testInvariant095Sciencedaily() throws { try measure(.invariant, fixture: "095-sciencedaily") }
-    func testInvariant004Averages() throws { try measure(.invariant, fixture: "004-averages") }
-    func testInvariant005GreatWork() throws { try measure(.invariant, fixture: "005-great-work") }
-
-    func testSha256027Hn() throws { try measure(.sha256, fixture: "027-hn") }
-    func testSha256095Sciencedaily() throws { try measure(.sha256, fixture: "095-sciencedaily") }
-    func testSha256004Averages() throws { try measure(.sha256, fixture: "004-averages") }
-    func testSha256005GreatWork() throws { try measure(.sha256, fixture: "005-great-work") }
-
-    func testSave027Hn() throws { try measure(.save, fixture: "027-hn") }
-    func testSave095Sciencedaily() throws { try measure(.save, fixture: "095-sciencedaily") }
-    func testSave004Averages() throws { try measure(.save, fixture: "004-averages") }
-    func testSave005GreatWork() throws { try measure(.save, fixture: "005-great-work") }
-
-    func testSeed027Hn() throws { try measure(.seed, fixture: "027-hn") }
-    func testSeed095Sciencedaily() throws { try measure(.seed, fixture: "095-sciencedaily") }
-    func testSeed004Averages() throws { try measure(.seed, fixture: "004-averages") }
-    func testSeed005GreatWork() throws { try measure(.seed, fixture: "005-great-work") }
-
-    // MARK: - Report-only rows and the read check
-
-    func testLibrary027Hn() throws { try measure(.library, fixture: "027-hn") }
-    func testLibrary095Sciencedaily() throws { try measure(.library, fixture: "095-sciencedaily") }
-    func testLibrary004Averages() throws { try measure(.library, fixture: "004-averages") }
-    func testLibrary005GreatWork() throws { try measure(.library, fixture: "005-great-work") }
-
-    func testRecord027Hn() throws { try measure(.record, fixture: "027-hn") }
-    func testRecord095Sciencedaily() throws { try measure(.record, fixture: "095-sciencedaily") }
-    func testRecord004Averages() throws { try measure(.record, fixture: "004-averages") }
-    func testRecord005GreatWork() throws { try measure(.record, fixture: "005-great-work") }
-
-    func testAggregateRead() throws { try measure(.read) }
-    func testRead027Hn() throws { try measure(.read, fixture: "027-hn") }
-    func testRead095Sciencedaily() throws { try measure(.read, fixture: "095-sciencedaily") }
-    func testRead004Averages() throws { try measure(.read, fixture: "004-averages") }
-    func testRead005GreatWork() throws { try measure(.read, fixture: "005-great-work") }
-
     // MARK: - Measurement
 
-    private func measure(_ arm: Arm, fixture label: String? = nil) throws {
+    func measure(_ arm: Arm, fixture label: String? = nil) throws {
         let fixtures = try makeFixtures()
         defer {
             for fixture in fixtures {

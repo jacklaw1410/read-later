@@ -138,6 +138,7 @@ benchmark render --record <json> --manifest <json> \
   --project apps/apple/ReadLater.xcodeproj --target <name>
 benchmark report --current <json> [--baseline <json>] --outcome <value> \
   --markdown <file>
+benchmark generate --manifest <json> --out <swift> [--check]
 ```
 
 `export` reads `xcrun xcresulttool get test-results metrics --format json` and
@@ -147,9 +148,13 @@ The record stores the identifier Xcode actually reported, so the rendered
 baseline is keyed by the same value. `render` refuses a record that lacks any
 gated manifest row, so a partial baseline cannot leave new arms unbaselined.
 
+`generate` emits the XCTest methods for every manifest row into a checked-in
+Swift file. `--check` fails when the manifest and generated file drift.
+
 ## Sources
 
-- `apps/apple/PerformanceTests/StagePerformanceTests.swift`
+- `apps/apple/PerformanceTests/StagePerformanceHarness.swift`
+- `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift`
 - `apps/apple/LaunchPerformanceTests/LaunchPerformanceTests.swift`
 - `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`

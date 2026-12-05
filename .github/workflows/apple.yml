@@ -43,6 +43,12 @@ jobs:
           else
             echo "swift-format not installed on this runner; skipping."
           fi
+      - name: benchmark test matrix
+        run: |
+          cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
+            generate --manifest benchmarks/native/stage-rows.json \
+            --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift \
+            --check
       - name: shellcheck
         run: |
           if command -v shellcheck >/dev/null 2>&1; then

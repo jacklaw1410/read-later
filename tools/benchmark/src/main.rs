@@ -15,6 +15,7 @@
 //! ```
 
 mod args;
+mod generate;
 mod host;
 mod model;
 mod render;
@@ -49,7 +50,8 @@ usage:
                    [--max-regression-seconds <seconds>]
                    [--max-relative-standard-deviation <percent>]
   benchmark report --current <json> [--baseline <json>] --outcome <value>
-                   [--markdown <file>]";
+                   [--markdown <file>]
+  benchmark generate --manifest <json> --out <swift> [--check]";
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -61,6 +63,7 @@ fn main() -> ExitCode {
         "export" => command_export(rest),
         "render" => command_render(rest),
         "report" => command_report(rest),
+        "generate" => command_generate(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -220,6 +223,33 @@ fn command_report(raw: &[String]) -> Result<(), String> {
         fs::write(path, &text).map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     print!("{text}");
+    Ok(())
+}
+
+fn command_generate(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["manifest", "out"], &["check"])?;
+    let manifest_path = args.required("manifest")?;
+    let manifest: Manifest = read_json(Path::new(manifest_path))?;
+    let text = generate::source(&manifest, manifest_path)?;
+    let out = Path::new(args.required("out")?);
+    if args.flag("check") {
+        let current = fs::read_to_string(out)
+            .map_err(|error| format!("cannot read {}: {error}", out.display()))?;
+        if current != text {
+            return Err(format!(
+                "{} is stale; run benchmark generate",
+                out.display()
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    fs::write(out, &text).map_err(|error| format!("cannot write {}: {error}", out.display()))?;
+    println!("{}", out.display());
     Ok(())
 }
 
