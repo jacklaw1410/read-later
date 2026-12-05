@@ -1,5 +1,8 @@
 import ReadLaterCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 #if os(macOS)
 import AppKit
 #endif
@@ -136,7 +139,7 @@ public struct EntryView: View {
                     .accessibilityIdentifier(AccessibilityID.entryError)
             }
             Spacer(minLength: 0)
-                .onTapGesture { fieldFocused = false }
+                .onTapGesture { dismissKeyboard() }
             }
             .padding(.horizontal, Theme.screenGutter)
         }
@@ -147,10 +150,14 @@ public struct EntryView: View {
             // dismiss path.
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Done") { fieldFocused = false }
+                Button("Done") { dismissKeyboard() }
+                    .accessibilityIdentifier(AccessibilityID.entryFieldDone)
             }
         }
-        .onAppear { telemetry.markEntryReady() }
+        .onAppear {
+            dismissKeyboard()
+            telemetry.markEntryReady()
+        }
     }
 
     private var isLoading: Bool {
@@ -499,6 +506,17 @@ public struct EntryView: View {
         state = .loading(stage: stage, progress: stage.progress)
     }
 
+    /// The system can focus the editor without updating the SwiftUI focus
+    /// binding, so the binding alone does not always hide the keyboard.
+    @MainActor
+    private func dismissKeyboard() {
+        fieldFocused = false
+        #if os(iOS)
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
+
     private func open() {
         hasAttempted = true
         if trimmedInput.isEmpty {
@@ -510,7 +528,7 @@ public struct EntryView: View {
         guard !isLoading else { return }
         // The keyboard has done its job once the request leaves. Dismiss it
         // here so the loadline is visible on small screens.
-        fieldFocused = false
+        dismissKeyboard()
         telemetry.record(TelemetryName.entryTap)
         let request: EntryRequest
         if kind == .text {

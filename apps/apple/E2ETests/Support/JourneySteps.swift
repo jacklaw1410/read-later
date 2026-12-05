@@ -64,6 +64,14 @@ enum JourneySteps {
     /// not enough; anything re-fronted later re-covers the window.
     static func tap(_ app: XCUIApplication, _ element: XCUIElement) {
         front(app)
+        // A software keyboard covers content taps on iOS and XCTest still
+        // reports the covered element as hittable. Drop the keyboard first so
+        // the tap reaches the element and the layout has settled.
+        dismissKeyboardIfPresent(app)
+        tapOnce(element)
+    }
+
+    private static func tapOnce(_ element: XCUIElement) {
         #if os(macOS)
         // Wait for the element to become hittable after activation. A
         // click sent while the window is still activating is lost.
@@ -136,10 +144,19 @@ enum JourneySteps {
     /// keyboard bar, so this is a no-op there.
     static func dismissKeyboardIfPresent(_ app: XCUIApplication) {
         #if os(iOS)
-        if app.buttons["Done"].exists {
-            app.buttons["Done"].tap()
-        }
+        let done = doneButton(app)
+        guard done.exists else { return }
+        tapOnce(done)
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: done)
+        _ = XCTWaiter.wait(for: [gone], timeout: Waits.state)
         #endif
+    }
+
+    /// The entry field's keyboard toolbar exposes its Done action as an
+    /// `Other`, not a `Button`, so query by the shared identifier.
+    private static func doneButton(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[AccessibilityID.entryFieldDone].firstMatch
     }
 
     /// A settings segmented picker: appearance or play side.

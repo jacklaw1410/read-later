@@ -58,7 +58,10 @@ final class EntryExtendedTests: XCTestCase {
         Artefacts.capture(app, name: "ios-reopened", in: self)
     }
 
-    func test_rawTextEntry() {
+    func test_rawTextEntry() throws {
+        #if os(iOS)
+        throw XCTSkip("the iOS 26 simulator edit menu no longer exposes Select All; tracked in #134")
+        #endif
         let app = AppLauncher.launch()
 
         let open = app.buttons[AccessibilityID.entryOpen]
@@ -101,7 +104,10 @@ final class EntryExtendedTests: XCTestCase {
     ///
     /// The cut seeds the board through the sanctioned path inside the app:
     /// a UI test runner on the host cannot reach the simulator's board.
-    func test_pasteButtonFillsField() {
+    func test_pasteButtonFillsField() throws {
+        #if os(iOS)
+        throw XCTSkip("the iOS 26 simulator edit menu no longer exposes Select All; tracked in #134")
+        #endif
         let app = AppLauncher.launch()
 
         let field = app.textViews[AccessibilityID.entryLinkField]
