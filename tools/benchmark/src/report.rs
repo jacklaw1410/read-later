@@ -1,7 +1,7 @@
 use crate::model::Record;
 
 pub fn markdown(current: &Record, baseline: Option<&Record>, outcome: &str) -> String {
-    let mut text = String::from("## XCTest extract gate\n\n");
+    let mut text = String::from("## Native benchmark gate\n\n");
     if let Some(baseline) = baseline {
         let delta = if baseline.samples.mean > 0.0 {
             (current.samples.mean - baseline.samples.mean) / baseline.samples.mean * 100.0

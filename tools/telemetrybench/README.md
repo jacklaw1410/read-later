@@ -142,7 +142,7 @@ Fingerprints:
 
 ## CI
 
-`.github/workflows/benchmark.yml` runs the stage suite twice on separate
+`.github/workflows/benchmark-telemetry.yml` runs the stage suite twice on separate
 `macos-15` runners and the app suite once. Each job uploads its raw telemetry and
 a `runner.json`, and never compares on its own. A short Ubuntu job keeps the
 stage attempt with the lower geometric mean of the gated arm p50s, checks that
@@ -204,7 +204,7 @@ by the baseline job. The R2 token is readable only from the two environments; a
 `pull_request` job references neither.
 
 Owner setup, the lifecycle rule and the seeding runs are in
-[`docs/benchmark.md`](../../docs/benchmark.md).
+[`docs/benchmark-telemetry.md`](../../docs/benchmark-telemetry.md).
 
 ## Statistics
 

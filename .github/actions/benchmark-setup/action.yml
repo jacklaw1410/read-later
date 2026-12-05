@@ -1,4 +1,4 @@
-name: XCTest benchmark setup
+name: Native benchmark setup
 description: Generate the app project, install xcodegen, and build the baseline tool.
 
 outputs:
@@ -26,8 +26,8 @@ runs:
     - name: build the baseline tool
       shell: bash
       run: |
-        cargo test --manifest-path tools/xctestbench/Cargo.toml
-        cargo build --manifest-path tools/xctestbench/Cargo.toml
+        cargo test --manifest-path tools/benchmark/Cargo.toml
+        cargo build --manifest-path tools/benchmark/Cargo.toml
     - name: generate project
       shell: bash
       working-directory: apps/apple

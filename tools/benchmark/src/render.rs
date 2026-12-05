@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn finds_the_target_object_id() {
-        let directory = std::env::temp_dir().join(format!("xctestbench-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("benchmark-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let pbxproj = directory.join("project.pbxproj");
         fs::write(

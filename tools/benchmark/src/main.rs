@@ -1,18 +1,18 @@
-//! xctestbench: export XCTest performance metrics to a portable record, render
+//! benchmark: export XCTest performance metrics to a portable record, render
 //! that record as an XCTest baseline, and report the gate.
 //!
 //! ```text
-//! xctestbench export --metrics <json> --test <Class/test> --metric <id>
+//! benchmark export --metrics <json> --test <Class/test> --metric <id>
 //!                    --fixture <name> --runner-image <id> --xcode <version>
 //!                    [--runner-os <os>] [--architecture <arch>]
 //!                    [--head-sha <sha>] [--run-id <id>]
 //!                    [--destination <json>] --out <json>
-//! xctestbench render --record <json> --project <ReadLater.xcodeproj>
+//! benchmark render --record <json> --project <ReadLater.xcodeproj>
 //!                    --target <name> [--destination <json>]
 //!                    [--max-percent-regression <percent>]
 //!                    [--max-regression-seconds <seconds>]
 //!                    [--max-relative-standard-deviation <percent>]
-//! xctestbench report --current <json> [--baseline <json>] --outcome <value>
+//! benchmark report --current <json> [--baseline <json>] --outcome <value>
 //!                    [--markdown <file>]
 //! ```
 
@@ -39,17 +39,17 @@ const DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION: f64 = 25.0;
 
 const USAGE: &str = "\
 usage:
-  xctestbench export --metrics <json> --test <Class/test> --metric <id>
+  benchmark export --metrics <json> --test <Class/test> --metric <id>
                      --fixture <name> --runner-image <id> --xcode <version>
                      [--runner-os <os>] [--architecture <arch>]
                      [--head-sha <sha>] [--run-id <id>]
                      [--destination <json>] --out <json>
-  xctestbench render --record <json> --project <ReadLater.xcodeproj>
+  benchmark render --record <json> --project <ReadLater.xcodeproj>
                      --target <name> [--destination <json>]
                      [--max-percent-regression <percent>]
                      [--max-regression-seconds <seconds>]
                      [--max-relative-standard-deviation <percent>]
-  xctestbench report --current <json> [--baseline <json>] --outcome <value>
+  benchmark report --current <json> [--baseline <json>] --outcome <value>
                      [--markdown <file>]
 ";
 
