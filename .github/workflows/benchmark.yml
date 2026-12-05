@@ -32,6 +32,10 @@ env:
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
+  # The bootstrap rerun only proves that XCTest loads the rendered baseline.
+  # It runs on a cold DerivedData, so its thresholds must not enforce regression.
+  MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000"
+  MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "100"
 
 jobs:
   extract-gate:
@@ -123,9 +127,9 @@ jobs:
             --record artifacts/benchmark/current.json \
             --project apps/apple/ReadLater.xcodeproj \
             --target ReadLaterPerformanceTests \
-            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
-            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION"
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
       - name: prove the baseline round-trip
         if: always() && steps.gate.outcome == 'success' && steps.baseline.outputs.present != 'true'
         run: |
