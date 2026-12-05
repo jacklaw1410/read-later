@@ -230,7 +230,7 @@ final class StagePerformanceTests: XCTestCase {
         case .invariant:
             return SpokenPlanInvariant.violations(in: fixture.document.plan.blocks).count
         case .sha256:
-            return SHA256.hash(data: Data(fixture.html.utf8)).count
+            return Data(SHA256.hash(data: Data(fixture.html.utf8))).count
         case .save:
             return (try? fixture.store.save(document: fixture.document)) == nil ? -1 : 1
         case .seed:

@@ -4,7 +4,7 @@
   "rows": [
     {
       "test": "LaunchPerformanceTests/testLaunchPerformance()",
-      "metric": "launch",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-launch.duration",
       "arm": "launch",
       "fixture": "aggregate",
       "gated": true
