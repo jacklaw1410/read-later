@@ -1,0 +1,175 @@
+name: spike-cache
+
+# SPIKE ONLY (issue #141). Throwaway branch probe for Xcode 27.2 and the
+# native compilation cache. Never merge this file into the production
+# workflows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "cold = no restore, save at the end; warm = restore a previous cold save"
+        type: choice
+        options: [cold, warm]
+        default: cold
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-cache-${{ github.ref }}-${{ inputs.mode }}
+  cancel-in-progress: false
+
+env:
+  COMPILATION_CACHE_ENABLE_CACHING: "YES"
+  COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS: "YES"
+  COMPILATION_CACHE_CAS_PATH: ${{ github.workspace }}/apps/apple/build/compilation-cache
+
+jobs:
+  probe:
+    name: probe-27.2
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        id: xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          xcodebuild -version | grep -qx 'Xcode 27.2'
+          xcodebuild -version | grep -qx 'Build version 27B52'
+          echo "version=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: showBuildSettings recognises the compilation cache
+        working-directory: apps/apple
+        run: |
+          set -euo pipefail
+          xcodebuild -showBuildSettings \
+            -project ReadLater.xcodeproj -scheme ReadLater \
+            -destination 'platform=macOS' \
+            > /tmp/build-settings.txt
+          echo "## compilation cache settings" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'COMPILATION_CACHE' /tmp/build-settings.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^ *COMPILATION_CACHE_ENABLE_CACHING = YES$' /tmp/build-settings.txt
+          grep -q "^ *COMPILATION_CACHE_CAS_PATH = $COMPILATION_CACHE_CAS_PATH$" /tmp/build-settings.txt
+
+  measure:
+    name: ${{ matrix.name }}-${{ inputs.mode }}
+    runs-on: xcode-27
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: e2e-core
+            derived: build/e2e
+            command: >-
+              xcodebuild build-for-testing
+              -project ReadLater.xcodeproj -scheme ReadLater
+              -destination 'platform=macOS'
+              -derivedDataPath build/e2e
+              -only-testing:ReadLaterE2ETests
+              CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+              COMPILER_INDEX_STORE_ENABLE=NO
+          - name: release-guard
+            derived: build/release
+            command: >-
+              xcodebuild -project ReadLater.xcodeproj -scheme ReadLater
+              -destination 'generic/platform=iOS'
+              -configuration Release -derivedDataPath build/release
+              build
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+              ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+              DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO
+    steps:
+      - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        id: xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          xcodebuild -version | grep -qx 'Xcode 27.2'
+          xcodebuild -version | grep -qx 'Build version 27B52'
+          echo "version=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: restore the compilation cache cache
+        id: cas
+        if: inputs.mode == 'warm'
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/apple/build/compilation-cache
+          key: spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-
+      - name: measure restored CAS
+        if: inputs.mode == 'warm'
+        run: |
+          echo "restore_cache_hit=${{ steps.cas.outputs.cache-hit }}"
+          echo "restore_matched_key=${{ steps.cas.outputs.cache-matched-key }}"
+          if [ -d apps/apple/build/compilation-cache ]; then
+            du -sb apps/apple/build/compilation-cache | awk '{print "restored_bytes="$1}'
+            du -sh apps/apple/build/compilation-cache
+          else
+            echo "restored_bytes=0"
+          fi
+      - name: build
+        id: build
+        working-directory: apps/apple
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          ${{ matrix.command }} 2>&1 | tee build.log
+          end=$(date +%s)
+          seconds=$((end - start))
+          echo "build_seconds=$seconds" >> "$GITHUB_OUTPUT"
+          {
+            echo "## ${{ matrix.name }} ${{ inputs.mode }}"
+            echo "- build_seconds: $seconds"
+            echo "- cache_hit: ${{ steps.cas.outputs.cache-hit || 'not-restored' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: measure CAS after the build
+        if: always()
+        run: |
+          if [ -d apps/apple/build/compilation-cache ]; then
+            du -sb apps/apple/build/compilation-cache | awk '{print "cas_bytes="$1}'
+            du -sh apps/apple/build/compilation-cache
+          else
+            echo "cas_bytes=0"
+          fi
+      - name: save the compilation cache cache
+        id: save
+        if: inputs.mode == 'cold'
+        uses: actions/cache/save@v6
+        with:
+          path: apps/apple/build/compilation-cache
+          key: spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+      - name: upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spike-${{ matrix.name }}-${{ inputs.mode }}-build-log
+          path: apps/apple/build.log
+          if-no-files-found: ignore

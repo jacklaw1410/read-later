@@ -24,7 +24,9 @@ concurrency:
 env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
-  PREFIX: benchmarks/native/v2
+  # SPIKE ONLY: no 16.4 baseline exists under this prefix, so the gate takes
+  # its report-only bootstrap path instead of comparing across toolchains.
+  PREFIX: benchmarks/native/v2-spike-xcode27
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
@@ -38,7 +40,7 @@ jobs:
   gate:
     name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -67,6 +69,12 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          xcodebuild -version | grep -qx 'Xcode 27.2'
+          xcodebuild -version | grep -qx 'Build version 27B52'
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: pull the main baseline from R2
@@ -138,7 +146,7 @@ jobs:
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
-            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
@@ -287,6 +295,12 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          xcodebuild -version | grep -qx 'Xcode 27.2'
+          xcodebuild -version | grep -qx 'Build version 27B52'
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: run the measurement
@@ -311,7 +325,7 @@ jobs:
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
-            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
