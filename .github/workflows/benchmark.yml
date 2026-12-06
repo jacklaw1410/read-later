@@ -24,7 +24,11 @@ concurrency:
 env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
-  PREFIX: benchmarks/native/v2
+  # Xcode 27.2 on the 20261123.0387.2 image is a new toolchain, so its
+  # baselines live under their own prefix keyed to the image and build.
+  # The gate bootstraps report-only until main records the first baseline;
+  # 16.4 records under v2 stay readable but are legacy.
+  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
@@ -38,7 +42,7 @@ jobs:
   gate:
     name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -67,6 +71,13 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: pull the main baseline from R2
@@ -123,7 +134,10 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the measurement
         if: always()
         run: |
@@ -138,7 +152,7 @@ jobs:
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
-            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
@@ -171,7 +185,10 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: check the rendered baseline was used
         id: check
         if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
@@ -261,7 +278,7 @@ jobs:
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     environment:
       # The only place that can write the XCTest baseline prefix.
@@ -287,6 +304,13 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: run the measurement
@@ -301,7 +325,10 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the measurement
         run: |
           set -euo pipefail
@@ -311,7 +338,7 @@ jobs:
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
-            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \

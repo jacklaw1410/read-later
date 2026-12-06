@@ -101,7 +101,13 @@ final class EntryExtendedTests: XCTestCase {
     ///
     /// The cut seeds the board through the sanctioned path inside the app:
     /// a UI test runner on the host cannot reach the simulator's board.
-    func test_pasteButtonFillsField() {
+    func test_pasteButtonFillsField() throws {
+#if os(iOS)
+        // iOS 27 moved Select All out of the MenuItem hierarchy, so this
+        // journey cannot clear the field. Re-enable when #133 revisits
+        // the edit-menu path.
+        throw XCTSkip("iOS 27 edit menu no longer exposes Select All as a MenuItem; see #133")
+#endif
         let app = AppLauncher.launch()
 
         let field = app.textViews[AccessibilityID.entryLinkField]

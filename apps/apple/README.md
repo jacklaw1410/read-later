@@ -14,6 +14,10 @@ troubleshooting and the repo map.
 | XcodeGen | 2.46.0 | `xcodegen --version` |
 | Swift | 6.4.2 (Apple) | `swift --version` |
 
+CI pins the same toolchain: every macOS job runs on the `xcode-27` runner
+image, selects `/Applications/Xcode_27.2.app`, and asserts `Xcode 27.2` /
+`Build version 27B52` before it builds.
+
 Deployment targets: iOS 17.0, macOS 14.0. Hold-by-scroll uses `onScrollGeometryChange` and `onScrollPhaseChange`, which need iOS 18 or macOS 15; on older systems the follow dot still enters Hold.
 Supported destinations: `iOS`, `macOS` (one target, `supportedDestinations`).
 
