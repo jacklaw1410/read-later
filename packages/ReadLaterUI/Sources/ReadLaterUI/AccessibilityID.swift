@@ -6,6 +6,7 @@ import Foundation
 /// breaks the build in one place instead of a test at 2 a.m.
 public enum AccessibilityID {
     public static let entryLinkField = "entry.link"
+    public static let entryFieldDone = "entry.field.done"
     public static let entryOpen = "entry.open"
     public static let entryLibrary = "entry.library"
     public static let entrySettings = "entry.settings"
