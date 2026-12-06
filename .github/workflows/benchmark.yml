@@ -269,7 +269,7 @@ jobs:
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     environment:
       # The only place that can write the XCTest baseline prefix.
