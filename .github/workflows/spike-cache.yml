@@ -76,7 +76,7 @@ jobs:
           grep -q "^ *COMPILATION_CACHE_CAS_PATH = $COMPILATION_CACHE_CAS_PATH$" /tmp/build-settings.txt
 
   measure:
-    name: ${{ matrix.name }}-${{ env.MODE }}
+    name: ${{ matrix.name }}
     runs-on: xcode-27
     timeout-minutes: 35
     strategy:
