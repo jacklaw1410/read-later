@@ -196,6 +196,16 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: assert the deployment target
+        working-directory: apps/apple
+        run: |
+          PLIST="build/macos/Build/Products/Debug/ReadLater.app/Contents/Info.plist"
+          MIN="$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
+          if [ "$MIN" != "14.0" ]; then
+            echo "::error::the app targets macOS $MIN, expected 14.0"
+            exit 1
+          fi
+          echo "app minimum system version: $MIN"
 
   build-ios:
     name: build-ios
@@ -430,7 +440,7 @@ jobs:
       MIN_TESTS: "3"
       # 45 E2E methods minus 15 reviewed skips: the device and fixture
       # journeys that cannot run on a stock simulator or release runner, plus
-      # the iOS 27 paste journey quarantined by #142.
+      # the iOS 27 paste journey quarantined pending #133.
       MIN_PASSED: "30"
       EXPECTED_SKIPS: "15"
     steps:
@@ -490,7 +500,10 @@ jobs:
           # failure must never fail the tests, so every line tolerates one.
           mkdir -p artifacts || true
           xcrun simctl boot "iPhone 17" >/dev/null 2>&1 || true
-          UDID=$(xcrun simctl list devices booted -j 2>/dev/null | jq -r '[.. | objects | select(.state? == "Booted") | .udid] | first // empty' || true)
+          # Record the iPhone 17 that the test destination uses, not whichever
+          # simulator happened to boot first.
+          UDID=$(xcrun simctl list devices booted -j 2>/dev/null \
+            | jq -r '[.devices[][] | select(.name == "iPhone 17") | .udid] | first // empty' || true)
           if [ -z "$UDID" ]; then
             echo "no booted simulator; skipping video"
             exit 0
@@ -679,6 +692,17 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: assert the deployment target
+        working-directory: apps/apple
+        run: |
+          APP="build/release/Build/Products/Release-iphoneos/ReadLater.app"
+          MIN="$(plutil -extract MinimumOSVersion raw "$APP/Info.plist")"
+          BIN_MIN="$(vtool -show-build "$APP/ReadLater" | awk '$1 == "minos" {print $2; exit}')"
+          if [ "$MIN" != "17.0" ] || [ "$BIN_MIN" != "17.0" ]; then
+            echo "::error::the app targets iOS $MIN (binary minos $BIN_MIN), expected 17.0"
+            exit 1
+          fi
+          echo "app minimum OS version: $MIN (binary minos $BIN_MIN)"
       - name: the debug flag prefix is absent
         working-directory: apps/apple
         run: |

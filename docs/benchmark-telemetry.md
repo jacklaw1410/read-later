@@ -12,7 +12,9 @@ and its acceptance path remains with the retirement ticket, #130.
 
 The native benchmark gate is documented in
 [`benchmark.md`](benchmark.md). It uses the
-`benchmarks/native/v2` prefix and does not read the objects below.
+`benchmarks/native/v2-xcode27-20261123.0387.2-27B52` prefix and does not read
+the objects below. The older `benchmarks/native/v2` prefix is legacy Xcode 16.4
+and is not compared across toolchains.
 
 ## What lives where
 

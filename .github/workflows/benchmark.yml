@@ -24,10 +24,11 @@ concurrency:
 env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
-  # Xcode 27.2 is a new toolchain, so its baselines live under their own
-  # prefix. The gate bootstraps report-only until main records the first
-  # 27.2 baseline; 16.4 records under v2 stay readable.
-  PREFIX: benchmarks/native/v2-xcode27
+  # Xcode 27.2 on the 20261123.0387.2 image is a new toolchain, so its
+  # baselines live under their own prefix keyed to the image and build.
+  # The gate bootstraps report-only until main records the first baseline;
+  # 16.4 records under v2 stay readable but are legacy.
+  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"

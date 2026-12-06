@@ -104,9 +104,9 @@ final class EntryExtendedTests: XCTestCase {
     func test_pasteButtonFillsField() throws {
 #if os(iOS)
         // iOS 27 moved Select All out of the MenuItem hierarchy, so this
-        // journey cannot clear the field. Re-enable when #142 finds a
-        // replacement path for the edit menu.
-        throw XCTSkip("iOS 27 edit menu no longer exposes Select All as a MenuItem; see #142")
+        // journey cannot clear the field. Re-enable when #133 revisits
+        // the edit-menu path.
+        throw XCTSkip("iOS 27 edit menu no longer exposes Select All as a MenuItem; see #133")
 #endif
         let app = AppLauncher.launch()
 

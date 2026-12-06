@@ -61,7 +61,9 @@ exported to the report but is not rendered.
 ## R2 layout
 
 All writes use the existing public `read-later-dev` bucket under
-`benchmarks/native/v2/`.
+`benchmarks/native/v2-xcode27-20261123.0387.2-27B52/`. The previous
+`benchmarks/native/v2/` records are legacy Xcode 16.4 and are not compared
+across toolchains.
 
 - `stage/latest.json` — current stage baseline. Last write.
 - `stage/records/main/<sha>.json` — immutable stage records.
