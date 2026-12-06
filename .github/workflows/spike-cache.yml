@@ -46,8 +46,9 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
-          xcodebuild -version | grep -qx 'Xcode 27.2'
-          xcodebuild -version | grep -qx 'Build version 27B52'
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
           echo "version=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
       - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple
@@ -121,8 +122,9 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
-          xcodebuild -version | grep -qx 'Xcode 27.2'
-          xcodebuild -version | grep -qx 'Build version 27B52'
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
           echo "version=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
       - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple

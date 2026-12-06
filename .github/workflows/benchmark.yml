@@ -73,8 +73,9 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
-          xcodebuild -version | grep -qx 'Xcode 27.2'
-          xcodebuild -version | grep -qx 'Build version 27B52'
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: pull the main baseline from R2
@@ -301,8 +302,9 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
-          xcodebuild -version | grep -qx 'Xcode 27.2'
-          xcodebuild -version | grep -qx 'Build version 27B52'
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: run the measurement
