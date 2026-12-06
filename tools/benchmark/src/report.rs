@@ -1,0 +1,278 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::model::{
+    DEFAULT_MAX_PERCENT_REGRESSION, DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+    DEFAULT_MAX_REGRESSION_SECONDS, Record, Row, Samples, Threshold,
+};
+
+const TOTAL_ARMS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
+
+pub fn markdown(current: &Record, baseline: Option<&Record>, outcome: &str) -> String {
+    let threshold = current.threshold.clone().unwrap_or(Threshold {
+        max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
+        max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
+        max_percent_relative_standard_deviation: DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+    });
+    let current_rows = with_derived_totals(current);
+    let baseline_rows = baseline
+        .map(with_derived_totals)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.test.clone(), row))
+        .collect::<BTreeMap<_, _>>();
+
+    let mut text = String::from("## Native benchmark gate\n\n");
+    text.push_str(
+        "| Scope | Kind | Mean | Std dev | p95 | n | Baseline | Delta | Limit |\n\
+         | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
+    for row in current_rows {
+        let baseline_row = baseline_rows.get(&row.test);
+        let baseline_mean = baseline_row.map(|row| row.samples.mean);
+        let limit = baseline_mean.map(|mean| limit(&threshold, mean));
+        let delta = match baseline_mean {
+            Some(mean) if mean > 0.0 => Some((row.samples.mean - mean) / mean * 100.0),
+            _ => None,
+        };
+        let kind = if row.test.starts_with("derived/") {
+            "derived"
+        } else if row.gated {
+            "gated"
+        } else {
+            "reference"
+        };
+        text.push_str(&format!(
+            "| {} | {} | {:.3} ms | {:.3} ms | {} | {} | {} | {} | {} |\n",
+            scope(&row),
+            kind,
+            row.samples.mean * 1000.0,
+            row.samples.standard_deviation * 1000.0,
+            row.samples
+                .p95()
+                .map(|value| format!("{:.3} ms", value * 1000.0))
+                .unwrap_or_else(|| "—".to_string()),
+            row.samples.count,
+            baseline_mean
+                .map(|mean| format!("{:.3} ms", mean * 1000.0))
+                .unwrap_or_else(|| "—".to_string()),
+            delta
+                .map(|delta| format!("{delta:+.1}%"))
+                .unwrap_or_else(|| "—".to_string()),
+            limit
+                .map(|limit| format!("{:.3} ms", limit * 1000.0))
+                .unwrap_or_else(|| "—".to_string()),
+        ));
+    }
+
+    text.push_str(&format!(
+        "\nSuite: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
+        current.suite,
+        current.configuration,
+        current.runner.image,
+        current.runner.xcode,
+        current.runner.architecture,
+        current.destination.target_device.model_code,
+        current.destination.target_architecture,
+        outcome.to_uppercase(),
+    ));
+    text
+}
+
+fn scope(row: &Row) -> String {
+    format!("{} / {}", row.arm, row.fixture)
+}
+
+fn limit(threshold: &Threshold, baseline: f64) -> f64 {
+    baseline
+        + (baseline * threshold.max_percent_regression / 100.0)
+            .max(threshold.max_regression_seconds)
+}
+
+/// `total` is derived, never measured. The report sums the component means and
+/// combines their variances, so a change in any component moves the total.
+fn with_derived_totals(record: &Record) -> Vec<Row> {
+    let mut rows = record.rows.clone();
+    let fixtures: BTreeSet<String> = record
+        .rows
+        .iter()
+        .filter(|row| TOTAL_ARMS.contains(&row.arm.as_str()))
+        .map(|row| row.fixture.clone())
+        .collect();
+    for fixture in fixtures {
+        let components: Vec<&Row> = record
+            .rows
+            .iter()
+            .filter(|row| row.fixture == fixture && TOTAL_ARMS.contains(&row.arm.as_str()))
+            .collect();
+        if components.len() != TOTAL_ARMS.len() {
+            continue;
+        }
+        let count = components
+            .iter()
+            .map(|row| row.samples.count)
+            .min()
+            .unwrap_or(0);
+        let mean = components.iter().map(|row| row.samples.mean).sum();
+        let variance = components
+            .iter()
+            .map(|row| row.samples.standard_deviation.powi(2))
+            .sum::<f64>();
+        rows.push(Row {
+            test: format!("derived/total-{fixture}"),
+            metric: "derived".to_string(),
+            arm: "total".to_string(),
+            fixture: fixture.clone(),
+            gated: false,
+            samples: Samples::derived(count, mean, variance.sqrt()),
+        });
+    }
+    rows.sort_by(|left, right| {
+        left.arm
+            .cmp(&right.arm)
+            .then_with(|| fixture_rank(&left.fixture).cmp(&fixture_rank(&right.fixture)))
+    });
+    rows
+}
+
+fn fixture_rank(fixture: &str) -> (u8, &str) {
+    match fixture {
+        "aggregate" => (0, ""),
+        other => (1, other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{limit, markdown, with_derived_totals};
+    use crate::model::{
+        Destination, LocalComputer, Record, Row, Runner, Samples, TargetDevice, Threshold,
+    };
+    use std::collections::BTreeMap;
+
+    fn samples(mean: f64) -> Samples {
+        Samples {
+            count: 20,
+            mean,
+            standard_deviation: mean / 100.0,
+            values: Vec::new(),
+        }
+    }
+
+    fn row(arm: &str, fixture: &str, mean: f64, gated: bool) -> Row {
+        Row {
+            test: format!("StagePerformanceTests/test{arm}{fixture}()"),
+            metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+            arm: arm.to_string(),
+            fixture: fixture.to_string(),
+            gated,
+            samples: samples(mean),
+        }
+    }
+
+    fn record(rows: Vec<Row>) -> Record {
+        Record {
+            schema: 2,
+            suite: "stage".to_string(),
+            configuration: "release".to_string(),
+            rows,
+            destination: destination(),
+            runner: Runner {
+                image: "macos-15".to_string(),
+                xcode: "Xcode 16.4".to_string(),
+                os: "macos".to_string(),
+                architecture: "arm64".to_string(),
+            },
+            head_sha: Some("0123456789abcdef".to_string()),
+            run_id: None,
+            recorded_at: None,
+            threshold: None,
+        }
+    }
+
+    fn destination() -> Destination {
+        Destination {
+            local_computer: LocalComputer {
+                bus_speed_mhz: 0,
+                cpu_count: 1,
+                cpu_kind: "Apple M1".to_string(),
+                cpu_speed_mhz: 0,
+                logical_cpu_cores_per_package: 3,
+                model_code: "Mac14,2".to_string(),
+                physical_cpu_cores_per_package: 3,
+                platform_identifier: "com.apple.platform.macosx".to_string(),
+            },
+            target_device: TargetDevice {
+                model_code: "Mac14,2".to_string(),
+                platform_identifier: "com.apple.platform.macosx".to_string(),
+            },
+            target_architecture: "arm64".to_string(),
+        }
+    }
+
+    #[test]
+    fn derives_total_from_component_means() {
+        let rows = vec![
+            row("extract", "aggregate", 0.010, true),
+            row("plan", "aggregate", 0.002, true),
+            row("sha256", "aggregate", 0.001, true),
+            row("save", "aggregate", 0.003, true),
+            row("seed", "aggregate", 0.004, true),
+            row("read", "aggregate", 0.050, false),
+        ];
+        let derived = with_derived_totals(&record(rows));
+        let total = derived
+            .iter()
+            .find(|row| row.arm == "total" && row.fixture == "aggregate")
+            .unwrap();
+        assert!((total.samples.mean - 0.020).abs() < 1e-12);
+        assert_eq!(total.samples.count, 20);
+        assert!(!total.gated);
+    }
+
+    #[test]
+    fn report_keeps_reference_rows_and_shows_the_limit() {
+        let current = record(vec![
+            row("extract", "aggregate", 0.010, true),
+            row("read", "aggregate", 0.050, false),
+        ]);
+        let baseline = record(vec![
+            row("extract", "aggregate", 0.008, true),
+            row("read", "aggregate", 0.040, false),
+        ]);
+        let text = markdown(&current, Some(&baseline), "pass");
+        assert!(text.contains("| extract / aggregate | gated |"));
+        assert!(text.contains("| read / aggregate | reference |"));
+        assert!(text.contains("10.000 ms"));
+        assert!(text.contains("50.000 ms"));
+        assert!(text.contains("+25.0%"));
+    }
+
+    #[test]
+    fn limit_uses_the_larger_budget() {
+        let threshold = Threshold {
+            max_percent_regression: 25.0,
+            max_regression_seconds: 0.01,
+            max_percent_relative_standard_deviation: 25.0,
+        };
+        let small = limit(&threshold, 0.028);
+        let large = limit(&threshold, 0.400);
+        assert!((small - 0.038).abs() < 1e-12);
+        assert!((large - 0.500).abs() < 1e-12);
+    }
+
+    #[test]
+    fn baseline_lookup_uses_the_test_identity() {
+        let current = record(vec![
+            row("extract", "aggregate", 0.010, true),
+            row("plan", "aggregate", 0.002, true),
+            row("sha256", "aggregate", 0.001, true),
+            row("save", "aggregate", 0.003, true),
+            row("seed", "aggregate", 0.004, true),
+        ]);
+        let baseline_map: BTreeMap<_, _> = with_derived_totals(&current)
+            .into_iter()
+            .map(|row| (row.test.clone(), row))
+            .collect();
+        assert!(baseline_map.contains_key("derived/total-aggregate"));
+    }
+}

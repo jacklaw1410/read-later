@@ -468,13 +468,24 @@ public struct ExtractionResult: Sendable {
     public var title: String
     /// Footnote orphan counters. Telemetry only; never blocks.
     public var footnoteCounts: FootnoteCounts
+    /// How many first body blocks the title-repeat rule dropped. 0 or 1:
+    /// only the first block is considered.
+    public var titleRepeatDrops: Int
 
-    public init(pageClass: PageClass, blocks: [Block] = [], reason: String, title: String = "", footnoteCounts: FootnoteCounts = FootnoteCounts()) {
+    public init(pageClass: PageClass, blocks: [Block] = [], reason: String, title: String = "", footnoteCounts: FootnoteCounts = FootnoteCounts(), titleRepeatDrops: Int = 0) {
         self.pageClass = pageClass
         self.blocks = blocks
         self.reason = reason
         self.title = title
         self.footnoteCounts = footnoteCounts
+        self.titleRepeatDrops = titleRepeatDrops
+    }
+
+    /// Every extractor counter, merged for the plan's diagnostics.
+    public var diagnostics: [String: Int] {
+        var counts = footnoteCounts.diagnostics
+        counts["title-repeat-drop"] = titleRepeatDrops
+        return counts
     }
 
     public var isUsable: Bool { pageClass == .usable }

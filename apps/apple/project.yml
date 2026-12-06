@@ -47,6 +47,10 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # Without a launch-screen key iOS runs the app in the 320x480
+        # compatibility window. The entry keyboard then covers Open, and the
+        # Library and Settings buttons scroll off the top.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         # XcodeGen ignores the target `bundleId` when Xcode generates the
         # Info.plist, and falls back to `<prefix>.<target name>`. Set it here so
         # the built app answers to the id the docs and the device plan use.
@@ -109,6 +113,53 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
+  # Release XCTest performance target. It has no app host: the shipped package
+  # path runs directly under the test bundle, so no window server is involved.
+  ReadLaterPerformanceTests:
+    type: bundle.unit-test
+    supportedDestinations: [macOS]
+    bundleId: app.readlater.reader.perftests
+    sources:
+      - path: PerformanceTests
+      - path: ../../fixtures/pages/027-hn.html
+        buildPhase: resources
+      - path: ../../fixtures/pages/095-sciencedaily.html
+        buildPhase: resources
+      - path: ../../fixtures/pages/004-averages.html
+        buildPhase: resources
+      - path: ../../fixtures/pages/005-great-work.html
+        buildPhase: resources
+    dependencies:
+      - package: ReadLaterCore
+      - package: ReadLaterUI
+      - package: ReadLaterStore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.perftests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+
+  # Release UI benchmark. It launches the real app and measures the launch
+  # signpost interval; the UI-test target exists only to drive that launch.
+  ReadLaterLaunchPerformanceTests:
+    type: bundle.ui-testing
+    supportedDestinations: [macOS]
+    bundleId: app.readlater.reader.launchperftests
+    sources:
+      - path: LaunchPerformanceTests
+    dependencies:
+      - target: ReadLater
+      - package: ReadLaterUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.launchperftests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ReadLater
+        CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
+        CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
+        CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+
   # One UI-test bundle for both destinations. The journeys are grouped by
   # user-facing feature; the platform differences live in Support/.
   ReadLaterE2ETests:
@@ -144,3 +195,24 @@ schemes:
       targets:
         - ReadLaterE2ETests
         - ReadLaterAppTests
+
+  ReadLater-Performance:
+    build:
+      targets:
+        ReadLaterPerformanceTests: [test]
+    test:
+      config: Release
+      gatherCoverageData: false
+      targets:
+        - ReadLaterPerformanceTests
+
+  ReadLater-LaunchPerformance:
+    build:
+      targets:
+        ReadLater: all
+        ReadLaterLaunchPerformanceTests: [test]
+    test:
+      config: Release
+      gatherCoverageData: false
+      targets:
+        - ReadLaterLaunchPerformanceTests

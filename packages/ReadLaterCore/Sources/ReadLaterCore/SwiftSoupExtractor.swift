@@ -183,13 +183,57 @@ public struct SwiftSoupExtractor: Extractor {
                 text: bodyText
             )]
         }
+        // A page often opens by repeating its own title as the first
+        // paragraph. The header already shows the title, so dropping the
+        // repeat stops a reader meeting the same sentence twice. Only the
+        // first block is considered; a repeat further down is real text.
+        let normalizedTitle = Self.titleKey(title)
+        var titleRepeatDrops = 0
+        if !normalizedTitle.isEmpty,
+           let first = blocks.first,
+           Self.titleKey(first.text) == normalizedTitle {
+            blocks.removeFirst()
+            blocks = Self.renumbered(blocks)
+            titleRepeatDrops = 1
+        }
         return ExtractionResult(
             pageClass: .usable,
             blocks: blocks,
             reason: "usable: \(blocks.count) blocks from \(source)",
             title: title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "),
-            footnoteCounts: footnote.counts
+            footnoteCounts: footnote.counts,
+            titleRepeatDrops: titleRepeatDrops
         )
+    }
+
+    /// Compares a title and a block without their presentation differences:
+    /// whitespace collapses to one space, case folds, and trailing `:`, `—`
+    /// or `.` drops from both sides. Anything else is a near miss and stays.
+    static func titleKey(_ text: String) -> String {
+        var key = text.split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .lowercased()
+        while let last = key.last, last == ":" || last == "—" || last == "." {
+            key.removeLast()
+            while key.last == " " {
+                key.removeLast()
+            }
+        }
+        return key
+    }
+
+    /// Gives every block and its children a fresh pre-order id. A drop at the
+    /// head would otherwise leave a hole in the plan.
+    static func renumbered(_ blocks: [Block]) -> [Block] {
+        var next = 0
+        func visit(_ block: Block) -> Block {
+            var copy = block
+            copy.id = next
+            next += 1
+            copy.children = block.children.map(visit)
+            return copy
+        }
+        return blocks.map(visit)
     }
 
     // MARK: - Footnotes (fidelity §10)

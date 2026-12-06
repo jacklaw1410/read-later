@@ -64,7 +64,7 @@ let plan = SpokenPlanBuilder.build(
     blocks: result.blocks,
     source: source,
     sourceSHA256: digest,
-    diagnostics: result.footnoteCounts.diagnostics
+    diagnostics: result.diagnostics
 )
 
 let encoder = JSONEncoder()

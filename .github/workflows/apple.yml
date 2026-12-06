@@ -43,6 +43,12 @@ jobs:
           else
             echo "swift-format not installed on this runner; skipping."
           fi
+      - name: benchmark test matrix
+        run: |
+          cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
+            generate --manifest benchmarks/native/stage-rows.json \
+            --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift \
+            --check
       - name: shellcheck
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
@@ -298,7 +304,7 @@ jobs:
           SECS=$(jq -r '((.finishTime // 0) - (.startTime // 0)) | floor' "$SUMMARY")
           TIME=$(printf '%dm%02ds' $((SECS / 60)) $((SECS % 60)))
           SCENARIO=$(jq -r '[.. | objects
-            | select(.nodeType? == "Test Case" and .result? != "Passed")
+            | select(.nodeType? == "Test Case" and .result? == "Failed")
             | .name] | first // "—"' "$TESTS")
           {
             echo "### e2e-$SUITE · ${{ matrix.platform }}"
@@ -360,6 +366,10 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
+      # 45 E2E methods minus 14 reviewed skips: the device and fixture
+      # journeys that cannot run on a stock simulator or release runner.
+      MIN_PASSED: "31"
+      EXPECTED_SKIPS: "14"
     steps:
       - uses: actions/checkout@v7
       - name: stub Device.xcconfig for xcodegen
@@ -408,6 +418,7 @@ jobs:
             -destination '${{ matrix.destination }}' \
             -derivedDataPath build/e2e \
             -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
+            -only-testing:ReadLaterE2ETests \
             CODE_SIGNING_ALLOWED=NO
       - name: stop simulator video
         if: always()
@@ -435,7 +446,7 @@ jobs:
           SECS=$(jq -r '((.finishTime // 0) - (.startTime // 0)) | floor' "$SUMMARY")
           TIME=$(printf '%dm%02ds' $((SECS / 60)) $((SECS % 60)))
           SCENARIO=$(jq -r '[.. | objects
-            | select(.nodeType? == "Test Case" and .result? != "Passed")
+            | select(.nodeType? == "Test Case" and .result? == "Failed")
             | .name] | first // "—"' "$TESTS")
           {
             echo "### e2e-$SUITE · ${{ matrix.platform }}"
@@ -452,9 +463,16 @@ jobs:
             echo "::error::only $TOTAL tests ran; $MIN_TESTS required"
             exit 1
           fi
-          if [ "$SKIPPED" -gt 0 ]; then
-            echo "::error::$SKIPPED tests skipped; no journey may skip"
+          if [ "$SKIPPED" -gt "$EXPECTED_SKIPS" ]; then
+            echo "::error::$SKIPPED tests skipped; $EXPECTED_SKIPS expected"
             exit 1
+          fi
+          if [ "$PASSED" -lt "$MIN_PASSED" ]; then
+            echo "::error::only $PASSED tests passed; $MIN_PASSED required"
+            exit 1
+          fi
+          if [ "$SKIPPED" -lt "$EXPECTED_SKIPS" ]; then
+            echo "::notice::$SKIPPED tests skipped; quarantine shrank, lower EXPECTED_SKIPS"
           fi
       - name: export screenshots and failure context
         if: always()

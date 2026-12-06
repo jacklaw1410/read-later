@@ -1,148 +1,163 @@
-# Benchmark operations
+# Native benchmark gate
 
-This file is the owner runbook for the benchmark gate. The workflow files and
-`tools/telemetrybench` are code; the steps below need repository administration
-or the R2 write token, so an agent with a normal installation token cannot do
-them.
+The native performance gate. Release XCTest performance tests measure the
+shipped stage arms over the committed corpus and the Release app launch
+interval. The record travels through R2, CI renders it into an XCTest baseline
+for the pinned destination, and XCTest compares the next run.
 
-## What lives where
+The old telemetry judge is unchanged. It keeps its own baseline and stays
+report-only while the XCTest gate is rolled out.
 
-| Object | Key | Written by | Expires |
-|---|---|---|---|
-| rolling baseline | `benchmarks/v1/latest.json` | `benchmark-baseline` | never |
-| published schema | `benchmarks/v1/schema.json` | `benchmark-baseline` | never |
-| main record | `benchmarks/v1/records/main/<sha>.json` | `benchmark-baseline` | 180 days |
-| acceptance | `benchmarks/v1/records/accepted/<sha>.json` | `benchmark-accept` | 180 days |
+## What runs
 
-Public base: `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev`.
+### Stage
 
-`latest.json` is written last, after the immutable record. An `unstable` or
-`insufficient` measurement writes neither. A rerun of a SHA that already has a
-main record does not rewrite it.
+- Target: `ReadLaterPerformanceTests` in `apps/apple`.
+- Scheme: `ReadLater-Performance`, test action pinned to Release.
+- Tests: `StagePerformanceTests`.
+- Corpus: `027-hn`, `095-sciencedaily`, `004-averages`, `005-great-work`, all
+  from `fixtures/pages/` and bundled as test resources.
+- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations.
 
-## 1. Environments
+Every gated arm (`extract`, `plan`, `invariant`, `sha256`, `save`, `seed`,
+`library`, `record`) has one aggregate test over the four fixtures and one test
+per fixture. Only the aggregate test is rendered into the XCTest baseline, so a
+deliberate regression in any aggregate arm fails the native gate. The
+per-article rows are exported for the report and do not fail the gate.
 
-Create two environments. Only these two may hold the R2 token.
+The reference-only arm (`read`) keeps an aggregate row and per-article rows in
+the report. It is never rendered into the baseline.
+`total` is derived by the report from `extract + plan + sha256 + save + seed`;
+it is not measured as a test. `library`, `record` and `read` are not summed
+with it, and `invariant` stays its own gated row.
+
+Stage p95 is not gated. The report carries the mean, standard deviation, sample
+count, baseline, delta and limit for every row.
+
+### Launch
+
+- Target: `ReadLaterLaunchPerformanceTests` in `apps/apple`.
+- Scheme: `ReadLater-LaunchPerformance`, test action pinned to Release.
+- Test: `LaunchPerformanceTests/testLaunchPerformance`, 10 iterations.
+- Metric: the existing `app.readlater` / `ttfw` / `launch` signpost interval,
+  measured with `XCTOSSignpostMetric`.
+
+The UI benchmark launches a fresh Release app for each iteration, waits for the
+app to reach the foreground and present a window, then terminates it. It does
+not use the Debug launch exit hook. The baseline record states
+`"configuration": "release"`.
+
+## Manifests
+
+The test identity, arm and fixture mapping lives in a reviewed manifest, not in
+a test-name parser:
+
+- `benchmarks/native/stage-rows.json`
+- `benchmarks/native/launch-rows.json`
+
+A gated manifest row is rendered as an XCTest baseline row. A reference row is
+exported to the report but is not rendered.
+
+## R2 layout
+
+All writes use the existing public `read-later-dev` bucket under
+`benchmarks/native/v2/`.
+
+- `stage/latest.json` — current stage baseline. Last write.
+- `stage/records/main/<sha>.json` — immutable stage records.
+- `launch/latest.json` — current launch baseline. Last write.
+- `launch/records/main/<sha>.json` — immutable launch records.
+
+A missing pointer is a normal first run. The job measures, renders a bootstrap
+baseline from that measurement, reruns the suite to prove the round-trip, and
+publishes nothing on a pull request. A main run writes the record and then the
+pointer.
+
+The record keeps the runner image, Xcode version, architecture, destination and
+the measured configuration. The baseline is rendered for that destination UUID
+under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
+
+## Pull request
+
+`benchmark` runs one matrix job per suite, both report-only in branch protection:
+
+1. Pull `<suite>/latest.json` from R2.
+2. Render it as an XCTest baseline for the pinned destination.
+3. Run the Release suite.
+4. Export every row from the result bundle into `current.json`.
+5. If there was no baseline, render a bootstrap baseline from `current.json`,
+   rerun the suite, and check that XCTest loaded `baselineAverage`.
+6. Report the table and fail the job when the native baseline fails.
+
+## Main
+
+The record job runs the same suite without a baseline fetch:
+
+1. Measure the suite.
+2. Export the full record, including reference rows.
+3. Publish `records/main/<sha>.json` as immutable.
+4. Publish `latest.json` last.
+
+## Thresholds
+
+The renderer writes the XCTest baseline thresholds:
+
+- `maxPercentRegression` = 25
+- `maxRegression` = 0.01 s
+- `maxPercentRelativeStandardDeviation` = 25
+
+The report limit uses the larger of the percentage budget and the absolute
+budget, matching the old telemetry rule.
+
+## Prove the gate
+
+Stage:
+
+1. Add a deliberate delay to a gated arm, for example
+   `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
+2. Open a pull request with the delay. The `gate (stage)` job fails on the
+   native XCTest baseline.
+
+Launch:
+
+1. Add a deliberate delay before the first frame, for example
+   `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
+2. Open a pull request. The `gate (launch)` job fails on the measured launch
+   interval.
+
+## Tool
+
+`tools/benchmark` owns the record, baseline and report logic:
 
 ```bash
-REPO=jacklaw1410/read-later
-
-# Writer: default branch only, no reviewers.
-gh api -X PUT "repos/$REPO/environments/benchmark-write" --input - <<'JSON'
-{"deployment_branch_policy":
-  {"protected_branches": true, "custom_branch_policies": false}}
-JSON
-
-# Accept: no reviewers. The comment author's association is the authorization.
-gh api -X PUT "repos/$REPO/environments/benchmark-accept" --input - <<'JSON'
-{"deployment_branch_policy":
-  {"protected_branches": true, "custom_branch_policies": false}}
-JSON
+benchmark export --metrics <json> --manifest <json> --runner-image <id> \
+  --xcode <version> [--destination <json>] --head-sha <sha> \
+  [--max-percent-regression <percent>] [--max-regression-seconds <seconds>] \
+  [--max-relative-standard-deviation <percent>] --out <json>
+benchmark render --record <json> --manifest <json> \
+  --project apps/apple/ReadLater.xcodeproj --target <name>
+benchmark report --current <json> [--baseline <json>] --outcome <value> \
+  --markdown <file>
+benchmark generate --manifest <json> --out <swift> [--check]
 ```
 
-`gh api` nested `key[subkey]=value` cannot express an array of objects, so both
-environments use a JSON body. `benchmark-accept` has no required reviewers: the
-environment is the secret boundary, and authorization is the comment author's
-association (`OWNER`, `MEMBER` or `COLLABORATOR`) plus the protected-branch
-review policy. Dropping the approval wait keeps the accept flow from leaving a
-red check pending on a human.
+`export` reads `xcrun xcresulttool get test-results metrics --format json` and
+selects every manifest row. A metric selector can be the exact identifier, a
+display name such as `launch`, or the last dotted component of the identifier.
+The record stores the identifier Xcode actually reported, so the rendered
+baseline is keyed by the same value. `render` refuses a record that lacks any
+gated manifest row, so a partial baseline cannot leave new arms unbaselined.
 
-## 2. Secrets
+`generate` emits the XCTest methods for every manifest row into a checked-in
+Swift file. `--check` fails when the manifest and generated file drift.
 
-The token needs **Workers R2 Storage: Edit** on the bucket. The account id is the
-Cloudflare account that owns `read-later-dev`.
+## Sources
 
-```bash
-gh secret set CLOUDFLARE_API_TOKEN --env benchmark-write --repo "$REPO"
-gh secret set CLOUDFLARE_ACCOUNT_ID --env benchmark-write --repo "$REPO"
-gh secret set CLOUDFLARE_API_TOKEN --env benchmark-accept --repo "$REPO"
-gh secret set CLOUDFLARE_ACCOUNT_ID --env benchmark-accept --repo "$REPO"
-```
-
-Check the boundary: `benchmark.yml` has `permissions: contents: read` and does
-not reference either secret. If a `pull_request` run can print
-`${{ secrets.CLOUDFLARE_API_TOKEN }}` as non-empty, the environment setup is
-wrong.
-
-## 3. Lifecycle rule
-
-Expire only the record prefix. `latest.json` and `schema.json` are outside it.
-
-```bash
-npx wrangler@4 r2 bucket lifecycle add read-later-dev \
-  expire-benchmark-records benchmarks/v1/records/ \
-  --expire-days 180 --force
-npx wrangler@4 r2 bucket lifecycle list read-later-dev
-```
-
-## 4. Seed five records
-
-Run five dispatches on `main`, sequentially. The benchmark workflow cancels an
-older run on the same ref, so do not fire them in parallel. Wait for the
-measurement to finish, then let `benchmark-baseline` write.
-
-```bash
-for i in 1 2 3 4 5; do
-  before=$(gh run list --workflow benchmark.yml --event workflow_dispatch \
-    --branch main --limit 1 --repo "$REPO" \
-    --json databaseId --jq '.[0].databaseId')
-  gh workflow run benchmark.yml --ref main --repo "$REPO"
-  for _ in $(seq 1 30); do
-    run=$(gh run list --workflow benchmark.yml --event workflow_dispatch \
-      --branch main --limit 1 --repo "$REPO" \
-      --json databaseId --jq '.[0].databaseId')
-    [ "$run" != "$before" ] && break
-    sleep 2
-  done
-  gh run watch "$run" --repo "$REPO" --exit-status
-  sleep 10   # let the workflow_run baseline job finish
-done
-```
-
-Confirm the rolling window and the median. With `CORPUS` of four articles and ten
-stage arms, five records produce 40 history rows and `runs` of 5:
-
-```bash
-BASE=https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev/benchmarks/v1
-curl -fsS "$BASE/latest.json" |
-  jq '{status, runs: .baseline["004-averages"].extract.runs, rows: (.history | length)}'
-curl -fsS "$BASE/schema.json" | jq '.stage.arms, .event.environment_allowlist'
-```
-
-Use the observed spread to confirm or adjust the floor and factor in
-`compare::threshold` before turning the check on for everyone. Do not change the
-sample counts during seeding.
-
-## 5. Enforcement drill
-
-1. On a pull request, make a stage change that clearly exceeds the limit.
-2. The `benchmark` check turns red; the summary names the row.
-3. From an owner, member or collaborator account, comment
-   `/benchmark accept <reason>`.
-4. The job writes `records/accepted/<sha>.json`, comments the outcome, and
-   reruns the `benchmark` run. The head SHA is pinned before the write; if a
-   commit lands while the job runs, it aborts instead of accepting a SHA nobody
-   reviewed.
-5. The rerun reads the acceptance, reports `accepted`, and the check is green.
-6. Push one new commit. It has a new SHA, finds no acceptance, and is judged on
-   its own numbers.
-
-From an outside contributor account, step 3 must produce a comment that says
-nothing was written and no deployment.
-
-## 6. Failure shapes
-
-| Shape | Meaning | Action |
-|---|---|---|
-| `bootstrap` on a pull request | no `latest.json` yet | run the seed loop |
-| baseline job says "no pointer written" | measurement was unstable or short | inspect the run; do not retry blindly |
-| baseline job says "cannot read the pointer: HTTP …" | CDN or credentials failed; it is not a bootstrap | fix access and rerun; never seed on this |
-| baseline job says "pointer is already at or past" | a delayed run arrived after a newer one | expected; nothing to do |
-| `record already present` | rerun of a recorded SHA | expected; the first record stands |
-| `warn` with "measurement context changed" | runner or config differs; the rows were still compared | read the note; a clean run needs no action |
-| workflow warning "stage and app jobs disagree on runner" | GitHub rotated the macOS image between the split jobs | the record uses the stage values and still compares; re-run if you need one image for the whole run |
-| `rebaseline` with "no gating series overlapped" | every series is new or removed | comment `/benchmark accept <reason>`, or land a record run that adopts the new set |
-| accept says "rerun failed" | the Actions API refused the rerun | push a commit, or rerun the gate by hand |
-| accept says "no completed benchmark run" | the gate has not finished or a new commit moved the head | wait, or re-run the gate |
-| accept says "the head moved" | a commit landed while the acceptance ran | comment again on the new head |
-| schema out of date | tool changed on `main` | the next baseline run republishes it |
+- `apps/apple/PerformanceTests/StagePerformanceHarness.swift`
+- `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift`
+- `apps/apple/LaunchPerformanceTests/LaunchPerformanceTests.swift`
+- `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
+- `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
+- `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
+  `launch` signpost interval.
+- `.github/workflows/benchmark.yml`

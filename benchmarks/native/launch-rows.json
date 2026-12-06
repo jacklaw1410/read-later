@@ -1,0 +1,13 @@
+{
+  "suite": "launch",
+  "configuration": "release",
+  "rows": [
+    {
+      "test": "LaunchPerformanceTests/testLaunchPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-launch.duration",
+      "arm": "launch",
+      "fixture": "aggregate",
+      "gated": true
+    }
+  ]
+}

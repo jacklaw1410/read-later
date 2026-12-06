@@ -2,10 +2,9 @@ import ReadLaterCore
 import SwiftUI
 
 /// Speed stack: minus, read-out, plus. Speed only changes on tap, so the
-/// whole stack skips every wash tick even though the rail rebuilds per tick
-/// (M7 second cut). Data-only `Equatable`: the tap closures read speed at
-/// tap time and speed changes only through these controls, so a skipped
-/// value never goes stale.
+/// stack rarely changes while the rail re-evaluates. Data-only `Equatable`:
+/// the tap closures read speed at tap time and speed changes only through
+/// these controls, so a skipped value never goes stale.
 struct SpeedStepper: View, Equatable {
     let speed: Float
     let ladderOpen: Binding<Bool>

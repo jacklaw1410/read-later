@@ -53,7 +53,7 @@
       "minimum": 0
     },
     "diagnostics": {
-      "description": "Optional telemetry counters (footnote-orphan-marker, footnote-orphan-body, footnote-ambiguous). Never blocks.",
+      "description": "Optional telemetry counters (footnote-orphan-marker, footnote-orphan-body, footnote-ambiguous, title-repeat-drop). Never blocks.",
       "type": "object",
       "additionalProperties": { "type": "integer", "minimum": 0 }
     },

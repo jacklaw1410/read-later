@@ -1,0 +1,274 @@
+//! benchmark: export XCTest performance metrics to a portable record, render
+//! that record as an XCTest baseline, and report the gate.
+//!
+//! ```text
+//! benchmark export --metrics <json> --manifest <json> --runner-image <id>
+//!                  --xcode <version> [--destination <json>] --out <json>
+//! benchmark render --record <json> --manifest <json>
+//!                  --project <ReadLater.xcodeproj> --target <name>
+//!                  [--destination <json>]
+//!                  [--max-percent-regression <percent>]
+//!                  [--max-regression-seconds <seconds>]
+//!                  [--max-relative-standard-deviation <percent>]
+//! benchmark report --current <json> [--baseline <json>] --outcome <value>
+//!                  [--markdown <file>]
+//! ```
+
+mod args;
+mod generate;
+mod host;
+mod model;
+mod render;
+mod report;
+mod xcresult;
+
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+use args::Args;
+use model::{
+    DEFAULT_MAX_PERCENT_REGRESSION, DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+    DEFAULT_MAX_REGRESSION_SECONDS, Manifest, Record, Row, Runner, Samples, Threshold,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+const USAGE: &str = "\
+usage:
+  benchmark export --metrics <json> --manifest <json> --runner-image <id>
+                   --xcode <version> [--destination <json>]
+                   [--runner-os <name>] [--architecture <name>]
+                   [--head-sha <sha>] [--run-id <id>]
+                   [--max-percent-regression <percent>]
+                   [--max-regression-seconds <seconds>]
+                   [--max-relative-standard-deviation <percent>] --out <json>
+  benchmark render --record <json> --manifest <json>
+                   --project <ReadLater.xcodeproj> --target <name>
+                   [--destination <json>]
+                   [--max-percent-regression <percent>]
+                   [--max-regression-seconds <seconds>]
+                   [--max-relative-standard-deviation <percent>]
+  benchmark report --current <json> [--baseline <json>] --outcome <value>
+                   [--markdown <file>]
+  benchmark generate --manifest <json> --out <swift> [--check]";
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let Some((command, rest)) = raw.split_first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let outcome = match command.as_str() {
+        "export" => command_export(rest),
+        "render" => command_render(rest),
+        "report" => command_report(rest),
+        "generate" => command_generate(rest),
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        other => Err(format!("unknown command {other}\n{USAGE}")),
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("benchmark: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn command_export(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(
+        &[
+            "metrics",
+            "manifest",
+            "runner-image",
+            "xcode",
+            "runner-os",
+            "architecture",
+            "head-sha",
+            "run-id",
+            "destination",
+            "max-percent-regression",
+            "max-regression-seconds",
+            "max-relative-standard-deviation",
+            "out",
+        ],
+        &[],
+    )?;
+
+    let metrics: serde_json::Value = read_json(Path::new(args.required("metrics")?))?;
+    let manifest: Manifest = read_json(Path::new(args.required("manifest")?))?;
+    if manifest.rows.is_empty() {
+        return Err("the manifest has no rows".to_string());
+    }
+
+    let mut rows = Vec::with_capacity(manifest.rows.len());
+    for row in &manifest.rows {
+        let measurement = xcresult::measurements(&metrics, &row.test, &row.metric)?;
+        rows.push(Row {
+            test: row.test.clone(),
+            metric: measurement.identifier,
+            arm: row.arm.clone(),
+            fixture: row.fixture.clone(),
+            gated: row.gated,
+            samples: Samples::from_values(measurement.values)?,
+        });
+    }
+
+    let destination = match args.value("destination") {
+        Some(path) => read_json(Path::new(path))?,
+        None => host::destination()?,
+    };
+    let record = Record {
+        schema: 2,
+        suite: manifest.suite,
+        configuration: manifest.configuration,
+        rows,
+        destination,
+        runner: Runner {
+            image: args.required("runner-image")?.to_string(),
+            xcode: args.required("xcode")?.to_string(),
+            os: args.value("runner-os").unwrap_or("macos").to_string(),
+            architecture: args.value("architecture").unwrap_or("unknown").to_string(),
+        },
+        head_sha: args.value("head-sha").map(str::to_string),
+        run_id: args.value("run-id").map(str::to_string),
+        recorded_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        threshold: Some(Threshold {
+            max_percent_regression: args
+                .f64_or("max-percent-regression", DEFAULT_MAX_PERCENT_REGRESSION)?,
+            max_regression_seconds: args
+                .f64_or("max-regression-seconds", DEFAULT_MAX_REGRESSION_SECONDS)?,
+            max_percent_relative_standard_deviation: args.f64_or(
+                "max-relative-standard-deviation",
+                DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+            )?,
+        }),
+    };
+    write_json(Path::new(args.required("out")?), &record)?;
+    println!(
+        "{} rows over {} fixtures, {} gated",
+        record.rows.len(),
+        record.rows.iter().filter(|row| row.is_aggregate()).count(),
+        record.gated_rows().count(),
+    );
+    Ok(())
+}
+
+fn command_render(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(
+        &[
+            "record",
+            "manifest",
+            "project",
+            "target",
+            "destination",
+            "max-percent-regression",
+            "max-regression-seconds",
+            "max-relative-standard-deviation",
+        ],
+        &[],
+    )?;
+    let record: Record = read_json(Path::new(args.required("record")?))?;
+    if !record.has_gated_rows() {
+        return Err("the record has no gated rows to render".to_string());
+    }
+    let manifest: Manifest = read_json(Path::new(args.required("manifest")?))?;
+    render::ensure_gated_rows(&record, &manifest)?;
+    let destination: model::Destination = match args.value("destination") {
+        Some(path) => read_json(Path::new(path))?,
+        None => record.destination.clone(),
+    };
+    let recorded = record.threshold.clone().unwrap_or(Threshold {
+        max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
+        max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
+        max_percent_relative_standard_deviation: DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
+    });
+    let threshold = Threshold {
+        max_percent_regression: args
+            .f64_or("max-percent-regression", recorded.max_percent_regression)?,
+        max_regression_seconds: args
+            .f64_or("max-regression-seconds", recorded.max_regression_seconds)?,
+        max_percent_relative_standard_deviation: args.f64_or(
+            "max-relative-standard-deviation",
+            recorded.max_percent_relative_standard_deviation,
+        )?,
+    };
+    let path = render::render(
+        &record,
+        Path::new(args.required("project")?),
+        args.required("target")?,
+        &destination,
+        &threshold,
+    )?;
+    println!("rendered {}", path.display());
+    Ok(())
+}
+
+fn command_report(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["current", "baseline", "outcome", "markdown"], &[])?;
+    let current: Record = read_json(Path::new(args.required("current")?))?;
+    let baseline: Option<Record> = match args.value("baseline") {
+        Some(path) if Path::new(path).exists() => Some(read_json(Path::new(path))?),
+        _ => None,
+    };
+    let text = report::markdown(&current, baseline.as_ref(), args.required("outcome")?);
+    if let Some(path) = args.value("markdown") {
+        fs::write(path, &text).map_err(|error| format!("cannot write {path}: {error}"))?;
+    }
+    print!("{text}");
+    Ok(())
+}
+
+fn command_generate(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["manifest", "out"], &["check"])?;
+    let manifest_path = args.required("manifest")?;
+    let manifest: Manifest = read_json(Path::new(manifest_path))?;
+    let text = generate::source(&manifest, manifest_path)?;
+    let out = Path::new(args.required("out")?);
+    if args.flag("check") {
+        let current = fs::read_to_string(out)
+            .map_err(|error| format!("cannot read {}: {error}", out.display()))?;
+        if current != text {
+            return Err(format!(
+                "{} is stale; run benchmark generate",
+                out.display()
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    fs::write(out, &text).map_err(|error| format!("cannot write {}: {error}", out.display()))?;
+    println!("{}", out.display());
+    Ok(())
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|error| format!("cannot parse {}: {error}", path.display()))
+}
+
+fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    let mut raw = serde_json::to_string_pretty(value)
+        .map_err(|error| format!("cannot encode JSON: {error}"))?;
+    raw.push('\n');
+    fs::write(path, raw).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}

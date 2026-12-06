@@ -6,11 +6,15 @@
 //! telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
 //!                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]
 //! telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
-//!                        --mode gate|record [--markdown <file>] [--latest-out <file>]
-//!                        [--result-out <file>]
-//! telemetrybench verify  --result <json> [--latest <json>] --head-sha <sha> [--allow-accept]
+//!                        --mode gate|record [--markdown <file>] [--summary <file>]
+//!                        [--latest-out <file>]
+//!                        [--result-out <file>] [--force] [--override-key <key>]
+//! telemetrybench verify  --result <json> [--latest <json>] [--override <json>]
+//!                        [--interactions <dir>] --head-sha <sha> [--allow-accept]
 //! telemetrybench accept  --result <json> --accepted-by <login> --reason <text>
 //!                        --run <url> --out <file>
+//! telemetrybench override --result <json> --run-id <id> --run-url <url>
+//!                        --reason <text> --actor <login> --out <file>
 //! telemetrybench schema  [--out <file>]
 //! ```
 
@@ -19,6 +23,7 @@ mod args;
 mod compare;
 mod events;
 mod fingerprint;
+mod force;
 mod result;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod run;
@@ -40,11 +45,15 @@ usage:
   telemetrybench result --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                      --runner-image <id> --head-sha <sha> [--json] [--out <file>]
   telemetrybench compare --current <json> [--baseline <json>] [--accepted <json>]
-                     [--mode gate|record] [--markdown <file>] [--latest-out <file>]
-                     [--result-out <file>]
-  telemetrybench verify --result <json> [--latest <json>] --head-sha <sha> [--allow-accept]
+                     [--mode gate|record] [--markdown <file>] [--summary <file>]
+                     [--latest-out <file>] [--result-out <file>] [--force]
+                     [--override-key <key>]
+  telemetrybench verify --result <json> [--latest <json>] [--override <json>]
+                     --head-sha <sha> [--allow-accept]
   telemetrybench accept --result <json> --accepted-by <login> --reason <text>
                      --run <url> --out <file>
+  telemetrybench override --result <json> --run-id <id> --run-url <url>
+                     --reason <text> --actor <login> --out <file>
   telemetrybench schema [--out <file>]
 ";
 
@@ -60,6 +69,7 @@ fn main() -> ExitCode {
         "compare" => command_compare(rest),
         "verify" => command_verify(rest),
         "accept" => command_accept(rest),
+        "override" => command_override(rest),
         "schema" => command_schema(rest),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
@@ -254,12 +264,21 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
             "accepted",
             "mode",
             "markdown",
+            "summary",
             "latest-out",
             "result-out",
+            "override-key",
         ],
-        &[],
+        &["force"],
     )?;
     let mode = Mode::parse(args.value("mode").unwrap_or("gate"))?;
+    let force = args.flag("force");
+    if force && mode != Mode::Record {
+        return Err("--force is only valid in record mode".to_string());
+    }
+    if args.value("override-key").is_some() && !force {
+        return Err("--override-key requires --force".to_string());
+    }
     if mode == Mode::Record && args.value("accepted").is_some() {
         // An acceptance waives one pull-request failure. Record mode folds
         // numbers into the rolling baseline, so a waiver there would poison it.
@@ -293,13 +312,24 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
         print!("{table}");
     }
 
+    if let Some(path) = args.value("summary") {
+        let path = PathBuf::from(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        let summary = compare::summary_markdown(&outcome, mode, &current);
+        std::fs::write(&path, summary)
+            .map_err(|error| format!("write {}: {error}", path.display()))?;
+    }
+
     if let Some(path) = args.value("result-out") {
         let mut judged = current.clone();
         judged.status = outcome.record_status.as_str().to_string();
         judged.write(&PathBuf::from(path))?;
     }
 
-    if mode == Mode::Record && outcome.status.is_clean() {
+    if mode == Mode::Record && (outcome.status.is_clean() || force) {
         let path = args
             .value("latest-out")
             .ok_or_else(|| "record mode needs --latest-out".to_string())?;
@@ -309,11 +339,20 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
         // scoped to one head SHA; writing `accepted` here would let the next
         // reader mistake a suppressed regression for the baseline's state.
         latest.status = outcome.record_status.as_str().to_string();
+        if let Some(key) = args.value("override-key") {
+            latest.override_key = Some(key.to_string());
+        }
         latest.write(&PathBuf::from(path))?;
     }
 
-    announce(&outcome);
-    Ok(if outcome.status.exits_non_zero(mode) {
+    if force && !outcome.status.is_clean() {
+        // A forced write is deliberate; a red annotation would make the run
+        // look accidental. The run summary records the status.
+        println!("::notice::forced record: {}", outcome.note);
+    } else {
+        announce(&outcome);
+    }
+    Ok(if !force && outcome.status.exits_non_zero(mode) {
         1
     } else {
         0
@@ -322,13 +361,33 @@ fn command_compare(raw: &[String]) -> Result<u8, String> {
 
 fn command_verify(raw: &[String]) -> Result<u8, String> {
     let args = Args::parse(raw)?;
-    args.reject_unknown(&["result", "latest", "head-sha"], &["allow-accept"])?;
-    verify::verify(
-        &PathBuf::from(args.required("result")?),
-        args.value("latest").map(PathBuf::from).as_deref(),
-        args.required("head-sha")?,
-        args.flag("allow-accept"),
+    args.reject_unknown(
+        &["result", "latest", "override", "head-sha", "interactions"],
+        &["allow-accept"],
     )?;
+    let result = PathBuf::from(args.required("result")?);
+    let latest = args.value("latest").map(PathBuf::from);
+    let override_path = args.value("override").map(PathBuf::from);
+    let head_sha = args.required("head-sha")?;
+    let allow_accept = args.flag("allow-accept");
+    if let Some(interactions) = args.value("interactions").map(PathBuf::from) {
+        verify::verify_with_telemetry(
+            &result,
+            latest.as_deref(),
+            override_path.as_deref(),
+            head_sha,
+            allow_accept,
+            Some(&interactions),
+        )?;
+    } else {
+        verify::verify(
+            &result,
+            latest.as_deref(),
+            override_path.as_deref(),
+            head_sha,
+            allow_accept,
+        )?;
+    }
     println!("verified");
     Ok(0)
 }
@@ -346,6 +405,30 @@ fn command_accept(raw: &[String]) -> Result<u8, String> {
     let path = PathBuf::from(args.required("out")?);
     acceptance.write(&path)?;
     println!("accepted {}", acceptance.head_sha);
+    Ok(0)
+}
+
+fn command_override(raw: &[String]) -> Result<u8, String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(
+        &["result", "run-id", "run-url", "reason", "actor", "out"],
+        &[],
+    )?;
+    let result = result::Record::load(&PathBuf::from(args.required("result")?))?;
+    let run_id: u64 = args
+        .required("run-id")?
+        .parse()
+        .map_err(|_| "--run-id must be a positive integer".to_string())?;
+    let sidecar = force::build(
+        &result,
+        run_id,
+        args.required("run-url")?,
+        args.required("reason")?,
+        args.required("actor")?,
+    )?;
+    let path = PathBuf::from(args.required("out")?);
+    sidecar.write(&path)?;
+    println!("override written for {}", sidecar.head_sha);
     Ok(0)
 }
 

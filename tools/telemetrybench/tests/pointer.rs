@@ -54,6 +54,21 @@ fn record(head: &str, value: f64, drops: usize, unstable: bool) -> Value {
         .iter()
         .map(|arm| (*arm, stat(value, drops, unstable)))
         .collect();
+    let mut article = json!({
+        "words": 1, "blocks": 1, "bytes": 1, "nodes": 1, "sentences": 1, "wpb": 1.0,
+    });
+    for arm in ARMS {
+        article[arm] = arms[arm].clone();
+    }
+    let article = article;
+    let mut aggregate = article.clone();
+    for field in ["words", "blocks", "bytes", "nodes", "sentences"] {
+        aggregate[field] = json!(0);
+    }
+    aggregate["wpb"] = json!(0.0);
+    for arm in ARMS {
+        aggregate[arm]["n"] = json!(1);
+    }
     json!({
         "schema": "rl-benchmark-2",
         "suite": "apple-telemetry",
@@ -71,13 +86,7 @@ fn record(head: &str, value: f64, drops: usize, unstable: bool) -> Value {
                    "voice": "scripted"},
         "fingerprints": {"suite": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                          "events": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-        "metrics": {"004-averages": {
-            "words": 1, "blocks": 1, "bytes": 1, "nodes": 1, "sentences": 1, "wpb": 1.0,
-            "extract": arms["extract"], "plan": arms["plan"], "invariant": arms["invariant"],
-            "sha256": arms["sha256"], "save": arms["save"], "seed": arms["seed"],
-            "library": arms["library"], "record": arms["record"], "read": arms["read"],
-            "total": arms["total"]
-        }},
+        "metrics": {"004-averages": article, "all": aggregate},
         "interactions": {},
         "launch": {},
         "baseline": {},
@@ -96,7 +105,7 @@ fn with_baseline(mut record: Value, value: f64) -> Value {
             json!({"p50": value, "p95": value, "runs": 5, "mad_p50": 0.0}),
         );
     }
-    record["baseline"] = json!({"004-averages": series});
+    record["baseline"] = json!({"004-averages": series.clone(), "all": series});
     record
 }
 
@@ -161,7 +170,7 @@ fn an_unstable_run_does_not_move_the_pointer() {
         "baseline.json",
         &with_baseline(record("old", 10.0, 0, false), 10.0),
     );
-    let current = write(&dir, "current.json", &record("new", 10.0, 3, true));
+    let current = write(&dir, "current.json", &record("new", 10.0, 0, true));
     let output = compare(
         &dir,
         &[
@@ -185,6 +194,47 @@ fn an_unstable_run_does_not_move_the_pointer() {
     let record: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("record.json")).unwrap()).unwrap();
     assert_eq!(record["status"], "unstable");
+}
+
+#[test]
+fn a_forced_unstable_run_moves_the_pointer_and_names_its_sidecar() {
+    let dir = temp_dir("forced-unstable");
+    let baseline = write(
+        &dir,
+        "baseline.json",
+        &with_baseline(record("old", 10.0, 0, false), 10.0),
+    );
+    let current = write(&dir, "current.json", &record("new", 10.0, 0, true));
+    let output = compare(
+        &dir,
+        &[
+            "--current",
+            current.to_str().unwrap(),
+            "--baseline",
+            baseline.to_str().unwrap(),
+            "--mode",
+            "record",
+            "--latest-out",
+            "latest.json",
+            "--result-out",
+            "record.json",
+            "--force",
+            "--override-key",
+            "benchmarks/v1/records/overrides/new.json",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "a forced write failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let latest: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(latest["status"], "unstable");
+    assert_eq!(
+        latest["override"],
+        "benchmarks/v1/records/overrides/new.json"
+    );
 }
 
 #[test]

@@ -11,8 +11,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::result::{
-    CORPUS, DERIVATION_VERSION, ENVIRONMENT_EVENTS, INTERACTION_KINDS, SCHEMA, STAGE_ARMS, SUITE,
-    TOOL_VERSION, TOTAL_COMPONENTS,
+    AGGREGATE, CORPUS, DERIVATION_VERSION, ENVIRONMENT_EVENTS, FRAME_COUNTERS, GATE_ARMS,
+    INTERACTION_KINDS, SCHEMA, STAGE_ARMS, SUITE, TOOL_VERSION, TOTAL_COMPONENTS,
 };
 use crate::verify::DERIVED_INTERACTIONS;
 
@@ -21,9 +21,10 @@ use crate::verify::DERIVED_INTERACTIONS;
 pub const EVENT_PATTERN: &str = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$";
 
 /// Keys every statistic block carries.
-pub const STAT_FIELDS: [&str; 9] = [
-    "unit", "n", "p50", "p95", "min", "max", "mad_p50", "drops", "unstable",
+pub const STAT_FIELDS: [&str; 8] = [
+    "unit", "n", "p50", "p95", "min", "max", "mad_p50", "unstable",
 ];
+pub const COUNTER_FIELDS: [&str; 2] = ["n", "over"];
 
 /// Size fields on each per-article metric entry.
 pub const ARTICLE_FIELDS: [&str; 6] = ["words", "blocks", "bytes", "nodes", "sentences", "wpb"];
@@ -42,6 +43,7 @@ pub fn document() -> Value {
             "current": "one result, as measured; not published",
             "main": "records/main/<head_sha>.json",
             "accepted": "records/accepted/<head_sha>.json",
+            "overrides": "records/overrides/<head_sha>.json",
             "latest": "latest.json",
             "schema": "schema.json",
         },
@@ -51,6 +53,9 @@ pub fn document() -> Value {
             "derived": ["total"],
             "gating": "p50",
             "warning_only": ["p95"],
+            "gate_arms": GATE_ARMS,
+            "aggregate_article": AGGREGATE,
+            "aggregate_method": "geometric mean across the corpus, per stage arm",
         },
         "article": {
             "fields": ARTICLE_FIELDS,
@@ -60,6 +65,11 @@ pub fn document() -> Value {
             "driver": INTERACTION_KINDS,
             "derived": DERIVED_INTERACTIONS,
             "stat_fields": STAT_FIELDS,
+        },
+        "counters": {
+            "series": FRAME_COUNTERS,
+            "fields": COUNTER_FIELDS,
+            "budget_ms": crate::result::FRAME_BUDGET_MS,
         },
         "launch": {
             "series": ["first_frame"],
@@ -77,6 +87,14 @@ pub fn document() -> Value {
                 "accepted_run"
             ],
             "reason_max_chars": crate::accept::MAX_REASON_CHARS,
+        },
+        "override": {
+            "schema": crate::force::SCHEMA,
+            "fields": [
+                "head_sha", "run_id", "run_url", "reason", "actor", "recorded_at",
+                "status"
+            ],
+            "reason_max_chars": crate::force::MAX_REASON_CHARS,
         },
         "statuses": [
             "measured", "pass", "warn", "bootstrap", "regression", "rebaseline",
@@ -102,7 +120,9 @@ pub fn write(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{EVENT_PATTERN, document};
-    use crate::result::{ENVIRONMENT_EVENTS, STAGE_ARMS, TOTAL_COMPONENTS};
+    use crate::result::{
+        AGGREGATE, CORPUS, ENVIRONMENT_EVENTS, GATE_ARMS, STAGE_ARMS, TOTAL_COMPONENTS,
+    };
     use crate::verify::DERIVED_INTERACTIONS;
 
     #[test]
@@ -118,6 +138,21 @@ mod tests {
     }
 
     #[test]
+    fn names_the_reserved_aggregate_article() {
+        let value = document();
+        assert_eq!(value["stage"]["aggregate_article"], AGGREGATE);
+        let gate_arms = value["stage"]["gate_arms"].as_array().unwrap();
+        assert_eq!(gate_arms.len(), GATE_ARMS.len());
+        for arm in GATE_ARMS {
+            assert!(
+                gate_arms.iter().any(|value| value == arm),
+                "missing gate arm {arm}"
+            );
+        }
+        assert!(!CORPUS.contains(&AGGREGATE));
+    }
+
+    #[test]
     fn names_every_derived_interaction_and_environment_event() {
         let value = document();
         let derived = value["interactions"]["derived"].as_array().unwrap();
@@ -130,6 +165,23 @@ mod tests {
             );
         }
         assert_eq!(value["event"]["pattern"], EVENT_PATTERN);
+    }
+
+    #[test]
+    fn names_the_frame_counters_and_fields() {
+        let value = document();
+        assert_eq!(
+            value["counters"]["series"],
+            serde_json::json!(super::FRAME_COUNTERS)
+        );
+        assert_eq!(
+            value["counters"]["fields"],
+            serde_json::json!(super::COUNTER_FIELDS)
+        );
+        assert_eq!(
+            value["counters"]["budget_ms"],
+            serde_json::json!(crate::result::FRAME_BUDGET_MS)
+        );
     }
 
     #[test]

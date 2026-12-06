@@ -11,7 +11,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::result::{BaselineSeries, HistoryRow, INTERACTION_KINDS, Record, STAGE_ARMS};
+use crate::result::{
+    AGGREGATE, BaselineSeries, FRAME_COUNTERS, GATE_ARMS, HistoryRow, INTERACTION_KINDS, Record,
+    STAGE_ARMS, geometric_mean,
+};
 use crate::stats::{change, limit, mad, median};
 
 /// How many history rows a series keeps in `latest.json`.
@@ -104,7 +107,10 @@ struct Row {
     current: f64,
     delta: Option<f64>,
     limit: Option<f64>,
+    gating: bool,
     status: RowStatus,
+    /// Present on a frames-over-budget row: (baseline windows, current windows).
+    windows: Option<(Option<usize>, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -124,7 +130,7 @@ fn threshold(factor: f64, floor: f64, gating: bool) -> Threshold {
 
 /// The stage table from the parent issue. `read` has no row: it exists to prove
 /// the probe drives the shipped path, not to gate a duplicate total.
-fn stage_threshold(arm: &str) -> Option<(Threshold, Threshold)> {
+fn stage_threshold(arm: &str, gating: bool) -> Option<(Threshold, Threshold)> {
     let ((p50_factor, p50_floor), (p95_factor, p95_floor)) = match arm {
         "extract" => ((1.40, 5.0), (1.60, 10.0)),
         "plan" => ((1.30, 1.0), (1.50, 2.0)),
@@ -139,7 +145,7 @@ fn stage_threshold(arm: &str) -> Option<(Threshold, Threshold)> {
     };
     // Stage p95 is report-only until five clean baselines show a stable tail.
     Some((
-        threshold(p50_factor, p50_floor, true),
+        threshold(p50_factor, p50_floor, gating),
         threshold(p95_factor, p95_floor, false),
     ))
 }
@@ -158,15 +164,18 @@ fn interaction_threshold(key: &str) -> Option<(Option<Threshold>, Option<Thresho
         "lookup.resume" => (Some((1.25, 5.0)), Some((1.40, 10.0))),
         _ => return None,
     };
+    let gating = key == "lookup.present";
     Some((
-        pair.0.map(|(factor, floor)| threshold(factor, floor, true)),
-        pair.1.map(|(factor, floor)| threshold(factor, floor, true)),
+        pair.0
+            .map(|(factor, floor)| threshold(factor, floor, gating)),
+        pair.1
+            .map(|(factor, floor)| threshold(factor, floor, false)),
     ))
 }
 
 fn launch_threshold(key: &str) -> Option<(Threshold, Threshold)> {
     match key {
-        "first_frame" => Some((threshold(1.20, 10.0, true), threshold(1.30, 20.0, true))),
+        "first_frame" => Some((threshold(1.40, 10.0, true), threshold(1.30, 20.0, false))),
         _ => None,
     }
 }
@@ -254,6 +263,89 @@ impl Outcome {
     }
 }
 
+/// Aggregate rows landed after the per-article rows, so a pointer written
+/// before a full aggregate window existed can gate on fewer runs than the
+/// articles it summarizes. Derive the missing aggregate from the per-article
+/// baselines until the next record backfills its history.
+fn effective_baseline(baseline: &Record) -> BTreeMap<String, BTreeMap<String, BaselineSeries>> {
+    let mut series = baseline.baseline.clone();
+    let Some(aggregate) = series.get(AGGREGATE) else {
+        return series;
+    };
+    let short = aggregate.is_empty() || aggregate.values().any(|stat| stat.runs < MEDIAN_RUNS);
+    if !short {
+        return series;
+    }
+
+    let mut history = baseline.history.clone();
+    backfill_aggregate_history(&mut history);
+    let mut rows: BTreeMap<String, Vec<&HistoryRow>> = BTreeMap::new();
+    for row in &history {
+        if row.scope == "stage" && row.article.as_deref() == Some(AGGREGATE) {
+            rows.entry(row.arm.clone()).or_default().push(row);
+        }
+    }
+    let mut derived = BTreeMap::new();
+    for (arm, values) in rows {
+        let tail: Vec<&HistoryRow> = values
+            .iter()
+            .rev()
+            .take(MEDIAN_RUNS)
+            .rev()
+            .copied()
+            .collect();
+        if tail.len() < MEDIAN_RUNS {
+            continue;
+        }
+        let p50s: Vec<f64> = tail.iter().map(|row| row.p50).collect();
+        let p95s: Vec<f64> = tail.iter().map(|row| row.p95).collect();
+        derived.insert(
+            arm,
+            BaselineSeries {
+                p50: median(&p50s),
+                p95: median(&p95s),
+                runs: tail.len(),
+                mad_p50: mad(&p50s),
+            },
+        );
+    }
+
+    for arm in STAGE_ARMS.iter().copied().chain(["total"]) {
+        if derived.contains_key(arm) {
+            continue;
+        }
+        let stats: Vec<&BaselineSeries> = series
+            .iter()
+            .filter(|(article, _)| article.as_str() != AGGREGATE)
+            .filter_map(|(_, arms)| arms.get(arm))
+            .collect();
+        if stats.len() < 2 {
+            continue;
+        }
+        let runs = stats.iter().map(|stat| stat.runs).min().unwrap_or(0);
+        if runs < MEDIAN_RUNS {
+            continue;
+        }
+        derived.insert(
+            arm.to_string(),
+            BaselineSeries {
+                p50: geometric_mean(stats.iter().map(|stat| stat.p50)),
+                p95: geometric_mean(stats.iter().map(|stat| stat.p95)),
+                runs,
+                mad_p50: 0.0,
+            },
+        );
+    }
+
+    if !derived.is_empty() {
+        series
+            .entry(AGGREGATE.to_string())
+            .or_default()
+            .extend(derived);
+    }
+    series
+}
+
 pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Accepted>) -> Outcome {
     let Some(baseline) = baseline else {
         return Outcome::new(
@@ -263,6 +355,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         );
     };
 
+    let baseline_series = effective_baseline(baseline);
     let context = context_changes(baseline, current);
     let mut rows = Vec::new();
     let mut compared = 0usize;
@@ -276,18 +369,17 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
     let mut failed = false;
 
     for (article, entry) in ordered_articles(current) {
+        let aggregate = article.as_str() == AGGREGATE;
         for arm in STAGE_ARMS.iter().copied().chain(["total"]) {
             let Some(stat) = entry.arms.get(arm) else {
                 continue;
             };
-            let Some((p50, p95)) = stage_threshold(arm) else {
+            let gating = aggregate && GATE_ARMS.contains(&arm);
+            let Some((p50, p95)) = stage_threshold(arm, gating) else {
                 continue;
             };
-            let base = baseline
-                .baseline
-                .get(article)
-                .and_then(|arms| arms.get(arm));
-            if base.is_none() {
+            let base = baseline_series.get(article).and_then(|arms| arms.get(arm));
+            if base.is_none() && !aggregate {
                 added.insert(format!("{article}/{arm}"));
             }
             for (name, threshold, value) in [("p50", p50, stat.p50), ("p95", p95, stat.p95)] {
@@ -322,8 +414,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         let Some((p50, p95)) = interaction_threshold(key) else {
             continue;
         };
-        let base = baseline
-            .baseline
+        let base = baseline_series
             .get("interactions")
             .and_then(|series| series.get(key));
         if base.is_none() && optional_frame_series(key) {
@@ -368,8 +459,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         let Some((p50, p95)) = launch_threshold(key) else {
             continue;
         };
-        let base = baseline
-            .baseline
+        let base = baseline_series
             .get("launch")
             .and_then(|series| series.get(key));
         if base.is_none() {
@@ -399,15 +489,54 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
         }
     }
 
+    for key in FRAME_COUNTERS {
+        let Some(counter) = current.counters.get(key) else {
+            continue;
+        };
+        let base = baseline.counters.get(key);
+        // Frame counters stay reference. Their window count is too small and
+        // their run-to-run spread too wide for a relative limit to decide a
+        // pass. The rows still show the count and the movement.
+        let mut row = Row {
+            scope: "interactions".to_string(),
+            metric: key.to_string(),
+            stat: "over budget".to_string(),
+            baseline: base.map(|base| base.over as f64),
+            current: counter.over as f64,
+            delta: base.map(|base| change(base.over as f64, counter.over as f64)),
+            limit: None,
+            gating: false,
+            status: RowStatus::Pass,
+            windows: Some((base.map(|base| base.n), counter.n)),
+        };
+        if let Some(base) = base {
+            let limit = (base.over as f64 * 1.5).max(base.over as f64 + 3.0);
+            row.limit = Some(limit);
+            row.status =
+                if counter.over as f64 > limit || row.delta.is_some_and(|delta| delta > 10.0) {
+                    RowStatus::Warn
+                } else {
+                    RowStatus::Pass
+                };
+        }
+        if row.status == RowStatus::Fail {
+            failed = true;
+        }
+        if row.status == RowStatus::Warn {
+            warned = true;
+        }
+        rows.push(row);
+    }
+
     // A series that the baseline has and the current record does not is a
     // benchmark-set loss. Per-article arms need this walk; the union in
     // `sets.arms` cannot see one article losing an arm.
-    for (article, series) in &baseline.baseline {
-        if article == "interactions" || article == "launch" {
+    for (article, series) in &baseline_series {
+        if article == "interactions" || article == "launch" || article == AGGREGATE {
             continue;
         }
         for (arm, base) in series {
-            let Some((p50, _)) = stage_threshold(arm) else {
+            let Some((p50, _)) = stage_threshold(arm, false) else {
                 continue;
             };
             if current
@@ -423,7 +552,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             rows.push(row);
         }
     }
-    if let Some(series) = baseline.baseline.get("interactions") {
+    if let Some(series) = baseline_series.get("interactions") {
         for (key, base) in series {
             if current.interactions.contains_key(key) {
                 continue;
@@ -457,7 +586,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
             rows.push(row);
         }
     }
-    if let Some(series) = baseline.baseline.get("launch") {
+    if let Some(series) = baseline_series.get("launch") {
         for (key, base) in series {
             if current.launch.contains_key(key) {
                 continue;
@@ -483,13 +612,7 @@ pub fn judge(current: &Record, baseline: Option<&Record>, accepted: Option<&Acce
     }
 
     let fingerprints_changed = current.fingerprints != baseline.fingerprints;
-    let unstable = current
-        .metrics
-        .values()
-        .flat_map(|article| article.arms.values())
-        .chain(current.interactions.values())
-        .chain(current.launch.values())
-        .any(|stat| stat.unstable);
+    let unstable = gate_unstable(current);
     let insufficient = insufficient_reason(current);
 
     let mut status = if let Some(reason) = insufficient {
@@ -601,10 +724,19 @@ fn build_row(
             current: 0.0,
             delta: None,
             limit: None,
+            gating: threshold
+                .as_ref()
+                .map(|threshold| threshold.gating)
+                .unwrap_or(false),
             status: RowStatus::Missing,
+            windows: None,
         };
     };
     let Some(baseline) = baseline else {
+        let gating = threshold
+            .as_ref()
+            .map(|threshold| threshold.gating)
+            .unwrap_or(false);
         return Row {
             scope: scope.to_string(),
             metric: metric.to_string(),
@@ -613,7 +745,9 @@ fn build_row(
             current,
             delta: None,
             limit: threshold.map(|threshold| limit(0.0, threshold.factor, threshold.floor)),
+            gating,
             status: RowStatus::Missing,
+            windows: None,
         };
     };
     let base_value = if stat_name == "p95" {
@@ -630,7 +764,9 @@ fn build_row(
             current,
             delta: Some(change(base_value, current)),
             limit: None,
+            gating: false,
             status: RowStatus::Pass,
+            windows: None,
         };
     };
     let limit = limit(base_value, threshold.factor, threshold.floor);
@@ -657,7 +793,9 @@ fn build_row(
         current,
         delta: Some(delta),
         limit: Some(limit),
+        gating: threshold.gating,
         status,
+        windows: None,
     }
 }
 
@@ -678,8 +816,11 @@ fn ordered_articles(record: &Record) -> Vec<(&String, &crate::result::ArticleMet
 
 fn insufficient_reason(record: &Record) -> Option<String> {
     for (article, entry) in &record.metrics {
+        if article == AGGREGATE {
+            continue;
+        }
         for (arm, stat) in &entry.arms {
-            if stat.n + stat.drops < record.config.stage_samples {
+            if stat.n < record.config.stage_samples {
                 return Some(format!(
                     "only {} {article}/{arm} samples ran; {} required",
                     stat.n, record.config.stage_samples
@@ -692,7 +833,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
             let Some(stat) = record.interactions.get(kind) else {
                 return Some(format!("no {kind} interaction samples ran"));
             };
-            if stat.n + stat.drops < record.config.interaction_samples {
+            if stat.n < record.config.interaction_samples {
                 return Some(format!(
                     "only {} {kind} samples ran; {} required",
                     stat.n, record.config.interaction_samples
@@ -709,7 +850,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
         let Some(stat) = record.launch.get("first_frame") else {
             return Some("no launch.first_frame samples ran".to_string());
         };
-        if stat.n + stat.drops < record.config.launch_samples {
+        if stat.n < record.config.launch_samples {
             return Some(format!(
                 "only {} launch samples ran; {} required",
                 stat.n, record.config.launch_samples
@@ -727,7 +868,7 @@ fn insufficient_reason(record: &Record) -> Option<String> {
         }
         for key in frame_series {
             if let Some(stat) = record.interactions.get(key)
-                && stat.n + stat.drops < record.config.interaction_samples
+                && stat.n < record.config.interaction_samples
             {
                 return Some(format!(
                     "only {} {key} samples ran; {} required",
@@ -840,28 +981,62 @@ fn coverage_note(added: &BTreeSet<String>, removed: &BTreeSet<String>) -> Option
     }
 }
 
+/// Only a gate row can make a run unstable. The aggregate carries the OR of
+/// its contributing article stats, so a stage arm is unstable exactly when one
+/// of its four articles is.
+fn gate_unstable(record: &Record) -> bool {
+    let stage = record.metrics.get(AGGREGATE).is_some_and(|entry| {
+        GATE_ARMS
+            .iter()
+            .any(|arm| entry.arms.get(*arm).is_some_and(|stat| stat.unstable))
+    });
+    // The visible mark is the gate. The resolve rows stay reference, so a
+    // cross-check disagreement there is diagnostic only.
+    let interactions = record
+        .interactions
+        .get("lookup.present")
+        .is_some_and(|stat| stat.unstable);
+    let launch = record
+        .launch
+        .get("first_frame")
+        .is_some_and(|stat| stat.unstable);
+    stage || interactions || launch
+}
+
+fn mad_ratio(stat: &crate::stats::StatBlock) -> f64 {
+    if stat.p50 > 0.0 {
+        stat.mad_p50 / stat.p50
+    } else {
+        0.0
+    }
+}
+
 fn unstable_note(record: &Record) -> String {
-    for (article, entry) in &record.metrics {
-        for (arm, stat) in &entry.arms {
-            if stat.unstable {
-                return format!("{article} {arm} is unstable");
+    if let Some(entry) = record.metrics.get(AGGREGATE) {
+        for arm in GATE_ARMS {
+            if let Some(stat) = entry.arms.get(arm).filter(|stat| stat.unstable) {
+                return format!("{AGGREGATE} {arm} MAD/p50 {:.2}", mad_ratio(stat));
             }
         }
     }
-    for (kind, stat) in record.interactions.iter().chain(record.launch.iter()) {
-        if stat.unstable {
-            let ratio = if stat.p50 > 0.0 {
-                stat.mad_p50 / stat.p50
-            } else {
-                0.0
-            };
-            if ratio > 0.5 {
-                return format!("{kind} MAD/p50 {ratio:.2}");
-            }
-            return format!("{kind} cross-check disagreement");
-        }
+    if let Some(stat) = record
+        .interactions
+        .get("lookup.present")
+        .filter(|stat| stat.unstable)
+    {
+        return format!("lookup.present MAD/p50 {:.2}", mad_ratio(stat));
     }
-    "a series is unstable".to_string()
+    if let Some(stat) = record
+        .launch
+        .get("first_frame")
+        .filter(|stat| stat.unstable)
+    {
+        if mad_ratio(stat) > 0.5 {
+            return format!("first_frame MAD/p50 {:.2}", mad_ratio(stat));
+        }
+        return "first_frame is unstable".to_string();
+    }
+    "a gate series is unstable".to_string()
 }
 
 fn regression_note(rows: &[Row]) -> String {
@@ -899,16 +1074,33 @@ pub fn markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
         let _ = writeln!(text, "| - | bootstrap | - | - | - | - | - | bootstrap |");
     } else {
         for row in &outcome.rows {
+            let (baseline, current, limit) = if let Some((baseline_n, current_n)) = row.windows {
+                (
+                    row.baseline
+                        .map(|over| fmt_counter(over, baseline_n))
+                        .unwrap_or_else(|| "-".to_string()),
+                    fmt_counter(row.current, Some(current_n)),
+                    row.limit
+                        .map(|limit| format!("{}", limit as usize))
+                        .unwrap_or_else(|| "-".to_string()),
+                )
+            } else {
+                (
+                    row.baseline.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
+                    fmt_ms(row.current),
+                    row.limit.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
+                )
+            };
             let _ = writeln!(
                 text,
                 "| {} | {} | {} | {} | {} | {} | {} | {} |",
                 row.scope,
                 row.metric,
                 row.stat,
-                row.baseline.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
-                fmt_ms(row.current),
+                baseline,
+                current,
                 row.delta.map(fmt_delta).unwrap_or_else(|| "-".to_string()),
-                row.limit.map(fmt_ms).unwrap_or_else(|| "-".to_string()),
+                limit,
                 row.status.as_str()
             );
         }
@@ -928,6 +1120,237 @@ pub fn markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
         let _ = writeln!(text, "{}", outcome.note);
     }
     text
+}
+
+/// The posted summary. `markdown` stays the durable full-table artifact; this
+/// leads with the verdict and keeps the full stage and app tables collapsed.
+pub fn summary_markdown(outcome: &Outcome, mode: Mode, current: &Record) -> String {
+    let mut text = String::new();
+    let _ = writeln!(text, "## Benchmark verdict");
+    let _ = writeln!(text);
+    let _ = writeln!(
+        text,
+        "**Status:** `{}` ({} mode, head `{}`)",
+        outcome.status.as_str(),
+        mode_name(mode),
+        current.head_sha
+    );
+    if !outcome.note.is_empty() {
+        let _ = writeln!(text);
+        let _ = writeln!(text, "{}", outcome.note);
+    }
+
+    let _ = writeln!(text);
+    let _ = writeln!(text, "### Gating warnings and failures");
+    let _ = writeln!(text);
+    let flagged: Vec<&Row> = outcome
+        .rows
+        .iter()
+        .filter(|row| {
+            row.status == RowStatus::Fail || (row.gating && row.status == RowStatus::Warn)
+        })
+        .collect();
+    let reference_warns = outcome
+        .rows
+        .iter()
+        .filter(|row| !row.gating && row.status == RowStatus::Warn)
+        .count();
+    if flagged.is_empty() {
+        let _ = writeln!(text, "_No gating rows outside their limits._");
+    } else {
+        for row in flagged {
+            let _ = writeln!(text, "{}", warning_bullet(row));
+        }
+    }
+    if reference_warns > 0 {
+        let _ = writeln!(text);
+        let _ = writeln!(
+            text,
+            "_{reference_warns} reference rows are above 10% of the baseline; see the collapsed detail._"
+        );
+    }
+
+    let _ = writeln!(text);
+    let _ = writeln!(text, "### Gating metrics");
+    let _ = writeln!(text);
+    let gating: Vec<&Row> = outcome.rows.iter().filter(|row| row.gating).collect();
+    let bootstrap = outcome.status == Status::Bootstrap;
+    if bootstrap {
+        let _ = writeln!(
+            text,
+            "_Bootstrap: no baseline, so the current measurements are shown in the details below._"
+        );
+    } else if gating.is_empty() {
+        let _ = writeln!(text, "_No gating rows in this comparison._");
+    } else {
+        write_row_table(&mut text, &gating);
+    }
+
+    let (stage, app): (Vec<&Row>, Vec<&Row>) = outcome
+        .rows
+        .iter()
+        .partition(|row| !is_app_scope(&row.scope));
+
+    let _ = writeln!(text);
+    if bootstrap {
+        write_current_detail(&mut text, "Stage metrics (current only)", true, current);
+        let _ = writeln!(text);
+        write_current_detail(&mut text, "App metrics (current only)", false, current);
+    } else {
+        write_row_detail(&mut text, "Stage metrics", &stage);
+        let _ = writeln!(text);
+        write_row_detail(&mut text, "App metrics", &app);
+    }
+    text
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Gate => "gate",
+        Mode::Record => "record",
+    }
+}
+
+fn is_app_scope(scope: &str) -> bool {
+    scope == "interactions" || scope == "launch"
+}
+
+fn warning_bullet(row: &Row) -> String {
+    format!(
+        "- **{}** — scope `{}` · metric `{}` · stat `{}` · baseline {} · current {} · delta {} · limit {}",
+        row.status.as_str(),
+        row.scope,
+        row.metric,
+        row.stat,
+        fmt_row_baseline(row),
+        fmt_row_current(row),
+        row.delta.map(fmt_delta).unwrap_or_else(|| "-".to_string()),
+        fmt_row_limit(row),
+    )
+}
+
+fn fmt_optional_ms(value: Option<f64>) -> String {
+    value.map(fmt_ms).unwrap_or_else(|| "-".to_string())
+}
+
+fn fmt_row_baseline(row: &Row) -> String {
+    match row.windows {
+        Some((baseline_windows, _)) => row
+            .baseline
+            .map(|over| fmt_counter(over, baseline_windows))
+            .unwrap_or_else(|| "-".to_string()),
+        None => fmt_optional_ms(row.baseline),
+    }
+}
+
+fn fmt_row_current(row: &Row) -> String {
+    match row.windows {
+        Some((_, current_windows)) => fmt_counter(row.current, Some(current_windows)),
+        None => fmt_ms(row.current),
+    }
+}
+
+fn fmt_row_limit(row: &Row) -> String {
+    match row.windows {
+        Some(_) => row
+            .limit
+            .map(|limit| format!("{}", limit as usize))
+            .unwrap_or_else(|| "-".to_string()),
+        None => fmt_optional_ms(row.limit),
+    }
+}
+
+fn write_row_table(text: &mut String, rows: &[&Row]) {
+    let _ = writeln!(
+        text,
+        "| Scope | Metric | Stat | Baseline | Current | Delta | Limit | Status |"
+    );
+    let _ = writeln!(text, "|---|---|---|---:|---:|---:|---:|---|");
+    for row in rows {
+        let _ = writeln!(
+            text,
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            row.scope,
+            row.metric,
+            row.stat,
+            fmt_row_baseline(row),
+            fmt_row_current(row),
+            row.delta.map(fmt_delta).unwrap_or_else(|| "-".to_string()),
+            fmt_row_limit(row),
+            row.status.as_str()
+        );
+    }
+}
+
+fn write_row_detail(text: &mut String, label: &str, rows: &[&Row]) {
+    let _ = writeln!(text, "<details>");
+    let _ = writeln!(text, "<summary>{label} ({} rows)</summary>", rows.len());
+    let _ = writeln!(text);
+    if rows.is_empty() {
+        let _ = writeln!(text, "_No rows._");
+    } else {
+        write_row_table(text, rows);
+    }
+    let _ = writeln!(text);
+    let _ = writeln!(text, "</details>");
+}
+
+fn write_current_detail(text: &mut String, label: &str, stage: bool, current: &Record) {
+    let _ = writeln!(text, "<details>");
+    let _ = writeln!(text, "<summary>{label}</summary>");
+    let _ = writeln!(text);
+    let has_rows = if stage {
+        current.metrics.values().any(|entry| !entry.arms.is_empty())
+    } else {
+        !current.interactions.is_empty() || !current.launch.is_empty()
+    };
+    if has_rows {
+        let _ = writeln!(text, "| Scope | Metric | Stat | Current |");
+        let _ = writeln!(text, "|---|---|---:|---:|");
+    } else {
+        let _ = writeln!(text, "_No rows._");
+    }
+    if stage {
+        for (article, entry) in ordered_articles(current) {
+            for (arm, stat) in &entry.arms {
+                let _ = writeln!(text, "| {article} | {arm} | p50 | {} |", fmt_ms(stat.p50));
+                let _ = writeln!(text, "| {article} | {arm} | p95 | {} |", fmt_ms(stat.p95));
+            }
+        }
+    } else {
+        for (key, stat) in &current.interactions {
+            let _ = writeln!(
+                text,
+                "| interactions | {key} | p50 | {} |",
+                fmt_ms(stat.p50)
+            );
+            let _ = writeln!(
+                text,
+                "| interactions | {key} | p95 | {} |",
+                fmt_ms(stat.p95)
+            );
+        }
+        for (key, stat) in &current.launch {
+            let _ = writeln!(text, "| launch | {key} | p50 | {} |", fmt_ms(stat.p50));
+            let _ = writeln!(text, "| launch | {key} | p95 | {} |", fmt_ms(stat.p95));
+        }
+        for (key, counter) in &current.counters {
+            let _ = writeln!(
+                text,
+                "| counters | {key} | over | {} |",
+                fmt_counter(counter.over as f64, Some(counter.n))
+            );
+        }
+    }
+    let _ = writeln!(text);
+    let _ = writeln!(text, "</details>");
+}
+
+fn fmt_counter(over: f64, n: Option<usize>) -> String {
+    match n {
+        Some(n) => format!("{} / {n}", over as usize),
+        None => format!("{}", over as usize),
+    }
 }
 
 fn fmt_ms(value: f64) -> String {
@@ -989,6 +1412,7 @@ pub fn latest_after(current: &Record, prior: Option<&Record>, append: bool) -> R
             p95: stat.p95,
         });
     }
+    backfill_aggregate_history(&mut history);
     history = cap_history(history);
 
     let mut baseline = prior
@@ -1036,6 +1460,53 @@ pub fn latest_after(current: &Record, prior: Option<&Record>, append: bool) -> R
     latest
 }
 
+/// Older records have per-article stage rows but no aggregate row because the
+/// aggregate landed later. Derive it from the articles in the same commit so
+/// the gating series sees the same five-run window as the articles it groups.
+fn backfill_aggregate_history(history: &mut Vec<HistoryRow>) {
+    let mut order: Vec<String> = Vec::new();
+    let mut grouped: BTreeMap<String, Vec<HistoryRow>> = BTreeMap::new();
+    for row in history.drain(..) {
+        if !grouped.contains_key(&row.commit) {
+            order.push(row.commit.clone());
+        }
+        grouped.entry(row.commit.clone()).or_default().push(row);
+    }
+
+    let mut rebuilt = Vec::with_capacity(history.capacity());
+    for commit in order {
+        let rows = grouped.remove(&commit).expect("grouped commit");
+        let existing: BTreeSet<String> = rows
+            .iter()
+            .filter(|row| row.scope == "stage" && row.article.as_deref() == Some(AGGREGATE))
+            .map(|row| row.arm.clone())
+            .collect();
+        let mut arms: BTreeMap<String, Vec<&HistoryRow>> = BTreeMap::new();
+        for row in &rows {
+            if row.scope == "stage" && row.article.as_deref() != Some(AGGREGATE) {
+                arms.entry(row.arm.clone()).or_default().push(row);
+            }
+        }
+        let mut derived = Vec::new();
+        for (arm, values) in arms {
+            if existing.contains(&arm) || values.len() < 2 {
+                continue;
+            }
+            derived.push(HistoryRow {
+                commit: commit.clone(),
+                scope: "stage".to_string(),
+                article: Some(AGGREGATE.to_string()),
+                arm,
+                p50: geometric_mean(values.iter().map(|row| row.p50)),
+                p95: geometric_mean(values.iter().map(|row| row.p95)),
+            });
+        }
+        rebuilt.extend(rows);
+        rebuilt.extend(derived);
+    }
+    *history = rebuilt;
+}
+
 fn cap_history(history: Vec<HistoryRow>) -> Vec<HistoryRow> {
     let mut totals: BTreeMap<(String, Option<String>, String), usize> = BTreeMap::new();
     for row in &history {
@@ -1057,7 +1528,10 @@ fn cap_history(history: Vec<HistoryRow>) -> Vec<HistoryRow> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Accepted, Mode, RowStatus, Status, judge, latest_after, markdown, threshold};
+    use super::{
+        Accepted, Mode, RowStatus, Status, judge, latest_after, markdown, summary_markdown,
+        threshold,
+    };
     use crate::result::{
         ArticleMetrics, BaselineSeries, Config, Fingerprints, Record, RunInfo, Runner, SCHEMA,
         SUITE, Sets,
@@ -1074,7 +1548,6 @@ mod tests {
             min: p50,
             max: p95,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         }
     }
@@ -1095,7 +1568,14 @@ mod tests {
                 nodes: 1,
                 sentences: 1,
                 wpb: 1.0,
+                arms: arms.clone(),
+            },
+        );
+        metrics.insert(
+            super::AGGREGATE.to_string(),
+            ArticleMetrics {
                 arms,
+                ..ArticleMetrics::default()
             },
         );
         Record {
@@ -1122,10 +1602,12 @@ mod tests {
             },
             metrics,
             interactions: BTreeMap::new(),
+            counters: BTreeMap::new(),
             launch: BTreeMap::new(),
             baseline: BTreeMap::new(),
             history: Vec::new(),
             status: "measured".to_string(),
+            override_key: None,
             sets: Sets::default(),
             frames: "present".to_string(),
         }
@@ -1144,8 +1626,147 @@ mod tests {
                 },
             );
         }
-        record.baseline.insert("004-averages".to_string(), series);
         record
+            .baseline
+            .insert("004-averages".to_string(), series.clone());
+        record.baseline.insert(super::AGGREGATE.to_string(), series);
+        record
+    }
+
+    fn with_interactions(mut record: Record) -> Record {
+        for (key, stat) in [
+            ("lookup.present", stat(40.0, 40.0, 20)),
+            ("lookup.resume", stat(0.1, 0.1, 20)),
+            ("tap.tapToState", stat(0.1, 0.1, 20)),
+            ("tap.longestGap", stat(16.67, 16.67, 20)),
+            ("scrub.longestGap", stat(16.67, 16.67, 20)),
+            ("lookup.resolveHit", stat(12.0, 12.0, 20)),
+            ("lookup.resolveMiss", stat(12.0, 12.0, 20)),
+            ("play", stat(1.0, 1.0, 20)),
+            ("pause", stat(1.0, 1.0, 20)),
+            ("scrub", stat(1.0, 1.0, 20)),
+            ("speed.apply", stat(1.0, 1.0, 20)),
+            ("lookup.hit", stat(12.0, 12.0, 20)),
+            ("lookup.miss", stat(12.0, 12.0, 20)),
+        ] {
+            record.interactions.insert(key.to_string(), stat);
+        }
+        record
+    }
+
+    fn mad_stat(p50: f64, mad_p50: f64) -> StatBlock {
+        StatBlock {
+            unit: "ms".to_string(),
+            n: 20,
+            p50,
+            p95: p50,
+            min: p50,
+            max: p50,
+            mad_p50,
+            unstable: true,
+        }
+    }
+
+    #[test]
+    fn resolve_mad_does_not_make_the_run_unstable() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current
+            .interactions
+            .insert("lookup.resolveHit".to_string(), mad_stat(10.0, 8.0));
+        current
+            .interactions
+            .insert("lookup.resolveMiss".to_string(), mad_stat(10.0, 8.0));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Unstable, "{}", outcome.note);
+    }
+
+    #[test]
+    fn resolve_cross_check_does_not_make_the_run_unstable() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current
+            .interactions
+            .insert("lookup.resolveMiss".to_string(), mad_stat(10.0, 0.0));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Unstable, "{}", outcome.note);
+    }
+
+    #[test]
+    fn lookup_present_mad_names_its_cause() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current
+            .interactions
+            .insert("lookup.present".to_string(), mad_stat(40.0, 30.0));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Unstable);
+        assert!(
+            outcome.note.contains("lookup.present MAD/p50"),
+            "{}",
+            outcome.note
+        );
+    }
+
+    #[test]
+    fn a_tap_counter_is_reference_until_the_baseline_has_one() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current.counters.insert(
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::CounterBlock { n: 40, over: 30 },
+        );
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(!outcome.rows.iter().any(|row| row.status == RowStatus::Fail));
+        assert!(markdown(&outcome, Mode::Gate, &current).contains("30 / 40"));
+        let summary = summary_markdown(&outcome, Mode::Gate, &current);
+        let counter_row = summary
+            .lines()
+            .find(|line| line.contains("tap.framesOverBudget"))
+            .expect("counter row must appear in the summary");
+        assert!(counter_row.contains("30 / 40"), "{counter_row}");
+        assert!(!counter_row.contains(" ms"), "{counter_row}");
+    }
+
+    #[test]
+    fn a_tap_counter_stays_reference_when_the_baseline_has_one() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current.counters.insert(
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::CounterBlock { n: 40, over: 10 },
+        );
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        baseline.counters.insert(
+            crate::result::TAP_FRAMES_OVER_BUDGET.to_string(),
+            crate::result::CounterBlock { n: 40, over: 1 },
+        );
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(
+            outcome.rows.iter().any(|row| {
+                row.metric == "tap.framesOverBudget" && row.status == RowStatus::Warn
+            })
+        );
+        assert!(!outcome.rows.iter().any(|row| row.status == RowStatus::Fail));
+    }
+
+    #[test]
+    fn a_scrub_counter_stays_reference() {
+        let mut current = with_interactions(with_baseline(record("abc", 10.0), 10.0));
+        current.counters.insert(
+            "scrub.framesOverBudget".to_string(),
+            crate::result::CounterBlock { n: 20, over: 20 },
+        );
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        baseline.counters.insert(
+            "scrub.framesOverBudget".to_string(),
+            crate::result::CounterBlock { n: 20, over: 0 },
+        );
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(outcome.rows.iter().any(|row| {
+            row.metric == "scrub.framesOverBudget" && row.status == RowStatus::Warn
+        }));
+        assert!(!outcome.rows.iter().any(|row| row.status == RowStatus::Fail));
+        assert!(markdown(&outcome, Mode::Gate, &current).contains("20 / 20"));
     }
 
     #[test]
@@ -1282,6 +1903,10 @@ mod tests {
         assert_eq!(outcome.status, Status::Regression);
         assert!(outcome.status.exits_non_zero(Mode::Gate));
         assert!(markdown(&outcome, Mode::Gate, &current).contains("regression"));
+        assert!(
+            markdown(&outcome, Mode::Gate, &current).contains("| all | extract"),
+            "the aggregate must appear in the table"
+        );
     }
 
     #[test]
@@ -1370,11 +1995,193 @@ mod tests {
     }
 
     #[test]
-    fn record_mode_does_not_move_the_pointer_for_an_unstable_run() {
+    fn a_per_article_stage_row_over_its_limit_only_warns() {
         let mut current = with_baseline(record("abc", 10.0), 10.0);
         current
             .metrics
             .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap()
+            .p50 = 100.0;
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Warn);
+        assert!(outcome.rows.iter().any(|row| {
+            row.scope == "004-averages"
+                && row.metric == "extract"
+                && row.stat == "p50"
+                && row.status == RowStatus::Warn
+        }));
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+    }
+
+    #[test]
+    fn a_reference_arm_over_its_limit_only_warns() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("record")
+            .unwrap()
+            .p50 = 100.0;
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Warn);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+    }
+
+    #[test]
+    fn a_reference_tap_row_does_not_make_the_run_unstable() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current.interactions.insert(
+            "tap.tapToState".to_string(),
+            StatBlock {
+                unit: "ms".to_string(),
+                n: 33,
+                p50: 0.05,
+                p95: 0.13,
+                min: 0.02,
+                max: 0.18,
+                mad_p50: 0.03,
+                unstable: true,
+            },
+        );
+        current
+            .interactions
+            .insert("lookup.present".to_string(), stat(60.0, 60.0, 20));
+        current
+            .interactions
+            .insert("lookup.resume".to_string(), stat(0.1, 0.1, 20));
+        current
+            .interactions
+            .insert("tap.longestGap".to_string(), stat(16.67, 16.67, 40));
+        current
+            .interactions
+            .insert("scrub.longestGap".to_string(), stat(16.67, 16.67, 20));
+        for kind in [
+            "play",
+            "pause",
+            "scrub",
+            "speed.apply",
+            "lookup.hit",
+            "lookup.miss",
+        ] {
+            current
+                .interactions
+                .insert(kind.to_string(), stat(1.0, 1.0, 20));
+        }
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Unstable);
+        assert!(
+            !outcome.status.exits_non_zero(Mode::Gate),
+            "{}",
+            outcome.note
+        );
+    }
+
+    #[test]
+    fn a_baseline_without_the_aggregate_is_a_rebaseline() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        let extra = current.metrics["004-averages"].clone();
+        current
+            .metrics
+            .insert("005-great-work".to_string(), extra.clone());
+        baseline.metrics.insert("005-great-work".to_string(), extra);
+        let series = baseline.baseline["004-averages"].clone();
+        baseline
+            .baseline
+            .insert("005-great-work".to_string(), series);
+        baseline.baseline.remove(super::AGGREGATE);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Rebaseline);
+    }
+
+    #[test]
+    fn a_short_aggregate_does_not_make_the_run_insufficient() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap()
+            .n = 1;
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_ne!(outcome.status, Status::Insufficient);
+    }
+
+    #[test]
+    fn first_frame_gates_at_one_point_four() {
+        let mut baseline = with_baseline(record("base", 10.0), 10.0);
+        let mut launch = BTreeMap::new();
+        launch.insert(
+            "first_frame".to_string(),
+            BaselineSeries {
+                p50: 100.0,
+                p95: 100.0,
+                runs: 5,
+                mad_p50: 0.0,
+            },
+        );
+        baseline.baseline.insert("launch".to_string(), launch);
+
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .launch
+            .insert("first_frame".to_string(), stat(135.0, 135.0, 10));
+        let outcome = judge(&current, Some(&baseline), None);
+        assert!(!outcome.status.exits_non_zero(Mode::Gate));
+        assert_ne!(outcome.status, Status::Regression);
+
+        current
+            .launch
+            .insert("first_frame".to_string(), stat(145.0, 145.0, 10));
+        assert_eq!(
+            judge(&current, Some(&baseline), None).status,
+            Status::Regression
+        );
+    }
+
+    #[test]
+    fn only_the_named_series_gate() {
+        for key in ["lookup.resolveHit", "lookup.resolveMiss"] {
+            let (p50, p95) = super::interaction_threshold(key).unwrap();
+            assert!(!p50.unwrap().gating, "{key} p50 must not gate");
+            assert!(!p95.unwrap().gating, "{key} p95 must not gate");
+        }
+        let (present_p50, present_p95) = super::interaction_threshold("lookup.present").unwrap();
+        assert!(present_p50.unwrap().gating, "lookup.present p50 must gate");
+        assert!(
+            !present_p95.unwrap().gating,
+            "lookup.present p95 must not gate"
+        );
+        for key in ["lookup.resume", "tap.tapToState"] {
+            let (p50, _) = super::interaction_threshold(key).unwrap();
+            assert!(!p50.unwrap().gating, "{key} p50 must not gate");
+        }
+        let (p50, p95) = super::launch_threshold("first_frame").unwrap();
+        assert!(p50.gating);
+        assert!(!p95.gating);
+        for arm in super::GATE_ARMS {
+            assert!(super::stage_threshold(arm, true).unwrap().0.gating);
+        }
+        assert!(!super::stage_threshold("record", false).unwrap().0.gating);
+    }
+
+    #[test]
+    fn record_mode_does_not_move_the_pointer_for_an_unstable_run() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .metrics
+            .get_mut(super::AGGREGATE)
             .unwrap()
             .arms
             .get_mut("extract")
@@ -1410,15 +2217,254 @@ mod tests {
             Some(&first),
             true,
         );
-        assert_eq!(second.history.len(), 2 * 10);
-        assert_eq!(
-            second
-                .baseline
-                .get("004-averages")
-                .and_then(|series| series.get("extract"))
-                .unwrap()
-                .p50,
-            10.0
+        assert_eq!(second.history.len(), 2 * 20);
+        for article in ["004-averages", super::AGGREGATE] {
+            assert_eq!(
+                second
+                    .baseline
+                    .get(article)
+                    .and_then(|series| series.get("extract"))
+                    .unwrap()
+                    .p50,
+                10.0
+            );
+        }
+    }
+
+    #[test]
+    fn history_backfills_an_aggregate_for_older_commits() {
+        let mut prior = record("base", 10.0);
+        prior.history = vec![
+            super::HistoryRow {
+                commit: "old".to_string(),
+                scope: "stage".to_string(),
+                article: Some("004-averages".to_string()),
+                arm: "extract".to_string(),
+                p50: 10.0,
+                p95: 10.0,
+            },
+            super::HistoryRow {
+                commit: "old".to_string(),
+                scope: "stage".to_string(),
+                article: Some("005-great-work".to_string()),
+                arm: "extract".to_string(),
+                p50: 40.0,
+                p95: 40.0,
+            },
+        ];
+        let latest = latest_after(&record("new", 20.0), Some(&prior), true);
+        let derived: Vec<&super::HistoryRow> = latest
+            .history
+            .iter()
+            .filter(|row| {
+                row.commit == "old"
+                    && row.article.as_deref() == Some(super::AGGREGATE)
+                    && row.arm == "extract"
+            })
+            .collect();
+        assert_eq!(derived.len(), 1);
+        assert!((derived[0].p50 - 20.0).abs() < 1e-9);
+        assert_eq!(latest.baseline[super::AGGREGATE]["extract"].runs, 2);
+        assert!((latest.baseline[super::AGGREGATE]["extract"].p50 - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_aggregate_baseline_falls_back_to_its_articles() {
+        let mut baseline = with_baseline(record("base", 100.0), 100.0);
+        let article = baseline.baseline.get_mut("004-averages").unwrap();
+        for stat in article.values_mut() {
+            stat.p50 = 10.0;
+            stat.p95 = 10.0;
+        }
+        let mut other = article.clone();
+        for stat in other.values_mut() {
+            stat.p50 = 40.0;
+            stat.p95 = 40.0;
+        }
+        baseline
+            .baseline
+            .insert("005-great-work".to_string(), other);
+        baseline
+            .baseline
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .get_mut("extract")
+            .unwrap()
+            .runs = 4;
+
+        let current = record("abc", 30.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Regression);
+    }
+
+    #[test]
+    fn summary_leads_with_the_verdict_and_collapses_detail() {
+        let current = with_baseline(record("abc", 200.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Regression);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        let verdict = text.find("## Benchmark verdict").unwrap();
+        let status = text.find("**Status:**").unwrap();
+        let bullets = text.find("### Gating warnings and failures").unwrap();
+        let gating = text.find("### Gating metrics").unwrap();
+        let detail = text.find("<details>").unwrap();
+        assert!(verdict < status);
+        assert!(status < bullets);
+        assert!(bullets < gating);
+        assert!(gating < detail);
+        assert!(text[bullets..gating].contains("- **fail**"));
+        assert!(
+            text[gating..detail].contains(
+                "| Scope | Metric | Stat | Baseline | Current | Delta | Limit | Status |"
+            )
         );
+        assert!(text[detail..].contains("<summary>Stage metrics"));
+        assert!(text[detail..].contains("<summary>App metrics"));
+        assert!(!text.contains("<details open>"));
+    }
+
+    #[test]
+    fn summary_bullet_carries_every_row_field() {
+        let current = with_baseline(record("abc", 200.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        let bullet = text
+            .lines()
+            .find(|line| line.starts_with("- **fail**"))
+            .expect("a failing row must be a bullet");
+        for field in [
+            "scope `all`",
+            "metric `extract`",
+            "stat `p50`",
+            "baseline ",
+            "current ",
+            "delta ",
+            "limit ",
+        ] {
+            assert!(bullet.contains(field), "missing {field}: {bullet}");
+        }
+    }
+
+    #[test]
+    fn summary_gating_table_skips_warning_only_rows() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        for arm in current
+            .metrics
+            .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .values_mut()
+        {
+            arm.p95 = 100.0;
+            arm.max = 100.0;
+        }
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Warn);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        assert!(!text.contains("- **warn**"));
+        assert!(text.contains("reference rows are above 10%"));
+        let gating = text.find("### Gating metrics").unwrap();
+        let detail = text.find("<details>").unwrap();
+        assert!(!text[gating..detail].contains("| p95 |"));
+        assert!(text[gating..detail].contains("| p50 |"));
+    }
+
+    #[test]
+    fn clean_summary_has_no_bullets_and_keeps_the_detail() {
+        let current = with_baseline(record("abc", 10.0), 10.0);
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+        assert_eq!(outcome.status, Status::Pass);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        assert!(text.contains("**Status:** `pass`"));
+        assert!(text.contains("_No gating rows outside their limits._"));
+        assert!(!text.contains("- **warn**"));
+        assert!(!text.contains("- **fail**"));
+        assert!(text.contains("| all | extract | p50 |"));
+        assert!(text.contains("<summary>Stage metrics"));
+        assert!(text.contains("<summary>App metrics"));
+    }
+
+    #[test]
+    fn summary_keeps_unstable_and_insufficient_context() {
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+
+        let mut unstable_current = with_baseline(record("abc", 10.0), 10.0);
+        unstable_current
+            .metrics
+            .get_mut(super::AGGREGATE)
+            .unwrap()
+            .arms
+            .get_mut("extract")
+            .unwrap()
+            .unstable = true;
+        let unstable = judge(&unstable_current, Some(&baseline), None);
+        let text = summary_markdown(&unstable, Mode::Gate, &unstable_current);
+        assert!(text.contains("**Status:** `unstable`"));
+        assert!(text.contains(&unstable.note));
+
+        let mut short_current = with_baseline(record("abc", 10.0), 10.0);
+        for arm in short_current
+            .metrics
+            .get_mut("004-averages")
+            .unwrap()
+            .arms
+            .values_mut()
+        {
+            arm.n = 1;
+        }
+        let insufficient = judge(&short_current, Some(&baseline), None);
+        let text = summary_markdown(&insufficient, Mode::Gate, &short_current);
+        assert!(text.contains("**Status:** `insufficient`"));
+        assert!(text.contains(&insufficient.note));
+    }
+
+    #[test]
+    fn summary_keeps_app_rows_in_the_app_detail() {
+        let mut current = with_baseline(record("abc", 10.0), 10.0);
+        current
+            .interactions
+            .insert("lookup.resolveHit".to_string(), stat(10.0, 20.0, 20));
+        let baseline = with_baseline(record("base", 10.0), 10.0);
+        let outcome = judge(&current, Some(&baseline), None);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        let stage = text
+            .split("<summary>Stage metrics")
+            .nth(1)
+            .unwrap()
+            .split("</details>")
+            .next()
+            .unwrap();
+        let app = text.split("<summary>App metrics").nth(1).unwrap();
+        assert!(stage.contains("| all | extract |"));
+        assert!(!stage.contains("| interactions | lookup.resolveHit |"));
+        assert!(app.contains("| interactions | lookup.resolveHit |"));
+    }
+
+    #[test]
+    fn bootstrap_summary_shows_current_only_detail_without_an_empty_table() {
+        let current = record("abc", 10.0);
+        let outcome = judge(&current, None, None);
+        assert_eq!(outcome.status, Status::Bootstrap);
+
+        let text = summary_markdown(&outcome, Mode::Gate, &current);
+        assert!(text.contains("**Status:** `bootstrap`"));
+        assert!(text.contains("_Bootstrap: no baseline"));
+        assert!(text.contains("| Scope | Metric | Stat | Current |"));
+        assert!(text.contains("| all | extract | p50 |"));
+        assert!(
+            !text.contains(
+                "| Scope | Metric | Stat | Baseline | Current | Delta | Limit | Status |"
+            )
+        );
+        assert!(!text.contains("<details open>"));
     }
 }

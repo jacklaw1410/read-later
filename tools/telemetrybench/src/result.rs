@@ -32,8 +32,45 @@ pub const STAGE_ARMS: [&str; 9] = [
     "record",
     "read",
 ];
+/// The reserved metrics key that carries the arm aggregate. It is not corpus
+/// content: the judge, history and baseline treat it like an article so the
+/// aggregate reuses the rolling median, and `verify` recomputes it.
+pub const AGGREGATE: &str = "all";
+
+/// The stage arms whose aggregate can change run status. Every other stage arm
+/// is reference-only.
+pub const GATE_ARMS: [&str; 8] = [
+    "extract",
+    "plan",
+    "invariant",
+    "sha256",
+    "save",
+    "seed",
+    "library",
+    "total",
+];
+
 pub const TOTAL_COMPONENTS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
-pub const INTERACTION_KINDS: [&str; 5] = ["play", "pause", "scrub", "lookup.hit", "lookup.miss"];
+pub const INTERACTION_KINDS: [&str; 6] = [
+    "play",
+    "pause",
+    "scrub",
+    "speed.apply",
+    "lookup.hit",
+    "lookup.miss",
+];
+/// One 60 Hz frame period is 16.67 ms; a window is over budget above 16.68 ms.
+pub const FRAME_BUDGET_MS: f64 = 16.68;
+pub const TAP_FRAMES_OVER_BUDGET: &str = "tap.framesOverBudget";
+pub const SCRUB_FRAMES_OVER_BUDGET: &str = "scrub.framesOverBudget";
+pub const SPEED_FRAMES_OVER_BUDGET: &str = "speed.framesOverBudget";
+pub const PLAYBACK_FRAMES_OVER_BUDGET: &str = "playback.framesOverBudget";
+pub const FRAME_COUNTERS: [&str; 4] = [
+    TAP_FRAMES_OVER_BUDGET,
+    SCRUB_FRAMES_OVER_BUDGET,
+    SPEED_FRAMES_OVER_BUDGET,
+    PLAYBACK_FRAMES_OVER_BUDGET,
+];
 pub const CORPUS: [&str; 4] = [
     "027-hn",
     "095-sciencedaily",
@@ -43,7 +80,7 @@ pub const CORPUS: [&str; 4] = [
 
 /// Events that depend on window focus, audio route or debug probes. They are
 /// not part of the event fingerprint.
-pub const ENVIRONMENT_EVENTS: [&str; 9] = [
+pub const ENVIRONMENT_EVENTS: [&str; 11] = [
     "app.hide",
     "app.return",
     "audio.interruption",
@@ -51,6 +88,8 @@ pub const ENVIRONMENT_EVENTS: [&str; 9] = [
     "frame.second",
     "frame.tap_window",
     "frame.scrub_window",
+    "frame.speed_window",
+    "frame.playback_window",
     "speech.heartbeat",
     "speech.word",
 ];
@@ -105,6 +144,13 @@ impl Default for Config {
             voice: "scripted".to_string(),
         }
     }
+}
+
+/// Measured windows and how many exceeded one 60 Hz frame period.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CounterBlock {
+    pub n: usize,
+    pub over: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -170,6 +216,8 @@ pub struct Record {
     pub metrics: BTreeMap<String, ArticleMetrics>,
     #[serde(default)]
     pub interactions: BTreeMap<String, StatBlock>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counters: BTreeMap<String, CounterBlock>,
     #[serde(default)]
     pub launch: BTreeMap<String, StatBlock>,
     #[serde(default)]
@@ -177,6 +225,10 @@ pub struct Record {
     #[serde(default)]
     pub history: Vec<HistoryRow>,
     pub status: String,
+    /// Set on `latest.json` only when the owner forced the pointer to this
+    /// head. The value names the immutable sidecar that records the move.
+    #[serde(default, rename = "override", skip_serializing_if = "Option::is_none")]
+    pub override_key: Option<String>,
     #[serde(default)]
     pub sets: Sets,
     /// Whether the runner emitted display-link windows. `missing` is a
@@ -323,6 +375,7 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
 
     // Interaction source: one Debug session.
     let mut interactions = BTreeMap::new();
+    let mut counters = BTreeMap::new();
     let mut voice = inputs.voice.clone().unwrap_or_else(|| config.voice.clone());
     let mut interaction_build: Option<BuildInfo> = None;
     if !interaction_events.is_empty() {
@@ -361,7 +414,8 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         {
             voice = found;
         }
-        interactions = interaction_metrics(&interaction_events, config.interaction_warmups)?;
+        (interactions, counters) =
+            interaction_metrics(&interaction_events, config.interaction_warmups)?;
         interaction_build = Some(build);
     }
 
@@ -496,10 +550,12 @@ pub fn build(inputs: &ResultInputs) -> Result<Record, String> {
         fingerprints,
         metrics,
         interactions,
+        counters,
         launch,
         baseline: BTreeMap::new(),
         history: Vec::new(),
         status: "measured".to_string(),
+        override_key: None,
         sets,
         frames: frame_status(&interaction_events),
     })
@@ -618,7 +674,6 @@ fn stage_metrics(events: &[Event], corpus: &[String]) -> Result<StageMetrics, St
             min: required_number(event, "ms_min", &article, &arm)?,
             max: required_number(event, "ms_max", &article, &arm)?,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         };
         let entry = articles.entry(article.clone()).or_default();
@@ -650,7 +705,6 @@ fn stage_metrics(events: &[Event], corpus: &[String]) -> Result<StageMetrics, St
             min: 0.0,
             max: 0.0,
             mad_p50: 0.0,
-            drops: 0,
             unstable: false,
         };
         for arm in TOTAL_COMPONENTS {
@@ -688,7 +742,59 @@ fn stage_metrics(events: &[Event], corpus: &[String]) -> Result<StageMetrics, St
         }
     }
     ordered.append(&mut articles);
+    if !ordered.is_empty() {
+        let aggregate = aggregate_metrics(ordered.values());
+        ordered.insert(AGGREGATE.to_string(), aggregate);
+    }
     Ok((ordered, hashes))
+}
+
+/// Geometric mean of each statistic across the corpus, one entry per stage arm.
+/// A geometric mean is the right centre for these durations: it compares ratios,
+/// so one large article cannot dominate the arm. `min` and `max` use the same
+/// rule so the aggregate is one consistent summary and is recomputable.
+pub fn aggregate_metrics<'a>(
+    articles: impl IntoIterator<Item = &'a ArticleMetrics>,
+) -> ArticleMetrics {
+    let entries: Vec<&ArticleMetrics> = articles.into_iter().collect();
+    let mut arms: BTreeSet<String> = BTreeSet::new();
+    for entry in &entries {
+        arms.extend(entry.arms.keys().cloned());
+    }
+    let mut aggregate = ArticleMetrics::default();
+    for arm in arms {
+        let stats: Vec<&StatBlock> = entries
+            .iter()
+            .filter_map(|entry| entry.arms.get(&arm))
+            .collect();
+        if stats.is_empty() {
+            continue;
+        }
+        aggregate.arms.insert(
+            arm,
+            StatBlock {
+                unit: stats[0].unit.clone(),
+                n: stats.len(),
+                p50: geometric_mean(stats.iter().map(|stat| stat.p50)),
+                p95: geometric_mean(stats.iter().map(|stat| stat.p95)),
+                min: geometric_mean(stats.iter().map(|stat| stat.min)),
+                max: geometric_mean(stats.iter().map(|stat| stat.max)),
+                mad_p50: 0.0,
+                // `n` counts articles, not samples. Instability is the OR
+                // below.
+                unstable: stats.iter().any(|stat| stat.unstable),
+            },
+        );
+    }
+    aggregate
+}
+
+pub(crate) fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
+    let values: Vec<f64> = values.collect();
+    if values.is_empty() || values.iter().any(|value| *value <= 0.0) {
+        return 0.0;
+    }
+    (values.iter().map(|value| value.ln()).sum::<f64>() / values.len() as f64).exp()
 }
 
 fn required_number(event: &Event, key: &str, article: &str, arm: &str) -> Result<f64, String> {
@@ -704,10 +810,9 @@ fn required_number(event: &Event, key: &str, article: &str, arm: &str) -> Result
     Ok(value)
 }
 
-fn interaction_metrics(
-    events: &[Event],
-    warmups: usize,
-) -> Result<BTreeMap<String, StatBlock>, String> {
+type InteractionMetrics = (BTreeMap<String, StatBlock>, BTreeMap<String, CounterBlock>);
+
+fn interaction_metrics(events: &[Event], warmups: usize) -> Result<InteractionMetrics, String> {
     let mut measured: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for event in events
         .iter()
@@ -735,11 +840,9 @@ fn interaction_metrics(
     }
 
     let mut out = BTreeMap::new();
+    let mut counters = BTreeMap::new();
     for (kind, values) in &measured {
-        // The design names the speed-change handler `speed.apply`; the driver
-        // emits it as `kind=speed`.
-        let name = if kind == "speed" { "speed.apply" } else { kind };
-        out.insert(name.to_string(), relax_sub_ms(summarize(values)));
+        out.insert(kind.to_string(), relax_sub_ms(summarize(values)));
     }
 
     // The driver rows are the handler-to-state numbers for play, pause, scrub
@@ -777,6 +880,7 @@ fn interaction_metrics(
             relax_sub_ms(summarize(&scrub_gaps)),
         );
     }
+    counters.extend(frame_counters(events, warmups));
 
     // Every iteration presents two cards, one hit and one miss, so a warm-up
     // iteration contributes two pairs.
@@ -796,12 +900,86 @@ fn interaction_metrics(
     }
 
     cross_check(events, &mut out);
-    Ok(out)
+    Ok((out, counters))
+}
+
+/// Count measured windows and the over-budget frames inside them. A window
+/// with three late frames contributes three, so several late frames in one
+/// window are no longer hidden by the worst gap. Old telemetry without
+/// `gapsMs` falls back to `longestGapMs` and contributes at most one.
+pub fn frame_counters(events: &[Event], warmups: usize) -> BTreeMap<String, CounterBlock> {
+    let mut counters = BTreeMap::new();
+    for (key, windows) in [
+        (TAP_FRAMES_OVER_BUDGET, measured_tap_events(events)),
+        (
+            SCRUB_FRAMES_OVER_BUDGET,
+            measured_events(events, "frame.scrub_window", warmups),
+        ),
+        (
+            SPEED_FRAMES_OVER_BUDGET,
+            measured_events(events, "frame.speed_window", warmups),
+        ),
+        (
+            PLAYBACK_FRAMES_OVER_BUDGET,
+            measured_events(events, "frame.playback_window", warmups),
+        ),
+    ] {
+        if !windows.is_empty() {
+            counters.insert(key.to_string(), frame_counter(&windows));
+        }
+    }
+    counters
+}
+
+fn frame_counter(windows: &[&Event]) -> CounterBlock {
+    CounterBlock {
+        n: windows.len(),
+        over: windows
+            .iter()
+            .map(|window| over_budget_frames(window))
+            .sum(),
+    }
+}
+
+/// One over-budget frame is one adjacent gap above the 60 Hz budget. The
+/// ordered list is authoritative; old windows only reported their worst gap.
+fn over_budget_frames(window: &Event) -> usize {
+    if let Some(gaps) = window.text("gapsMs") {
+        return gaps
+            .split(',')
+            .filter(|gap| {
+                gap.trim()
+                    .parse::<f64>()
+                    .is_ok_and(|ms| ms > FRAME_BUDGET_MS)
+            })
+            .count();
+    }
+    usize::from(
+        window
+            .number("longestGapMs")
+            .is_some_and(|ms| ms > FRAME_BUDGET_MS),
+    )
+}
+
+/// Measured windows of one frame event, warm-ups excluded.
+fn measured_events<'a>(events: &'a [Event], name: &str, skip: usize) -> Vec<&'a Event> {
+    events
+        .iter()
+        .filter(|event| event.event == name)
+        .skip(skip)
+        .collect()
+}
+
+fn measured_tap_values(events: &[Event], key: &str) -> Vec<f64> {
+    measured_tap_events(events)
+        .into_iter()
+        .filter_map(|tap| tap.number(key))
+        .collect()
 }
 
 /// Pair each measured play/pause row with the tap window that precedes it. A
 /// resume tap has no row of its own, so it is not counted.
-fn measured_tap_values(events: &[Event], key: &str) -> Vec<f64> {
+fn measured_tap_events(events: &[Event]) -> Vec<&Event> {
     let mut taps: Vec<&Event> = events
         .iter()
         .filter(|event| event.event == "frame.tap_window")
@@ -831,9 +1009,7 @@ fn measured_tap_values(events: &[Event], key: &str) -> Vec<f64> {
         }
         if let Some(index) = best {
             used[index] = true;
-            if let Some(value) = taps[index].number(key) {
-                out.push(value);
-            }
+            out.push(taps[index]);
         }
         last_row = row.t;
     }
@@ -920,9 +1096,9 @@ fn cross_check(events: &[Event], out: &mut BTreeMap<String, StatBlock>) {
 }
 
 /// The MAD ratio is meaningless below one millisecond, where timer
-/// quantisation dominates. The outlier rule still applies.
+/// quantisation dominates.
 fn relax_sub_ms(mut stat: StatBlock) -> StatBlock {
-    if stat.p50 < crate::stats::MAD_FLOOR_MS && stat.drops <= 2 {
+    if stat.p50 < crate::stats::MAD_FLOOR_MS {
         stat.unstable = false;
     }
     stat
@@ -1015,6 +1191,50 @@ mod tests {
             p50,
             p50 + 2.0
         )
+    }
+
+    #[test]
+    fn derives_the_arm_aggregate_from_the_corpus() {
+        let dir = temp_dir("aggregate");
+        let path = dir.join("telemetry.jsonl");
+        let mut text = String::new();
+        text.push_str("{\"t\":0,\"session\":\"S\",\"event\":\"probe.start\",\"fields\":{\"build\":\"release\",\"os\":\"macOS\"}}\n");
+        let corpus = [
+            ("004-averages", 32.127542),
+            ("005-great-work", 108.131375),
+            ("027-hn", 34.451792),
+            ("095-sciencedaily", 62.976750),
+        ];
+        for (article, extract) in corpus {
+            for arm in super::STAGE_ARMS {
+                let value = if arm == "extract" { extract } else { 1.0 };
+                text.push_str(&probe(article, arm, value));
+                text.push('\n');
+            }
+        }
+        write(&path, &text);
+        let record = build(&ResultInputs {
+            probe: Some(path.display().to_string()),
+            head_sha: "abc1234".to_string(),
+            runner_image: "img".to_string(),
+            corpus: corpus
+                .iter()
+                .map(|(article, _)| (*article).to_string())
+                .collect(),
+            config: Config::default(),
+            runner: Runner::default(),
+            run: RunInfo::default(),
+            ..Default::default()
+        })
+        .unwrap();
+        let aggregate = record.metrics.get(super::AGGREGATE).unwrap();
+        let expected = 52.396867;
+        assert!((aggregate.arms["extract"].p50 - expected).abs() < 1e-4);
+        assert_eq!(aggregate.arms["extract"].n, 4);
+        assert_eq!(aggregate.words, 0);
+        let path = dir.join("record.json");
+        record.write(&path).unwrap();
+        crate::verify::verify(&path, None, None, "abc1234", false).unwrap();
     }
 
     #[test]
@@ -1129,5 +1349,67 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.contains("expected release"));
+    }
+
+    #[test]
+    fn counts_frames_over_budget_from_the_measured_windows() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"10\"}}
+{\"t\":1.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"play\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"20\"}}
+{\"t\":2.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"pause\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":3.0,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"10\"}}
+{\"t\":3.1,\"session\":\"S\",\"event\":\"frame.scrub_window\",\"fields\":{\"longestGapMs\":\"20\"}}
+";
+        let events =
+            crate::events::parse_jsonl(text, std::path::Path::new("counters.jsonl")).unwrap();
+        let (_, counters) = super::interaction_metrics(&events, 0).unwrap();
+        let tap = &counters[super::TAP_FRAMES_OVER_BUDGET];
+        assert_eq!((tap.n, tap.over), (2, 1));
+        let scrub = &counters[super::SCRUB_FRAMES_OVER_BUDGET];
+        assert_eq!((scrub.n, scrub.over), (2, 1));
+    }
+
+    #[test]
+    fn counts_every_over_budget_frame_in_a_window() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"40.00\",\"gapsMs\":\"10.00,30.00,40.00\"}}
+{\"t\":1.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"play\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.tap_window\",\"fields\":{\"tapToStateMs\":\"0.1\",\"longestGapMs\":\"20.00\",\"gapsMs\":\"10.00,20.00\"}}
+{\"t\":2.1,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"pause\",\"ms\":\"0.1\",\"outcome\":\"ok\"}}
+{\"t\":3.0,\"session\":\"S\",\"event\":\"frame.speed_window\",\"fields\":{\"longestGapMs\":\"50.00\",\"gapsMs\":\"10.00,50.00\"}}
+{\"t\":4.0,\"session\":\"S\",\"event\":\"frame.playback_window\",\"fields\":{\"longestGapMs\":\"30.00\",\"gapsMs\":\"10.00,20.00,30.00\"}}
+";
+        let events =
+            crate::events::parse_jsonl(text, std::path::Path::new("counters.jsonl")).unwrap();
+        let counters = super::frame_counters(&events, 0);
+        let tap = &counters[super::TAP_FRAMES_OVER_BUDGET];
+        assert_eq!((tap.n, tap.over), (2, 3));
+        let speed = &counters[super::SPEED_FRAMES_OVER_BUDGET];
+        assert_eq!((speed.n, speed.over), (1, 1));
+        let playback = &counters[super::PLAYBACK_FRAMES_OVER_BUDGET];
+        assert_eq!((playback.n, playback.over), (1, 2));
+    }
+
+    #[test]
+    fn a_speed_step_carries_a_handler_row_and_a_window() {
+        let text = "\
+{\"t\":1.0,\"session\":\"S\",\"event\":\"benchmark.interaction\",\"fields\":{\"kind\":\"speed.apply\",\"ms\":\"1.2\",\"outcome\":\"ok\",\"frame\":\"present\"}}
+{\"t\":1.0,\"session\":\"S\",\"event\":\"frame.speed_window\",\"fields\":{\"framesToState\":\"0\",\"longestGapMs\":\"20.00\",\"gapsMs\":\"10.00,20.00\"}}
+{\"t\":2.0,\"session\":\"S\",\"event\":\"frame.playback_window\",\"fields\":{\"framesToState\":\"0\",\"longestGapMs\":\"30.00\",\"gapsMs\":\"10.00,30.00\"}}
+";
+        let events = crate::events::parse_jsonl(text, std::path::Path::new("speed.jsonl")).unwrap();
+        let (interactions, counters) = super::interaction_metrics(&events, 0).unwrap();
+        assert_eq!(interactions["speed.apply"].p50, 1.2);
+        let speed = &counters[super::SPEED_FRAMES_OVER_BUDGET];
+        assert_eq!((speed.n, speed.over), (1, 1));
+        let playback = &counters[super::PLAYBACK_FRAMES_OVER_BUDGET];
+        assert_eq!((playback.n, playback.over), (1, 1));
+    }
+
+    #[test]
+    fn a_new_stat_has_no_drops_field() {
+        let value = serde_json::to_value(crate::stats::summarize(&[1.0, 2.0])).unwrap();
+        assert!(value.get("drops").is_none());
     }
 }
