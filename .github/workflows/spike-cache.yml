@@ -67,13 +67,17 @@ jobs:
           xcodebuild -showBuildSettings \
             -project ReadLater.xcodeproj -scheme ReadLater \
             -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
             > /tmp/build-settings.txt
           echo "## compilation cache settings" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           grep -E 'COMPILATION_CACHE' /tmp/build-settings.txt | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -q '^ *COMPILATION_CACHE_ENABLE_CACHING = YES$' /tmp/build-settings.txt
-          grep -q "^ *COMPILATION_CACHE_CAS_PATH = $COMPILATION_CACHE_CAS_PATH$" /tmp/build-settings.txt
+          # Xcode 27.2 does not surface the enable flag in showBuildSettings;
+          # it does inject the effective CAS path under $DERIVED_DATA.
+          grep -q '^ *COMPILATION_CACHE_CAS_PATH = .*/build/e2e/CompilationCache.noindex$' /tmp/build-settings.txt
+          grep -q '^ *COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES$' /tmp/build-settings.txt
 
   measure:
     name: ${{ matrix.name }}
@@ -85,6 +89,7 @@ jobs:
         include:
           - name: e2e-core
             derived: build/e2e
+            cas: build/e2e/CompilationCache.noindex
             command: >-
               xcodebuild build-for-testing
               -project ReadLater.xcodeproj -scheme ReadLater
@@ -93,8 +98,12 @@ jobs:
               -only-testing:ReadLaterE2ETests
               CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
               COMPILER_INDEX_STORE_ENABLE=NO
+              MACOSX_DEPLOYMENT_TARGET=14.0
+              COMPILATION_CACHE_ENABLE_CACHING=YES
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           - name: release-guard
             derived: build/release
+            cas: build/release/CompilationCache.noindex
             command: >-
               xcodebuild -project ReadLater.xcodeproj -scheme ReadLater
               -destination 'generic/platform=iOS'
@@ -103,6 +112,8 @@ jobs:
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
               ONLY_ACTIVE_ARCH=YES ARCHS=arm64
               DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO
+              COMPILATION_CACHE_ENABLE_CACHING=YES
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -129,18 +140,18 @@ jobs:
         if: env.MODE == 'warm'
         uses: actions/cache/restore@v6
         with:
-          path: apps/apple/build/compilation-cache
-          key: spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          path: apps/apple/${{ matrix.cas }}
+          key: spike-cas-r2-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-
+            spike-cas-r2-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-
       - name: measure restored CAS
         if: env.MODE == 'warm'
         run: |
           echo "restore_cache_hit=${{ steps.cas.outputs.cache-hit }}"
           echo "restore_matched_key=${{ steps.cas.outputs.cache-matched-key }}"
-          if [ -d apps/apple/build/compilation-cache ]; then
-            du -sb apps/apple/build/compilation-cache | awk '{print "restored_bytes="$1}'
-            du -sh apps/apple/build/compilation-cache
+          if [ -d "apps/apple/${{ matrix.cas }}" ]; then
+            du -sb "apps/apple/${{ matrix.cas }}" | awk '{print "restored_bytes="$1}'
+            du -sh "apps/apple/${{ matrix.cas }}"
           else
             echo "restored_bytes=0"
           fi
@@ -162,9 +173,9 @@ jobs:
       - name: measure CAS after the build
         if: always()
         run: |
-          if [ -d apps/apple/build/compilation-cache ]; then
-            du -sb apps/apple/build/compilation-cache | awk '{print "cas_bytes="$1}'
-            du -sh apps/apple/build/compilation-cache
+          if [ -d "apps/apple/${{ matrix.cas }}" ]; then
+            du -sb "apps/apple/${{ matrix.cas }}" | awk '{print "cas_bytes="$1}'
+            du -sh "apps/apple/${{ matrix.cas }}"
           else
             echo "cas_bytes=0"
           fi
@@ -173,8 +184,8 @@ jobs:
         if: env.MODE == 'cold'
         uses: actions/cache/save@v6
         with:
-          path: apps/apple/build/compilation-cache
-          key: spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          path: apps/apple/${{ matrix.cas }}
+          key: spike-cas-r2-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
       - name: upload the build log
         if: always()
         uses: actions/upload-artifact@v4

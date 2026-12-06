@@ -131,7 +131,8 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0
       - name: export the measurement
         if: always()
         run: |
@@ -179,7 +180,8 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0
       - name: check the rendered baseline was used
         id: check
         if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
@@ -315,7 +317,8 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0
       - name: export the measurement
         run: |
           set -euo pipefail
