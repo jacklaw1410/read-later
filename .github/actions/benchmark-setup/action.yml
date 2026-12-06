@@ -19,6 +19,14 @@ runs:
     - name: install xcodegen
       shell: bash
       run: brew install xcodegen
+    - name: select Xcode 27.2
+      shell: bash
+      run: |
+        sudo xcode-select -s /Applications/Xcode_27.2.app
+        xcodebuild -version
+        version="$(xcodebuild -version)"
+        grep -qx 'Xcode 27.2' <<< "$version"
+        grep -qx 'Build version 27B52' <<< "$version"
     - name: xcode version
       id: xcode
       shell: bash
