@@ -5,6 +5,14 @@ name: spike-cache
 # workflows.
 
 on:
+  # SPIKE ONLY. workflow_dispatch cannot be triggered from a non-default
+  # branch, so a pull_request on this branch starts attempt 1 (cold); re-running
+  # the run starts attempt 2 (warm) against the cache attempt 1 saved.
+  pull_request:
+    paths:
+      - "apps/apple/**"
+      - "packages/**"
+      - ".github/workflows/spike-cache.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -17,10 +25,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: spike-cache-${{ github.ref }}-${{ inputs.mode }}
+  group: spike-cache-${{ github.ref }}
   cancel-in-progress: false
 
 env:
+  MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.run_attempt == 1 && 'cold' || 'warm') }}
   COMPILATION_CACHE_ENABLE_CACHING: "YES"
   COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS: "YES"
   COMPILATION_CACHE_CAS_PATH: ${{ github.workspace }}/apps/apple/build/compilation-cache
@@ -67,7 +76,7 @@ jobs:
           grep -q "^ *COMPILATION_CACHE_CAS_PATH = $COMPILATION_CACHE_CAS_PATH$" /tmp/build-settings.txt
 
   measure:
-    name: ${{ matrix.name }}-${{ inputs.mode }}
+    name: ${{ matrix.name }}-${{ env.MODE }}
     runs-on: xcode-27
     timeout-minutes: 35
     strategy:
@@ -117,7 +126,7 @@ jobs:
         run: xcodegen generate
       - name: restore the compilation cache cache
         id: cas
-        if: inputs.mode == 'warm'
+        if: env.MODE == 'warm'
         uses: actions/cache/restore@v6
         with:
           path: apps/apple/build/compilation-cache
@@ -125,7 +134,7 @@ jobs:
           restore-keys: |
             spike-cas-${{ matrix.name }}-${{ steps.xcode.outputs.version }}-
       - name: measure restored CAS
-        if: inputs.mode == 'warm'
+        if: env.MODE == 'warm'
         run: |
           echo "restore_cache_hit=${{ steps.cas.outputs.cache-hit }}"
           echo "restore_matched_key=${{ steps.cas.outputs.cache-matched-key }}"
@@ -146,7 +155,7 @@ jobs:
           seconds=$((end - start))
           echo "build_seconds=$seconds" >> "$GITHUB_OUTPUT"
           {
-            echo "## ${{ matrix.name }} ${{ inputs.mode }}"
+            echo "## ${{ matrix.name }} ${{ env.MODE }}"
             echo "- build_seconds: $seconds"
             echo "- cache_hit: ${{ steps.cas.outputs.cache-hit || 'not-restored' }}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -161,7 +170,7 @@ jobs:
           fi
       - name: save the compilation cache cache
         id: save
-        if: inputs.mode == 'cold'
+        if: env.MODE == 'cold'
         uses: actions/cache/save@v6
         with:
           path: apps/apple/build/compilation-cache
@@ -170,6 +179,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: spike-${{ matrix.name }}-${{ inputs.mode }}-build-log
+          name: spike-${{ matrix.name }}-${{ env.MODE }}-build-log
           path: apps/apple/build.log
           if-no-files-found: ignore
