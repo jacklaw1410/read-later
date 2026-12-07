@@ -148,115 +148,6 @@ jobs:
             fi
           done
 
-  build-macos:
-    name: build-macos
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: |
-          version="$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs, so the
-          # example placeholder satisfies the generator without a secret.
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: cache Debug build intermediates
-        uses: actions/cache@v6
-        with:
-          path: |
-            apps/apple/build/macos/Build/Intermediates.noindex
-            apps/apple/build/macos/SourcePackages
-          key: xcode-debug-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-debug-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      - name: unsigned macOS build
-        working-directory: apps/apple
-        run: |
-          xcodegen generate
-          # The hosted runner is arm64. Build its active slice, not a
-          # universal app that also carries an x86_64 slice nobody runs.
-          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'platform=macOS' -derivedDataPath build/macos \
-            build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-      - name: assert the deployment target
-        working-directory: apps/apple
-        run: |
-          PLIST="build/macos/Build/Products/Debug/ReadLater.app/Contents/Info.plist"
-          MIN="$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
-          if [ "$MIN" != "14.0" ]; then
-            echo "::error::the app targets macOS $MIN, expected 14.0"
-            exit 1
-          fi
-          echo "app minimum system version: $MIN"
-
-  build-ios:
-    name: build-ios
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: |
-          version="$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs, so the
-          # example placeholder satisfies the generator without a secret.
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: cache Debug build intermediates
-        uses: actions/cache@v6
-        with:
-          path: |
-            apps/apple/build/ios/Build/Intermediates.noindex
-            apps/apple/build/ios/SourcePackages
-          key: xcode-debug-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-debug-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      - name: unsigned simulator build
-        working-directory: apps/apple
-        run: |
-          xcodegen generate
-          # The runner is arm64. Pin the simulator build to one arm64 slice so
-          # it does not also compile x86_64.
-          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/ios build CODE_SIGNING_ALLOWED=NO \
-            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-
   # There is no separate invariant job. `swift test --filter Invariant`
   # matched no Swift Testing names, so it only repeated the `unit` build.
   # `unit` runs the invariant tests in every package already.
@@ -319,6 +210,40 @@ jobs:
           key: xcode-cas-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
             xcode-cas-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+      - name: cache Debug build intermediates
+        uses: actions/cache@v6
+        with:
+          path: |
+            apps/apple/build/e2e/Build/Intermediates.noindex
+            apps/apple/build/e2e/SourcePackages
+          # The `-e2e` marker keeps cache entries saved for the old
+          # build/macos path from matching this moved path.
+          key: xcode-debug-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            xcode-debug-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+      - name: unsigned macOS build
+        working-directory: apps/apple
+        run: |
+          # The hosted runner is arm64. Build its active slice, not a
+          # universal app that also carries an x86_64 slice nobody runs.
+          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
+            -destination 'platform=macOS' -derivedDataPath build/e2e \
+            build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: assert the deployment target
+        working-directory: apps/apple
+        run: |
+          # No deployment-target override is passed to the build above, so
+          # this reads project.yml's options.deploymentTarget.macOS.
+          PLIST="build/e2e/Build/Products/Debug/ReadLater.app/Contents/Info.plist"
+          MIN="$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
+          if [ "$MIN" != "14.0" ]; then
+            echo "::error::the app targets macOS $MIN, expected 14.0"
+            exit 1
+          fi
+          echo "app minimum system version: $MIN"
       - name: build for testing
         working-directory: apps/apple
         run: |
@@ -329,7 +254,6 @@ jobs:
             -only-testing:ReadLaterE2ETests \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: run core journeys
@@ -354,7 +278,6 @@ jobs:
             -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
             "${ONLY[@]}" \
             CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: count guard and summary
@@ -426,9 +349,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: xcode-27
-    # Xcode 27.2 runs the suite about 35 minutes; leave room for the build,
-    # simulator video, and artefact upload on a loaded runner.
-    timeout-minutes: 50
+    # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
+    # The nightly now owns iOS Debug coverage, so a cancelled run hides a
+    # compile break; keep an hour of headroom.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
