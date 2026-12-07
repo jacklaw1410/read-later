@@ -111,6 +111,18 @@ jobs:
             swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-
       - name: swift test, every package, warnings as errors
         run: |
+          start=$(date +%s)
+          write_summary() {
+            end=$(date +%s)
+            {
+              echo "### unit-macos"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| swift test (all packages) | $((end - start)) |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
           for pkg in packages/*/; do
             if [ -f "$pkg/Package.swift" ]; then
               swift test --package-path "$pkg" -Xswiftc -warnings-as-errors
@@ -404,6 +416,16 @@ jobs:
           key: xcode-cas-e2e-full-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
             xcode-cas-e2e-full-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+      - name: preboot iPhone 17 simulator
+        timeout-minutes: 5
+        working-directory: apps/apple
+        run: |
+          # Boot before the build so the device is ready when the tests start.
+          # A boot failure is non-fatal: test-without-building waits for the
+          # destination, and the recorder step below still starts after the
+          # build.
+          xcrun simctl boot "iPhone 17" || true
+          xcrun simctl bootstatus "iPhone 17" -b || true
       - name: build for testing
         working-directory: apps/apple
         run: |
@@ -607,6 +629,18 @@ jobs:
       - name: release build for the device
         working-directory: apps/apple
         run: |
+          start=$(date +%s)
+          write_summary() {
+            end=$(date +%s)
+            {
+              echo "### release-guard"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| release build (device) | $((end - start)) |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
             -destination 'generic/platform=iOS' \
             -configuration Release -derivedDataPath build/release \
