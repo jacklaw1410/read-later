@@ -86,6 +86,7 @@ final class ReaderSession {
             telemetry: telemetry
         )
         self.playbackState.speed = speedStore.speed
+        pronouncer.prepare()
 
         speech.rate = playbackState.speed
         // Ordered items speak their number ("3. text"); the adapter maps

@@ -62,13 +62,39 @@ enum JourneySteps {
     /// screen coordinates, so the app must own the tap point: assert
     /// frontmost first and re-front until it is. A launch-time front is
     /// not enough; anything re-fronted later re-covers the window.
+    ///
+    /// On both platforms, wait until the element exists and is hittable
+    /// and enabled. A tap sent while the view is still laying out is lost,
+    /// and XCTest does not retry it.
     static func tap(_ app: XCUIApplication, _ element: XCUIElement) {
         front(app)
-        // A software keyboard covers content taps on iOS and XCTest still
-        // reports the covered element as hittable. Drop the keyboard first so
-        // the tap reaches the element and the layout has settled.
-        dismissKeyboardIfPresent(app)
+        XCTAssertTrue(
+            element.waitForExistence(timeout: Waits.state),
+            "the tap target did not exist: \(element)"
+        )
+        let deadline = Date().addingTimeInterval(Waits.state)
+        while Date() < deadline && (!element.isHittable || !element.isEnabled) {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertTrue(element.isEnabled, "the tap target stayed disabled: \(element)")
         tapOnce(element)
+    }
+
+    /// Taps a text field and waits until the software keyboard is up. The
+    /// first tap can land while the field is still settling and leave no
+    /// first responder; a bounded re-tap confirms focus before `typeText`.
+    static func focus(_ app: XCUIApplication, _ field: XCUIElement) {
+        #if os(iOS)
+        for _ in 0..<3 {
+            tap(app, field)
+            if app.keyboards.firstMatch.waitForExistence(timeout: Waits.state) {
+                return
+            }
+        }
+        XCTFail("the keyboard did not focus \(field) after 3 taps")
+        #else
+        tap(app, field)
+        #endif
     }
 
     private static func tapOnce(_ element: XCUIElement) {
