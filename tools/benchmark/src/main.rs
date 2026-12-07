@@ -11,10 +11,14 @@
 //!                  [--max-regression-seconds <seconds>]
 //!                  [--max-relative-standard-deviation <percent>]
 //! benchmark report --current <json> [--baseline <json>] --outcome <value>
+//!                  [--classification <json>] [--retry-classification <json>]
 //!                  [--markdown <file>]
+//! benchmark aggregate --records <a.json,b.json,c.json> --out <json>
+//! benchmark classify --current <json> --baseline <json> --out <json>
 //! ```
 
 mod args;
+mod gate;
 mod generate;
 mod host;
 mod model;
@@ -50,7 +54,10 @@ usage:
                    [--max-regression-seconds <seconds>]
                    [--max-relative-standard-deviation <percent>]
   benchmark report --current <json> [--baseline <json>] --outcome <value>
+                   [--classification <json>] [--retry-classification <json>]
                    [--markdown <file>]
+  benchmark aggregate --records <a.json,b.json,c.json> --out <json>
+  benchmark classify --current <json> --baseline <json> --out <json>
   benchmark generate --manifest <json> --out <swift> [--check]";
 
 fn main() -> ExitCode {
@@ -63,6 +70,8 @@ fn main() -> ExitCode {
         "export" => command_export(rest),
         "render" => command_render(rest),
         "report" => command_report(rest),
+        "aggregate" => command_aggregate(rest),
+        "classify" => command_classify(rest),
         "generate" => command_generate(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -148,6 +157,7 @@ fn command_export(raw: &[String]) -> Result<(), String> {
                 DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
             )?,
         }),
+        baseline_records: None,
     };
     write_json(Path::new(args.required("out")?), &record)?;
     println!(
@@ -212,17 +222,82 @@ fn command_render(raw: &[String]) -> Result<(), String> {
 
 fn command_report(raw: &[String]) -> Result<(), String> {
     let args = Args::parse(raw)?;
-    args.reject_unknown(&["current", "baseline", "outcome", "markdown"], &[])?;
+    args.reject_unknown(
+        &[
+            "current",
+            "baseline",
+            "outcome",
+            "classification",
+            "retry-classification",
+            "markdown",
+        ],
+        &[],
+    )?;
     let current: Record = read_json(Path::new(args.required("current")?))?;
     let baseline: Option<Record> = match args.value("baseline") {
         Some(path) if Path::new(path).exists() => Some(read_json(Path::new(path))?),
         _ => None,
     };
-    let text = report::markdown(&current, baseline.as_ref(), args.required("outcome")?);
+    let classification = read_optional(args.value("classification"))?;
+    let retry_classification = read_optional(args.value("retry-classification"))?;
+    let text = report::markdown_with(
+        &current,
+        baseline.as_ref(),
+        classification.as_ref(),
+        retry_classification.as_ref(),
+        args.required("outcome")?,
+    );
     if let Some(path) = args.value("markdown") {
         fs::write(path, &text).map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     print!("{text}");
+    Ok(())
+}
+
+fn read_optional<T: DeserializeOwned>(path: Option<&str>) -> Result<Option<T>, String> {
+    match path {
+        Some(path) if Path::new(path).exists() => Ok(Some(read_json(Path::new(path))?)),
+        _ => Ok(None),
+    }
+}
+
+fn command_aggregate(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["records", "out"], &[])?;
+    let paths: Vec<&str> = args
+        .required("records")?
+        .split(',')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .collect();
+    if paths.is_empty() {
+        return Err("aggregate needs at least one --records path".to_string());
+    }
+    let mut records = Vec::with_capacity(paths.len());
+    for path in paths {
+        records.push(read_json::<Record>(Path::new(path))?);
+    }
+    let aggregate = gate::aggregate(&records)?;
+    write_json(Path::new(args.required("out")?), &aggregate)?;
+    println!("aggregated {} record(s)", records.len());
+    Ok(())
+}
+
+fn command_classify(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["current", "baseline", "out"], &[])?;
+    let current: Record = read_json(Path::new(args.required("current")?))?;
+    let baseline: Record = read_json(Path::new(args.required("baseline")?))?;
+    let classification = gate::classify(&current, &baseline);
+    write_json(Path::new(args.required("out")?), &classification)?;
+    println!(
+        "{}: {}",
+        classification.kind_label(),
+        classification.summary
+    );
+    for finding in &classification.findings {
+        println!("- {}: {}", finding.test, finding.detail);
+    }
     Ok(())
 }
 

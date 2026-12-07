@@ -21,6 +21,10 @@ pub struct Record {
     pub recorded_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<Threshold>,
+    /// Number of `main` records this record was aggregated from. Missing on a
+    /// record written before aggregation existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_records: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -108,6 +112,14 @@ fn default_max_percent_relative_standard_deviation() -> f64 {
 pub const DEFAULT_MAX_PERCENT_REGRESSION: f64 = 25.0;
 pub const DEFAULT_MAX_REGRESSION_SECONDS: f64 = 0.01;
 pub const DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION: f64 = 25.0;
+
+impl Threshold {
+    /// The gate fails when the mean exceeds the larger of the percentage
+    /// budget and the absolute budget.
+    pub fn limit(&self, baseline: f64) -> f64 {
+        baseline + (baseline * self.max_percent_regression / 100.0).max(self.max_regression_seconds)
+    }
+}
 
 impl Samples {
     pub fn from_values(values: Vec<f64>) -> Result<Self, String> {

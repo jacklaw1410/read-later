@@ -257,6 +257,7 @@ mod tests {
             run_id: None,
             recorded_at: None,
             threshold: None,
+            baseline_records: None,
         }
     }
 
