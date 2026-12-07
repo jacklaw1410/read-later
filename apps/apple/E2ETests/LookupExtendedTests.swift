@@ -27,7 +27,7 @@ final class LookupExtendedTests: XCTestCase {
         // One field takes a link or a paragraph; no mode switch.
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
-        JourneySteps.tap(app, field)
+        JourneySteps.focus(app, field)
         // "zxqv" is word-shaped but in neither the system dictionary (which
         // never answers on iOS) nor the demo pack, so every tap is a miss.
         // Eighty repetitions wrap a paragraph tall enough to cover the tap.
