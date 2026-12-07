@@ -85,8 +85,10 @@ The gate fetches `history.json` and aggregates the recorded means into a median
 per test. When the history is absent, it asks the Actions API for the last three
 successful `main` benchmark runs and falls back to `latest.json` if that fails.
 It ignores a history entry that is missing or unreadable, so a record written
-before this change still works. The aggregate keeps the record schema; the
-optional `baseline_records` field states how many main records contributed.
+before this change still works. A skip can leave fewer than three contributors;
+the report states the actual count used and the baseline step emits a warning.
+The aggregate keeps the record schema; the optional `baseline_records` field
+states how many main records contributed.
 
 The record keeps the runner image, Xcode version, architecture, destination and
 the measured configuration. The baseline is rendered for that destination UUID
@@ -100,17 +102,29 @@ under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
    When the history is absent, discover the last three successful main runs
    through the Actions API. Fall back to `<suite>/latest.json` when that fails.
 2. Aggregate the records into a median baseline per test.
-3. Render it as an XCTest baseline for the pinned destination.
+3. Render it as an XCTest baseline for the pinned destination. The rendered
+   limits are explicitly `1000000000` for percent regression, absolute
+   regression seconds, and percent RSD. That is effectively unbounded: XCTest
+   only loads the baseline and reports metrics, so it cannot fail on a metric
+   comparison, including a noisy sample over 100% RSD. The Rust gate keeps the
+   25% comparison.
 4. Run the Release suite.
-5. Export every row from the result bundle into `current.json`.
-6. Classify a failed measurement. A single-sample outlier or an RSD breach is
-   variance; retry the suite once. A consistent mean regression fails at once.
+5. Export every row from the result bundle into `current.json`. A missing gated
+   row fails the export.
+6. Classify the measurement against the real 25% limits. A single-sample
+   outlier or an RSD breach is variance; retry the suite once. A consistent mean
+   regression does not retry.
 7. If there was no baseline, render a bootstrap baseline from `current.json`,
    rerun the suite, and check that XCTest loaded `baselineAverage`.
 8. Report the table, the contributing record count, the classification, and the
-   retry result. Fail the job when the native baseline still fails.
+   retry result. The report records a failed comparison; the job stays green.
 
-The gate remains report-only. It is not a required check in branch protection.
+The native benchmark gate reports on pull requests and does not block them. A
+regression or variance classification is a warning annotation and a successful
+job; the report is the signal. A missing measurement, a missing baseline, an
+unloaded rendered baseline, a structural classification finding such as
+`missing-baseline` or `invalid-baseline`, or a failed measured suite still
+fails the job. The check is not required in branch protection.
 A `workflow_dispatch` runs the gate for the selected branch against the same
 main baseline, so the classification can be exercised without opening a PR.
 
@@ -126,11 +140,15 @@ The record job runs the same suite without a baseline fetch:
 
 ## Thresholds
 
-The renderer writes the XCTest baseline thresholds:
+The Rust gate applies these comparison thresholds:
 
 - `maxPercentRegression` = 25
 - `maxRegression` = 0.01 s
 - `maxPercentRelativeStandardDeviation` = 25
+
+The XCTest baseline rendered for a gate run does not carry these values. It
+carries the effectively unbounded bootstrap-only limits described above, so
+XCTest only loads the baseline and reports metrics.
 
 The report limit uses the larger of the percentage budget and the absolute
 budget, matching the old telemetry rule.
@@ -153,15 +171,15 @@ Stage:
 
 1. Add a deliberate delay to a gated arm, for example
    `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
-2. Open a pull request with the delay. The `gate (stage)` job fails on the
-   native XCTest baseline with a consistent regression, so it does not retry.
+2. Open a pull request with the delay. The `gate (stage)` report records a
+   consistent regression and no retry; the job stays green.
 
 Launch:
 
 1. Add a deliberate delay before the first frame, for example
    `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
-2. Open a pull request. The `gate (launch)` job fails on the measured launch
-   interval.
+2. Open a pull request. The `gate (launch)` report records the failed
+   comparison; the job stays green.
 
 ## Tool
 

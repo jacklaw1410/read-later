@@ -4,8 +4,9 @@ name: benchmark
 # from R2 and runs the Release performance tests report-only. A main run
 # measures first, then publishes the next baseline for its suite.
 #
-# The PR jobs are regular checks but are not required in branch protection yet.
-# A red run reports a regression without blocking the merge.
+# The PR jobs are report-only: a performance comparison failure is a warning
+# annotation, not a failed check. A missing measurement or baseline still fails.
+# The report is the signal, and the job is not required in branch protection.
 
 on:
   pull_request:
@@ -33,11 +34,14 @@ env:
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
-  # The bootstrap rerun only proves that XCTest loads the rendered baseline.
-  # It runs on a cold DerivedData, so its thresholds must not enforce regression.
-  MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000"
-  MAX_REGRESSION_SECONDS_BOOTSTRAP: "1000"
-  MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "100"
+  # The rendered baseline exists only so XCTest loads a baseline and reports
+  # metrics. These limits are effectively unbounded, so XCTest cannot fail on a
+  # metric comparison: 1e9 percent regression, 1e9 seconds, and 1e9 percent
+  # relative standard deviation. The Rust gate owns the 25 percent comparison
+  # and variance classification. The bootstrap rerun uses the same limits.
+  MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000000000"
+  MAX_REGRESSION_SECONDS_BOOTSTRAP: "1000000000"
+  MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "1000000000"
 
 jobs:
   gate:
@@ -178,6 +182,9 @@ jobs:
               --out artifacts/benchmark/baseline.json
             present=true
             echo "::notice::comparing against $valid main record(s)"
+            if [ "$valid" -lt 3 ]; then
+              echo "::warning::using $valid main record(s) for the median; expected 3"
+            fi
           fi
           echo "present=$present" >> "$GITHUB_OUTPUT"
       - name: render the XCTest baseline
@@ -189,9 +196,33 @@ jobs:
             --manifest "$MANIFEST" \
             --project apps/apple/ReadLater.xcodeproj \
             --target "$TARGET" \
-            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
-            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
-            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION"
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+      - name: assert the rendered baseline is unbounded
+        if: steps.baseline.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r baseline; do
+            count=$((count + 1))
+            if ! plutil -convert json -o - "$baseline" | jq -e '
+              [.. | objects | select(has("maxPercentRegression"))]
+              | length > 0
+                and all(.[];
+                  .maxPercentRegression >= 1000000000 and
+                  .maxRegression >= 1000000000 and
+                  .maxPercentRelativeStandardDeviation >= 1000000000)
+            ' > /dev/null; then
+              echo "::error::the rendered baseline did not use the unbounded bootstrap limits: $baseline"
+              exit 1
+            fi
+          done < <(find apps/apple/ReadLater.xcodeproj/xcshareddata/xcbaselines \
+            -type f -name '*.plist' ! -name 'Info.plist')
+          if [ "$count" -eq 0 ]; then
+            echo "::error::the render produced no XCTest baseline plist"
+            exit 1
+          fi
       - name: run the measured suite
         id: gate
         continue-on-error: true
@@ -251,7 +282,7 @@ jobs:
             --out artifacts/benchmark/classification-1.json
           kind="$(jq -r '.kind' artifacts/benchmark/classification-1.json)"
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          if [ "${{ steps.gate.outcome }}" != "success" ] && [ "$kind" = "variance" ]; then
+          if [ "${{ steps.gate.outcome }}" = "success" ] && [ "$kind" = "variance" ]; then
             echo "retry=true" >> "$GITHUB_OUTPUT"
           fi
       - name: retry the measured suite
@@ -385,14 +416,21 @@ jobs:
           fi
           outcome=failed
           gate_outcome="${{ steps.gate.outcome }}"
+          classification=artifacts/benchmark/classification-1.json
           if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
             gate_outcome="${{ steps.retry-gate.outcome }}"
+            classification=artifacts/benchmark/classification-2.json
           fi
           if [ "$gate_outcome" = "success" ] &&
-             [ "${{ steps.check.outcome }}" = "success" ] &&
-             { [ "${{ steps.baseline.outputs.present }}" = "true" ] ||
-               [ "${{ steps.bootstrap.outcome }}" = "success" ]; }; then
-            outcome=passed
+             [ "${{ steps.check.outcome }}" = "success" ]; then
+            if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+              if [ -f "$classification" ] &&
+                 [ "$(jq -r '.kind // empty' "$classification")" = "pass" ]; then
+                outcome=passed
+              fi
+            elif [ "${{ steps.bootstrap.outcome }}" = "success" ]; then
+              outcome=passed
+            fi
           fi
           args=(--current artifacts/benchmark/current.json --outcome "$outcome" --markdown artifacts/benchmark/report.md)
           if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
@@ -414,17 +452,6 @@ jobs:
             echo "::error::the performance test produced no measurement"
             exit 1
           fi
-          gate_outcome="${{ steps.gate.outcome }}"
-          kind="${{ steps.classify.outputs.kind }}"
-          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
-            gate_outcome="${{ steps.retry-gate.outcome }}"
-            kind="${{ steps.retry-classify.outputs.kind }}"
-          fi
-          if [ "${{ steps.baseline.outputs.present }}" = "true" ] &&
-             [ "$gate_outcome" != "success" ]; then
-            echo "::error::the native $SUITE benchmark gate failed ($kind)"
-            exit 1
-          fi
           if [ "${{ steps.check.outcome }}" != "success" ]; then
             echo "::error::the rendered baseline was not loaded"
             exit 1
@@ -433,6 +460,54 @@ jobs:
              [ "${{ steps.bootstrap.outcome }}" != "success" ]; then
             echo "::error::the bootstrap baseline round-trip failed"
             exit 1
+          fi
+          gate_outcome="${{ steps.gate.outcome }}"
+          classification=artifacts/benchmark/classification-1.json
+          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+            gate_outcome="${{ steps.retry-gate.outcome }}"
+            classification=artifacts/benchmark/classification-2.json
+          fi
+          if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+            if [ ! -f "$classification" ]; then
+              echo "::error::the performance comparison produced no classification"
+              exit 1
+            fi
+            kind="$(jq -r '.kind // empty' "$classification" 2>/dev/null || true)"
+            case "$kind" in
+              pass|regression|variance|inconclusive) ;;
+              *)
+                echo "::error::the performance comparison has an unexpected classification '$kind'"
+                exit 1
+                ;;
+            esac
+            # The rendered baseline is permissive, so a failed measured suite is
+            # a real test or infrastructure failure. Only these finding kinds
+            # describe the 25 percent comparison; anything else is structural.
+            structural="$(jq -r '
+              [.findings[]?.kind
+                | select(. != "mean-regression")
+                | select(. != "single-sample-outlier")
+                | select(. != "rsd")]
+              | unique | join(",")
+            ' "$classification" 2>/dev/null || true)"
+            if [ -n "$structural" ]; then
+              echo "::error::the performance comparison has a structural finding: $structural"
+              exit 1
+            fi
+            if [ "$gate_outcome" != "success" ]; then
+              echo "::error::the measured suite failed; the native gate cannot report on a failed measurement"
+              exit 1
+            fi
+            case "$kind" in
+              regression|variance)
+                echo "::warning::the native $SUITE benchmark gate failed ($kind); the gate is report-only"
+                ;;
+              pass) ;;
+              *)
+                echo "::error::the performance comparison has unexpected classification '$kind'"
+                exit 1
+                ;;
+            esac
           fi
       - uses: actions/upload-artifact@v7
         if: always()

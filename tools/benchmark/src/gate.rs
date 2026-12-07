@@ -280,7 +280,7 @@ fn sample_standard_deviation(values: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, aggregate, classify, median};
+    use super::{Classification, Kind, aggregate, classify, median};
     use crate::model::{
         Destination, LocalComputer, Record, Row, Runner, Samples, TargetDevice, Threshold,
     };
@@ -415,6 +415,67 @@ mod tests {
                 .iter()
                 .any(|finding| finding.kind == "mean-regression")
         );
+    }
+
+    // Mirrors the enforce step: only these finding kinds describe the 25
+    // percent comparison. Any other kind is a structural failure.
+    fn enforce_warns(classification: &Classification) -> bool {
+        let comparison = ["mean-regression", "single-sample-outlier", "rsd"];
+        let structural = classification
+            .findings
+            .iter()
+            .any(|finding| !comparison.contains(&finding.kind.as_str()));
+        !structural && matches!(classification.kind, Kind::Regression | Kind::Variance)
+    }
+
+    #[test]
+    fn a_missing_baseline_is_a_structural_failure_not_a_warning() {
+        let baseline = {
+            let mut record = record(&[0.100]);
+            record.rows.clear();
+            record
+        };
+        let current = record(&[0.200, 0.200, 0.200, 0.200]);
+
+        let classification = classify(&current, &baseline);
+
+        assert_eq!(classification.kind, Kind::Regression);
+        assert!(
+            classification
+                .findings
+                .iter()
+                .any(|finding| finding.kind == "missing-baseline")
+        );
+        assert!(!enforce_warns(&classification));
+    }
+
+    #[test]
+    fn an_invalid_baseline_is_a_structural_failure_not_a_warning() {
+        let baseline = record(&[0.0]);
+        let current = record(&[0.200, 0.200, 0.200, 0.200]);
+
+        let classification = classify(&current, &baseline);
+
+        assert_eq!(classification.kind, Kind::Regression);
+        assert!(
+            classification
+                .findings
+                .iter()
+                .any(|finding| finding.kind == "invalid-baseline")
+        );
+        assert!(!enforce_warns(&classification));
+    }
+
+    #[test]
+    fn classifies_a_record_without_gated_rows_as_inconclusive() {
+        let baseline = record(&[0.100]);
+        let mut current = record(&[0.100]);
+        current.rows.clear();
+
+        let classification = classify(&current, &baseline);
+
+        assert_eq!(classification.kind, Kind::Inconclusive);
+        assert!(!classification.retry);
     }
 
     #[test]
