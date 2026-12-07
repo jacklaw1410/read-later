@@ -17,7 +17,11 @@ report-only while the XCTest gate is rolled out.
 - Tests: `StagePerformanceTests`.
 - Corpus: `027-hn`, `095-sciencedaily`, `004-averages`, `005-great-work`, all
   from `fixtures/pages/` and bundled as test resources.
-- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations.
+- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations for most
+  arms. `invariant`, `sha256`, and `save` use 100, `library` uses 50, and
+  `record` uses 200. Those arms also run one untimed warmup pass over the
+  selected fixtures, so a sub-millisecond operation is not judged by scheduler
+  or cache noise in the first sample.
 
 Every gated arm (`extract`, `plan`, `invariant`, `sha256`, `save`, `seed`,
 `library`, `record`) has one aggregate test over the four fixtures and one test
