@@ -17,7 +17,11 @@ report-only while the XCTest gate is rolled out.
 - Tests: `StagePerformanceTests`.
 - Corpus: `027-hn`, `095-sciencedaily`, `004-averages`, `005-great-work`, all
   from `fixtures/pages/` and bundled as test resources.
-- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations.
+- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations for most
+  arms. `invariant`, `sha256`, and `save` use 100, `library` uses 50, and
+  `record` uses 200. Those arms also run one untimed warmup pass over the
+  selected fixtures, so a sub-millisecond operation is not judged by scheduler
+  or cache noise in the first sample.
 
 Every gated arm (`extract`, `plan`, `invariant`, `sha256`, `save`, `seed`,
 `library`, `record`) has one aggregate test over the four fixtures and one test
@@ -65,15 +69,26 @@ All writes use the existing public `read-later-dev` bucket under
 `benchmarks/native/v2/` records are legacy Xcode 16.4 and are not compared
 across toolchains.
 
-- `stage/latest.json` — current stage baseline. Last write.
+- `stage/latest.json` — current stage record. Last write.
+- `stage/history.json` — the last three stage record shas, newest first.
 - `stage/records/main/<sha>.json` — immutable stage records.
-- `launch/latest.json` — current launch baseline. Last write.
+- `launch/latest.json` — current launch record. Last write.
+- `launch/history.json` — the last three launch record shas, newest first.
 - `launch/records/main/<sha>.json` — immutable launch records.
 
 A missing pointer is a normal first run. The job measures, renders a bootstrap
 baseline from that measurement, reruns the suite to prove the round-trip, and
-publishes nothing on a pull request. A main run writes the record and then the
-pointer.
+publishes nothing on a pull request. A main run writes the immutable record,
+prepends its sha to the history, and writes the pointer last.
+
+The gate fetches `history.json` and aggregates the recorded means into a median
+per test. When the history is absent, it asks the Actions API for the last three
+successful `main` benchmark runs and falls back to `latest.json` if that fails.
+It ignores a history entry that is missing or unreadable, so a record written
+before this change still works. A skip can leave fewer than three contributors;
+the report states the actual count used and the baseline step emits a warning.
+The aggregate keeps the record schema; the optional `baseline_records` field
+states how many main records contributed.
 
 The record keeps the runner image, Xcode version, architecture, destination and
 the measured configuration. The baseline is rendered for that destination UUID
@@ -83,13 +98,35 @@ under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
 
 `benchmark` runs one matrix job per suite, both report-only in branch protection:
 
-1. Pull `<suite>/latest.json` from R2.
-2. Render it as an XCTest baseline for the pinned destination.
-3. Run the Release suite.
-4. Export every row from the result bundle into `current.json`.
-5. If there was no baseline, render a bootstrap baseline from `current.json`,
+1. Pull `<suite>/history.json` and up to three `records/main/<sha>.json` from R2.
+   When the history is absent, discover the last three successful main runs
+   through the Actions API. Fall back to `<suite>/latest.json` when that fails.
+2. Aggregate the records into a median baseline per test.
+3. Render it as an XCTest baseline for the pinned destination. The rendered
+   limits are explicitly `1000000000` for percent regression, absolute
+   regression seconds, and percent RSD. That is effectively unbounded: XCTest
+   only loads the baseline and reports metrics, so it cannot fail on a metric
+   comparison, including a noisy sample over 100% RSD. The Rust gate keeps the
+   25% comparison.
+4. Run the Release suite.
+5. Export every row from the result bundle into `current.json`. A missing gated
+   row fails the export.
+6. Classify the measurement against the real 25% limits. A single-sample
+   outlier or an RSD breach is variance; retry the suite once. A consistent mean
+   regression does not retry.
+7. If there was no baseline, render a bootstrap baseline from `current.json`,
    rerun the suite, and check that XCTest loaded `baselineAverage`.
-6. Report the table and fail the job when the native baseline fails.
+8. Report the table, the contributing record count, the classification, and the
+   retry result. The report records a failed comparison; the job stays green.
+
+The native benchmark gate reports on pull requests and does not block them. A
+regression or variance classification is a warning annotation and a successful
+job; the report is the signal. A missing measurement, a missing baseline, an
+unloaded rendered baseline, a structural classification finding such as
+`missing-baseline` or `invalid-baseline`, or a failed measured suite still
+fails the job. The check is not required in branch protection.
+A `workflow_dispatch` runs the gate for the selected branch against the same
+main baseline, so the classification can be exercised without opening a PR.
 
 ## Main
 
@@ -98,18 +135,35 @@ The record job runs the same suite without a baseline fetch:
 1. Measure the suite.
 2. Export the full record, including reference rows.
 3. Publish `records/main/<sha>.json` as immutable.
-4. Publish `latest.json` last.
+4. Publish `history.json` with the new sha first and at most three shas total.
+5. Publish `latest.json` last.
 
 ## Thresholds
 
-The renderer writes the XCTest baseline thresholds:
+The Rust gate applies these comparison thresholds:
 
 - `maxPercentRegression` = 25
 - `maxRegression` = 0.01 s
 - `maxPercentRelativeStandardDeviation` = 25
 
+The XCTest baseline rendered for a gate run does not carry these values. It
+carries the effectively unbounded bootstrap-only limits described above, so
+XCTest only loads the baseline and reports metrics.
+
 The report limit uses the larger of the percentage budget and the absolute
 budget, matching the old telemetry rule.
+
+The limits do not move for the aggregate baseline; only the baseline value
+changes. The gate compares the current mean against the median of the last three
+main records. After a failed XCTest measurement, `benchmark classify` reports
+one of:
+
+- **consistent regression** — the mean is over the limit and more than one
+  sample is over it; fail without a retry.
+- **variance** — the mean is over the limit from one sample only, or the
+  relative standard deviation is over 25%; retry the suite once.
+- **pass** — no gated row exceeds either limit.
+- **inconclusive** — no gated row was available to classify.
 
 ## Prove the gate
 
@@ -117,15 +171,15 @@ Stage:
 
 1. Add a deliberate delay to a gated arm, for example
    `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
-2. Open a pull request with the delay. The `gate (stage)` job fails on the
-   native XCTest baseline.
+2. Open a pull request with the delay. The `gate (stage)` report records a
+   consistent regression and no retry; the job stays green.
 
 Launch:
 
 1. Add a deliberate delay before the first frame, for example
    `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
-2. Open a pull request. The `gate (launch)` job fails on the measured launch
-   interval.
+2. Open a pull request. The `gate (launch)` report records the failed
+   comparison; the job stays green.
 
 ## Tool
 
@@ -139,7 +193,9 @@ benchmark export --metrics <json> --manifest <json> --runner-image <id> \
 benchmark render --record <json> --manifest <json> \
   --project apps/apple/ReadLater.xcodeproj --target <name>
 benchmark report --current <json> [--baseline <json>] --outcome <value> \
-  --markdown <file>
+  [--classification <json>] [--retry-classification <json>] --markdown <file>
+benchmark aggregate --records <a.json,b.json,c.json> --out <json>
+benchmark classify --current <json> --baseline <json> --out <json>
 benchmark generate --manifest <json> --out <swift> [--check]
 ```
 
