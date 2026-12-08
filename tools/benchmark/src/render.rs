@@ -256,6 +256,8 @@ mod tests {
             head_sha: Some("0123456789abcdef".to_string()),
             run_id: None,
             recorded_at: None,
+            regime_version: None,
+            key: None,
             threshold: None,
             baseline_records: None,
         }
@@ -263,8 +265,10 @@ mod tests {
 
     fn manifest() -> Manifest {
         Manifest {
+            schema: 1,
             suite: "stage".to_string(),
             configuration: "release".to_string(),
+            harness: Default::default(),
             rows: vec![ManifestRow {
                 test: "StagePerformanceTests/testAggregateExtract()".to_string(),
                 metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),

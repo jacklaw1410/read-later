@@ -70,25 +70,32 @@ All writes use the existing public `read-later-dev` bucket under
 across toolchains.
 
 - `stage/latest.json` — current stage record. Last write.
-- `stage/history.json` — the last three stage record shas, newest first.
-- `stage/records/main/<sha>.json` — immutable stage records.
+- `stage/history.json` — run-keyed entries, newest first, each with its record
+  key, head SHA, run ID, recording time and regime version.
+- `stage/records/main/<sha>-<run_id>.json` — immutable stage records, one per
+  `main` run.
 - `launch/latest.json` — current launch record. Last write.
-- `launch/history.json` — the last three launch record shas, newest first.
-- `launch/records/main/<sha>.json` — immutable launch records.
+- `launch/history.json` — run-keyed entries, newest first.
+- `launch/records/main/<sha>-<run_id>.json` — immutable launch records, one per
+  `main` run.
+
+A record keeps the head SHA, run ID, recording time and `regime_version`.
+`regime_version` hashes the harness schema, center statistic, iteration counts,
+warmup policy, manifest schema, Xcode version, runner image and destination
+architecture. Application or package code is not an input, so an ordinary change
+keeps the version. The harness declares those inputs in its manifest's `harness`
+block.
 
 A missing pointer is a normal first run. The job measures, renders a bootstrap
 baseline from that measurement, reruns the suite to prove the round-trip, and
-publishes nothing on a pull request. A main run writes the immutable record,
-prepends its sha to the history, and writes the pointer last.
+publishes nothing on a pull request. A main run writes one immutable record per
+run, prepends its key to the history, and writes the pointer last.
 
 The gate fetches `history.json` and aggregates the recorded means into a median
-per test. When the history is absent, it asks the Actions API for the last three
-successful `main` benchmark runs and falls back to `latest.json` if that fails.
-It ignores a history entry that is missing or unreadable, so a record written
-before this change still works. A skip can leave fewer than three contributors;
-the report states the actual count used and the baseline step emits a warning.
-The aggregate keeps the record schema; the optional `baseline_records` field
-states how many main records contributed.
+per test. When the history is absent, it falls back to `latest.json`. A history
+entry that names a missing or unreadable record is an error, not a skip. The
+aggregate keeps the record schema; the optional `baseline_records` field states
+how many main records contributed.
 
 The record keeps the runner image, Xcode version, architecture, destination and
 the measured configuration. The baseline is rendered for that destination UUID
@@ -98,9 +105,8 @@ under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
 
 `benchmark` runs one matrix job per suite, both report-only in branch protection:
 
-1. Pull `<suite>/history.json` and up to three `records/main/<sha>.json` from R2.
-   When the history is absent, discover the last three successful main runs
-   through the Actions API. Fall back to `<suite>/latest.json` when that fails.
+1. Pull `<suite>/history.json` and up to three run-keyed records from R2. When
+   the history is absent, fall back to `<suite>/latest.json`.
 2. Aggregate the records into a median baseline per test.
 3. Render it as an XCTest baseline for the pinned destination. The rendered
    limits are explicitly `1000000000` for percent regression, absolute
@@ -133,9 +139,9 @@ main baseline, so the classification can be exercised without opening a PR.
 The record job runs the same suite without a baseline fetch:
 
 1. Measure the suite.
-2. Export the full record, including reference rows.
-3. Publish `records/main/<sha>.json` as immutable.
-4. Publish `history.json` with the new sha first and at most three shas total.
+2. Export the full record, including reference rows, its run key and its regime.
+3. Publish `records/main/<sha>-<run_id>.json` as immutable.
+4. Publish `history.json` with the new entry first.
 5. Publish `latest.json` last.
 
 ## Thresholds
@@ -196,6 +202,8 @@ benchmark report --current <json> [--baseline <json>] --outcome <value> \
   [--classification <json>] [--retry-classification <json>] --markdown <file>
 benchmark aggregate --records <a.json,b.json,c.json> --out <json>
 benchmark classify --current <json> --baseline <json> --out <json>
+benchmark history --record <json> [--history <json>] [--latest <json>] \
+  --out <json>
 benchmark generate --manifest <json> --out <swift> [--check]
 ```
 

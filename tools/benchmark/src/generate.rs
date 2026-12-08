@@ -125,8 +125,10 @@ mod tests {
 
     fn manifest(rows: Vec<ManifestRow>) -> Manifest {
         Manifest {
+            schema: 1,
             suite: "stage".to_string(),
             configuration: "release".to_string(),
+            harness: Default::default(),
             rows,
         }
     }

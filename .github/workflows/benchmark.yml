@@ -87,8 +87,6 @@ jobs:
         id: setup
       - name: pull the main baseline from R2
         id: baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/benchmark
@@ -102,7 +100,11 @@ jobs:
           case "$code" in
             200)
               saw_reference=true
-              jq -r '.records[]? // empty' "$history" 2>/dev/null \
+              if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
+                echo "::error::malformed baseline history"
+                exit 1
+              fi
+              jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
                 | head -n 3 > "$record_list"
               ;;
             404) ;;
@@ -111,18 +113,6 @@ jobs:
               exit 1
               ;;
           esac
-          if [ ! -s "$record_list" ]; then
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/benchmark.yml/runs?branch=main&status=success&per_page=10" \
-              2>/dev/null \
-              | jq -r '.workflow_runs[]?.head_sha' 2>/dev/null \
-              | awk '!seen[$0]++' \
-              | head -n 3 > "$record_list" || true
-            if [ -s "$record_list" ]; then
-              saw_reference=true
-            fi
-          fi
           latest=artifacts/benchmark/latest.json
           latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
             "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
@@ -135,28 +125,26 @@ jobs:
               ;;
           esac
           if [ ! -s "$record_list" ] && [ "$latest_code" = "200" ]; then
-            jq -r '.head_sha // empty' "$latest" 2>/dev/null > "$record_list"
+            jq -r '.key // empty' "$latest" > "$record_list"
           fi
           baselines=""
           count=0
           valid=0
-          while IFS= read -r sha; do
-            [ -n "$sha" ] || continue
+          while IFS= read -r key; do
+            [ -n "$key" ] || continue
             count=$((count + 1))
             target="artifacts/benchmark/main-$count.json"
             code="$(curl -sSL -o "$target" -w '%{http_code}' \
-              "$PUBLIC/$PREFIX/$SUITE/records/main/$sha.json" || true)"
+              "$PUBLIC/$PREFIX/$SUITE/$key" || true)"
             if [ "$code" != "200" ]; then
-              echo "::warning::cannot read main record $sha: HTTP $code"
-              rm -f "$target"
-              continue
+              echo "::error::cannot read main record $key: HTTP $code"
+              exit 1
             fi
             if ! jq -e --arg suite "$SUITE" \
               '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
               "$target" >/dev/null; then
-              echo "::warning::ignoring malformed main record $sha"
-              rm -f "$target"
-              continue
+              echo "::error::malformed main record $key"
+              exit 1
             fi
             baselines="${baselines:+$baselines,}$target"
             valid=$((valid + 1))
@@ -167,6 +155,9 @@ jobs:
               "$latest" >/dev/null; then
               baselines="$latest"
               valid=1
+            else
+              echo "::error::malformed baseline pointer"
+              exit 1
             fi
           fi
           if [ -z "$baselines" ]; then
@@ -613,12 +604,21 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          key="$PREFIX/$SUITE/records/main/$HEAD_SHA.json"
+          key="$(jq -r '.key // empty' artifacts/benchmark/record.json)"
+          if [ -z "$key" ]; then
+            echo "::error::the record has no key"
+            exit 1
+          fi
+          key="$PREFIX/$SUITE/$key"
           code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
           case "$code" in
             200)
-              # A rerun of the same commit must not rewrite its record.
+              # A rerun of one workflow run reuses that run's immutable record.
               curl -fsSL "$PUBLIC/$key" -o artifacts/benchmark/record.json
+              if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$SUITE/"}" ]; then
+                echo "::error::$key holds a different record key"
+                exit 1
+              fi
               echo "record already present at $key"
               ;;
             404)
@@ -640,26 +640,34 @@ jobs:
         run: |
           set -euo pipefail
           history=artifacts/benchmark/history.json
-          old='[]'
+          next=artifacts/benchmark/history.next.json
+          rm -f "$history" "$next"
           code="$(curl -sSL -o "$history" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
-          if [ "$code" = "200" ]; then
-            old="$(jq -c '.records // []' "$history")"
-          elif [ "$code" = "404" ]; then
-            latest=artifacts/benchmark/latest.json
-            latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
-            if [ "$latest_code" = "200" ]; then
-              old="$(jq -c '[.head_sha // empty | select(length > 0)]' "$latest")"
-            elif [ "$latest_code" != "404" ]; then
+          history_args=(--record artifacts/benchmark/record.json --out "$next")
+          case "$code" in
+            200)
+              history_args+=(--history "$history")
+              ;;
+            404)
+              rm -f "$history"
+              ;;
+            *)
+              echo "::error::cannot read the history: HTTP $code"
+              exit 1
+              ;;
+          esac
+          latest=artifacts/benchmark/latest.json
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          case "$latest_code" in
+            200) history_args+=(--latest "$latest") ;;
+            404) ;;
+            *)
               echo "::error::cannot read the pointer: HTTP $latest_code"
               exit 1
-            fi
-          else
-            echo "::error::cannot read the history: HTTP $code"
-            exit 1
-          fi
-          jq -cn --arg suite "$SUITE" --arg current "$HEAD_SHA" --argjson old "$old" \
-            '{schema: 1, suite: $suite, records: (([$current] + $old) | reduce .[] as $sha ([]; if index($sha) then . else . + [$sha] end) | .[0:3])}' \
-            > "$history"
+              ;;
+          esac
+          tools/benchmark/target/debug/benchmark history "${history_args[@]}"
+          mv "$next" "$history"
           npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/history.json" \
             --file "$history" \
             --content-type application/json \

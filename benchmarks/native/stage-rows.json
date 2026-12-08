@@ -1,6 +1,20 @@
 {
+  "schema": 1,
   "suite": "stage",
   "configuration": "release",
+  "harness": {
+    "schema": "stage-performance-harness/1",
+    "statistic": "median-of-means",
+    "iterations": {
+      "default": 20,
+      "record": 200,
+      "invariant": 100,
+      "sha256": 100,
+      "save": 100,
+      "library": 50
+    },
+    "warmup": "untimed-pass-for:invariant,sha256,save,library,record"
+  },
   "rows": [
     {
       "test": "StagePerformanceTests/testAggregateExtract()",
