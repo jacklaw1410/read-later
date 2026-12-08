@@ -104,6 +104,11 @@ jobs:
                 echo "::error::malformed baseline history"
                 exit 1
               fi
+              if ! jq -e '([.records[]? | select(type == "object") | select(((.key | type) != "string") or ((.key // "") == ""))] | length) == 0' \
+                "$history" >/dev/null; then
+                echo "::error::baseline history entry has no key"
+                exit 1
+              fi
               jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
                 | head -n 3 > "$record_list"
               ;;

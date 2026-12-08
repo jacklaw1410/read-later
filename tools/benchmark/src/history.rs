@@ -52,24 +52,43 @@ impl History {
             .get("suite")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(suite);
+        let schema = match value.get("schema") {
+            Some(schema) => schema
+                .as_u64()
+                .ok_or_else(|| "malformed history: schema is not a number".to_string())?,
+            None => 1,
+        };
 
-        let mut entries = Vec::with_capacity(records.len());
-        for entry in records {
-            if let Some(head_sha) = entry.as_str() {
-                entries.push(HistoryEntry {
-                    key: legacy_record_key(head_sha),
-                    head_sha: head_sha.to_string(),
-                    run_id: None,
-                    recorded_at: None,
-                    regime_version: None,
-                });
-            } else {
-                entries.push(
+        let entries = match schema {
+            1 => records
+                .iter()
+                .map(|entry| {
+                    let head_sha = entry.as_str().ok_or_else(|| {
+                        "malformed history: schema 1 entry is not a SHA".to_string()
+                    })?;
+                    Ok(HistoryEntry {
+                        key: legacy_record_key(head_sha),
+                        head_sha: head_sha.to_string(),
+                        run_id: None,
+                        recorded_at: None,
+                        regime_version: None,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            2 => records
+                .iter()
+                .map(|entry| {
+                    if !entry.is_object() {
+                        return Err(
+                            "malformed history: schema 2 entry is not an object".to_string()
+                        );
+                    }
                     serde_json::from_value(entry.clone())
-                        .map_err(|error| format!("malformed history entry: {error}"))?,
-                );
-            }
-        }
+                        .map_err(|error| format!("malformed history entry: {error}"))
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            other => return Err(format!("unsupported history schema {other}")),
+        };
 
         let mut history = Self {
             schema: HISTORY_SCHEMA,
@@ -238,6 +257,24 @@ mod tests {
         assert!(History::parse("not json", "stage").is_err());
         assert!(History::parse(r#"{"suite":"stage"}"#, "stage").is_err());
         assert!(History::parse(r#"{"records":[null]}"#, "stage").is_err());
+    }
+
+    #[test]
+    fn an_unsupported_history_schema_is_an_error() {
+        assert_eq!(
+            History::parse(r#"{"schema":3,"suite":"stage","records":[]}"#, "stage"),
+            Err("unsupported history schema 3".to_string())
+        );
+        assert_eq!(
+            History::parse(r#"{"schema":"2","suite":"stage","records":[]}"#, "stage"),
+            Err("malformed history: schema is not a number".to_string())
+        );
+    }
+
+    #[test]
+    fn each_schema_rejects_the_other_entry_shape() {
+        assert!(History::parse(r#"{"schema":1,"records":[{}]}"#, "stage").is_err());
+        assert!(History::parse(r#"{"schema":2,"records":["0123456789abcdef"]}"#, "stage").is_err());
     }
 
     #[test]
