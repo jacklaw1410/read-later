@@ -51,6 +51,36 @@ app to reach the foreground and present a window, then terminates it. It does
 not use the Debug launch exit hook. The baseline record states
 `"configuration": "release"`.
 
+### Interaction
+
+- Target: `ReadLaterInteractionPerformanceTests` in `apps/apple`.
+- Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
+- Test: `InteractionPerformanceTests/testDeveloperInteractionDriverCompletes`.
+- Fixture: `fixtures/bench/interaction.txt`, passed as base64 at launch.
+- Driver: play, pause, scrub, lookup hit, lookup miss and card close, with
+  configurable warm-up and measured iterations.
+- Metric: none gated yet. The run records telemetry intent rows so later
+  tickets can attach signpost metrics.
+
+The runner launches the Developer app with `--debug.` arguments. The app seeds
+the fixture into the resume store, opens the newest saved place, selects the
+scripted voice and pace, and runs after `reader.entered`. The runner passes
+`--debug.storeDir` so the fixture never lands in the user's store; a Developer
+launch without it uses the app's normal store. A normal launch passes none of
+these arguments, so it keeps the system voice and its own store. The lookup hit
+uses the bundled demo pack and the miss uses a non-word, so neither needs the
+network.
+
+`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts, and
+default to three warm-ups and twenty measured iterations. Every intent writes a
+`benchmark.interaction` row with its iteration, warm-up mark, voice, pace,
+outcome and the state each wait observed. The run closes with one
+`benchmark.done` row carrying the warm-up and measured counts.
+
+The test proves the fixture plan, scripted voice, pace, warm-up count, sample
+count, telemetry directory, and store directory. Stage and launch stay on
+Production Release.
+
 ## Manifests
 
 The test identity, arm and fixture mapping lives in a reviewed manifest, not in
@@ -124,7 +154,9 @@ update it.
 
 ## Pull request
 
-`benchmark` runs one matrix job per suite, both report-only in branch protection:
+`benchmark` runs the stage and launch suites, both report-only in branch
+protection. A separate `interaction (smoke)` job runs the Developer interaction
+suite on pull requests without comparing a baseline or gating a metric.
 
 1. Pull `<suite>/history.json` and up to three run-keyed records from R2. When
    the history is absent, fall back to `<suite>/latest.json`.
@@ -248,6 +280,11 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `apps/apple/PerformanceTests/StagePerformanceHarness.swift`
 - `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift`
 - `apps/apple/LaunchPerformanceTests/LaunchPerformanceTests.swift`
+- `apps/apple/InteractionPerformanceTests/InteractionPerformanceTests.swift`
+- `apps/apple/Sources/App/LaunchOptions.swift`
+- `apps/apple/Sources/App/DebugLaunch.swift`
+- `apps/apple/Sources/App/DebugBenchmark.swift`
+- `fixtures/bench/interaction.txt`
 - `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the

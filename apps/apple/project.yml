@@ -10,8 +10,9 @@ options:
 configs:
   Debug: debug
   Release: release
-  # Release-optimized build for the `--debug.` launch surface. No CI job uses
-  # it yet; stage and launch performance gates stay on Production Release.
+  # Release-optimized build for the `--debug.` launch surface. The interaction
+  # benchmark uses it; stage and launch performance gates stay on Production
+  # Release.
   Developer: release
   # Phone builds need signing on, and Xcode does not apply a command-line
   # CODE_SIGNING_ALLOWED to a target that sets it. One config is simpler.
@@ -149,6 +150,28 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
+  # Developer interaction benchmark. The app seeds the fixture, runs the
+  # scripted voice and waits for each state; the UI-test target launches that
+  # run and checks the recorded intents. No XCTest metric is attached yet.
+  ReadLaterInteractionPerformanceTests:
+    type: bundle.ui-testing
+    supportedDestinations: [macOS]
+    bundleId: app.readlater.reader.interactionperftests
+    sources:
+      - path: InteractionPerformanceTests
+    dependencies:
+      - target: ReadLater
+      - package: ReadLaterCore
+      - package: ReadLaterUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.interactionperftests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ReadLater
+        CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
+        CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
+        CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+
   # One UI-test bundle for both destinations. The journeys are grouped by
   # user-facing feature; the platform differences live in Support/.
   ReadLaterE2ETests:
@@ -204,3 +227,14 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterLaunchPerformanceTests
+
+  ReadLater-InteractionPerformance:
+    build:
+      targets:
+        ReadLater: all
+        ReadLaterInteractionPerformanceTests: [test]
+    test:
+      config: Developer
+      gatherCoverageData: false
+      targets:
+        - ReadLaterInteractionPerformanceTests

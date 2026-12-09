@@ -512,6 +512,42 @@ jobs:
           path: artifacts/benchmark
           if-no-files-found: ignore
 
+  interaction:
+    name: interaction (smoke)
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DESTINATION: platform=macOS,arch=arm64
+      RESULT: ReadLaterInteractionPerformance.xcresult
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build the pull-request head, not GitHub's merge commit, so the
+          # measured binary is the one under review.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/benchmark-setup
+        id: setup
+      - name: run the interaction suite
+        run: |
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-InteractionPerformance \
+            -destination "$DESTINATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-interaction
+          path: artifacts/benchmark
+          if-no-files-found: ignore
+
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
