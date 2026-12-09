@@ -237,6 +237,22 @@ jobs:
             MACOSX_DEPLOYMENT_TARGET=14.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: prove the Production Release has no snapshot surface
+        if: matrix.suite == 'launch'
+        run: |
+          set -euo pipefail
+          BIN="apps/apple/build/benchmark/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
+          if [ ! -f "$BIN" ]; then
+            echo "::error::no Production Release app at $BIN"
+            exit 1
+          fi
+          for token in '--debug.snapshot' '[snapshot]' 'SnapshotHarness'; do
+            if strings -a "$BIN" | grep -Fq -- "$token"; then
+              echo "::error::the Production Release binary still holds $token"
+              exit 1
+            fi
+          done
+          echo "Production Release macOS binary holds no snapshot marker or harness symbol."
       - name: export the measurement
         id: export
         if: always()

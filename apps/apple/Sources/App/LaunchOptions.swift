@@ -27,6 +27,7 @@ import ReadLaterUI
 ///     --debug.autoplay=3000
 ///     --debug.telemetryDir=/tmp/telemetry
 ///     --debug.storeDir=/tmp/store
+///     --debug.snapshot=/tmp/snapshots
 ///     --debug.interactions=23
 ///     --debug.warmups=3
 ///     --debug.benchmarkExit=firstFrame
@@ -95,6 +96,10 @@ struct LaunchOptions: Equatable, Sendable {
     /// Telemetry output directory for benchmark runs. Nil = the stock
     /// Application Support directory. Debug and Developer only.
     private(set) var telemetryDirectory: String?
+
+    /// Output directory for the snapshot harness. Nil runs no harness.
+    private(set) var snapshotDirectory: String?
+
     /// Store directory for benchmark runs. Nil = the stock Application
     /// Support directory. Debug and Developer only.
     private(set) var storeDirectory: String?
@@ -237,6 +242,14 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["snapshot"] {
+            if raw.isEmpty {
+                warnings.append("ignored snapshot: the value is empty")
+            } else {
+                snapshotDirectory = raw
+            }
+        }
+
         if let raw = values["benchmarkExit"] {
             if let parsed = BenchmarkExit(rawValue: raw) {
                 benchmarkExit = parsed
@@ -266,7 +279,7 @@ struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "interactions", "warmups", "telemetryDir", "storeDir", "benchmarkExit",
+        "interactions", "warmups", "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
     ]
 
     private static func pace(from raw: String?) -> Int? {

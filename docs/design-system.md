@@ -88,9 +88,9 @@ Change a value:
 4. Build the app. Take snapshots. Compare them.
 
 Compare snapshots with `apps/apple/Sources/App/SnapshotHarness.swift`:
-`ReadLater.app/Contents/MacOS/ReadLater --snapshot <dir>`. The harness pins the
-window to 430 × 760, so two runs produce the same pixels. A token change that
-only moves values shows as identical captures.
+`ReadLater.app/Contents/MacOS/ReadLater --debug.snapshot=<dir>` in a Developer
+build. The harness pins the window to 430 × 760, so two runs produce the same
+pixels. A token change that only moves values shows as identical captures.
 
 Add a semantic role:
 
