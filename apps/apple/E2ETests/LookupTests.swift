@@ -73,19 +73,20 @@ final class LookupTests: XCTestCase {
             return .unexpected
         }
 
+        /// The card's scrim owns the dismiss gesture on both platforms; its
+        /// buttons are not exposed as `Button` on macOS.
         func dismissCard() {
             guard eitherCard.exists else { return }
-            let close: XCUIElement
-            if missCard.exists {
-                close = app.buttons[AccessibilityID.missClose]
-            } else {
-                close = app.buttons.matching(NSPredicate(format: "label == %@", "Close")).firstMatch
-            }
-            XCTAssertTrue(close.waitForExistence(timeout: Waits.state), "the open card has no Close control")
-            JourneySteps.tap(app, close)
+            JourneySteps.front(app)
+            let scrim = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+            #if os(macOS)
+            scrim.click()
+            #else
+            scrim.tap()
+            #endif
             XCTAssertTrue(
                 eitherCard.waitForNonExistence(timeout: Waits.state),
-                "the card stayed open after Close, so the next tap would land on its scrim"
+                "the card stayed open after the scrim tap, so the next tap would land on its scrim"
             )
         }
 
