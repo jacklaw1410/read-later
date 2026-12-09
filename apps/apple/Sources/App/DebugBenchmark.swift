@@ -82,6 +82,7 @@ enum DebugBenchmark {
                 "iteration": String(index),
                 "warmup": warmup ? "1" : "0",
                 "voice": voice,
+                "pace": voicePace,
             ]
 
             // Capture the mark before the tap: a stale window from the previous
@@ -205,6 +206,8 @@ enum DebugBenchmark {
             "iterations": String(iterations),
             "warmup": String(warmups),
             "measured": String(iterations - warmups),
+            "voice": voice,
+            "pace": voicePace,
         ], failed: false)
     }
 
@@ -233,6 +236,15 @@ enum DebugBenchmark {
             fields["frame"] = seen ? "present" : "missing"
         }
         telemetry.record(TelemetryName.benchmarkInteraction, fields: fields)
+    }
+
+    private static var voicePace: String {
+        switch DebugLaunch.options.voice {
+        case .system:
+            return "system"
+        case let .scripted(millisecondsPerWord):
+            return String(millisecondsPerWord)
+        }
     }
 
     private static var voiceName: String {
