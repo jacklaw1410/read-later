@@ -180,7 +180,7 @@ open -n ./build/Build/Products/Debug/ReadLater.app --args --snapshot /tmp/rlsnap
 PNGs land in `/tmp/rlsnap`. Running the binary directly produces no
 captures. Use `open -n`. Known limitation: word-boundary callbacks do not
 arrive in a `--snapshot` launch, so the harness advances the wash itself
-at 429 ms a word (DEBUG only). See the root README §7.
+at 429 ms a word (Debug and Developer only). See the root README §7.
 
 ## Diagnostics export
 

@@ -16,7 +16,7 @@ enum DiagnosticsExport {
     /// and a pull command. A release build hides it. The telemetry log keeps
     /// recording, so a pulled folder still answers the device plan.
     static var isEnabled: Bool {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         return true
         #else
         return false

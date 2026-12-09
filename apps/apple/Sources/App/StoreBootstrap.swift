@@ -6,10 +6,16 @@ import ReadLaterUI
 /// Opens the resume store and seeds it for a debug launch. Kept out of
 /// `AppModel` so the model holds observable state and wording only.
 enum StoreBootstrap {
-    /// Application Support/ReadLater. Shared with the debug reset, so a test
-    /// launch deletes the same directory this opens.
+    /// Application Support/ReadLater, or the `--debug.storeDir` override.
+    /// Shared with the debug reset, so a test launch deletes the store files
+    /// in the same directory this opens.
     nonisolated static var storeDirectory: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        #if DEBUG || DEVELOPER
+        if let directory = DebugLaunch.options.storeDirectory {
+            return URL(fileURLWithPath: directory, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("ReadLater", isDirectory: true)
     }
 
@@ -26,14 +32,14 @@ enum StoreBootstrap {
         )
     }
 
-    /// Debug-only seeding for device latency runs (M2/M4 treatment). The
+    /// Debug and Developer seeding for device latency runs (M2/M4 treatment). The
     /// article arrives as base64 in `--debug.seedTextB64` and lands in the
     /// store with its place at word zero, so the test opens the newest
     /// library row instead of typing the raw text. Runs before the library
-    /// refresh, so the row is there on launch. Debug builds only.
+    /// refresh, so the row is there on launch. Debug and Developer builds only.
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         guard let store else { return }
         if let fixture = DebugLaunch.options.articleFixture {
             let document: ReadLaterCore.Document?

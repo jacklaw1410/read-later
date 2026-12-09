@@ -182,7 +182,9 @@ jobs:
             destination: "platform=macOS"
     env:
       SUITE: core
-      MIN_TESTS: "1"
+      # EntryTests has 2 methods and LaunchSurfaceTests has 1. Keep this in step
+      # with the `for cls in EntryTests LaunchSurfaceTests` selection below.
+      MIN_TESTS: "3"
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -275,7 +277,7 @@ jobs:
           # so the count guard reports a short suite instead of a bad
           # identifier. The guard, not this list, decides pass or fail.
           ONLY=()
-          for cls in EntryTests; do
+          for cls in EntryTests LaunchSurfaceTests; do
             if [ -f "E2ETests/$cls.swift" ]; then
               ONLY+=("-only-testing:ReadLaterE2ETests/$cls")
             fi
@@ -552,8 +554,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The debug surface is DEBUG-only. A Release binary that still holds the
-  # flag prefix ships a back door, so the literal must be absent.
+  # The debug surface is Debug and Developer only. A Production Release binary
+  # that still holds the flag prefix ships a back door, so the literal must be
+  # absent.
   #
   # The guard inspects the device slice, which is the one that ships, not a
   # simulator slice that never does. A generic iOS build produces that arm64

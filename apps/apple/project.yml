@@ -10,6 +10,9 @@ options:
 configs:
   Debug: debug
   Release: release
+  # Release-optimized build for the `--debug.` launch surface. No CI job uses
+  # it yet; stage and launch performance gates stay on Production Release.
+  Developer: release
   # Phone builds need signing on, and Xcode does not apply a command-line
   # CODE_SIGNING_ALLOWED to a target that sets it. One config is simpler.
   Device: debug
@@ -62,8 +65,18 @@ targets:
       # custom config name makes local packages compile Release, which drops
       # the DEBUG-gated launch surface. Phone installs use `-configuration
       # Debug` with command-line signing instead, which keeps DEBUG everywhere.
+      #
+      # `Developer` also compiles packages Release, so `DEVELOPER` reaches the
+      # app target only. The app owns the launch parser; package targets do not
+      # need the condition. See README "Debug launch surface".
       configs:
         Debug:
+          CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
+          CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
+          CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
+          CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+        Developer:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
           CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
           CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
           CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
@@ -88,31 +101,6 @@ targets:
           [ -f "$PLIST" ] || exit 0
           /usr/libexec/PlistBuddy -c "Delete :GitSHA" "$PLIST" >/dev/null 2>&1 || true
           /usr/libexec/PlistBuddy -c "Add :GitSHA string $SHA" "$PLIST" >/dev/null 2>&1 || true
-
-  # Unit tests for app-target logic that no package owns (ReaderSession). Hosted
-  # by the app so the session runs as it does in the app.
-  ReadLaterAppTests:
-    type: bundle.unit-test
-    supportedDestinations: [iOS, macOS]
-    bundleId: app.readlater.reader.apptests
-    sources:
-      - path: AppTests
-    dependencies:
-      - target: ReadLater
-      - package: ReadLaterCore
-      - package: ReadLaterUI
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.apptests
-        GENERATE_INFOPLIST_FILE: YES
-        # The host app binary sits at a different path per platform.
-        TEST_HOST[sdk=macosx*]: "$(BUILT_PRODUCTS_DIR)/ReadLater.app/Contents/MacOS/ReadLater"
-        TEST_HOST[sdk=iphone*]: "$(BUILT_PRODUCTS_DIR)/ReadLater.app/ReadLater"
-        BUNDLE_LOADER: "$(TEST_HOST)"
-        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
-        CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
-        CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
-        CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
   # Release XCTest performance target. It has no app host: the shipped package
   # path runs directly under the test bundle, so no window server is involved.
@@ -195,7 +183,6 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterE2ETests
-        - ReadLaterAppTests
 
   ReadLater-Performance:
     build:

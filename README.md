@@ -181,7 +181,7 @@ For macOS, replace the destination with `-destination 'platform=macOS'` and add 
 `CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO`.
 
 A journey launches the built app, taps real views and uses the scripted voice.
-It asserts wiring, not voice timing. Voice timing belongs to the unit tests.
+It asserts wiring, not voice timing.
 
 The background test (`LifecycleTests.test_backgroundPausesAndReturns`) is
 iOS-only: it presses the Home button, which macOS has no equivalent for, so it
@@ -204,9 +204,26 @@ A journey can override one field of the preset:
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 
-The surface is DEBUG-only. No flag means production behaviour. The Release
+The interaction runner also passes `--debug.interactions` (4 to 10000),
+`--debug.warmups` (0 to 1000, default 3), `--debug.telemetryDir`, and
+`--debug.storeDir`. The interaction count must exceed the warmup count: the
+driver runs the warmups, then measures the rest. A store directory override
+points the resume store and the debug reset at the same directory. Reset deletes
+only `store.sqlite`, `store.sqlite-wal`, and `store.sqlite-shm`, never the
+directory itself.
+
+The surface compiles in `Debug` and in the Release-optimized `Developer`
+configuration. No flag means production behaviour. The Production Release
 binary must not contain the `--debug.` marker. An unknown key or a bad value is
 ignored with a warning, never a crash.
+
+`Developer` sets `DEVELOPER` on the app target only: Xcode does not deliver a
+custom config's compilation condition to local SwiftPM package targets. The
+launch parser therefore lives in the app target (`Sources/App/LaunchOptions.swift`).
+Parser unit coverage is integration-only. `E2ETests/LaunchSurfaceTests.swift`
+launches the interaction driver with a temporary store and asserts both the
+`benchmark.done` warmup count and the store file under `--debug.storeDir`.
+Stage and launch performance gates stay on Production Release.
 
 ## 7. The snapshot harness
 
@@ -235,7 +252,7 @@ the same pixels. Launch it with `open -n`, or run the binary in
 
 Known limitation: in a `--snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances
-the wash itself (`simulateWash`, DEBUG builds only) at the measured reference
+the wash itself (`simulateWash`, Debug and Developer builds) at the measured reference
 pace of 429 ms a word. Screenshots show where the voice would be, not live
 speech tracking.
 

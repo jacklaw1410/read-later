@@ -13,7 +13,7 @@ import XCTest
 /// The pull-quote voice lives here too: the body position and the
 /// pull-quote position each read once, in document order.
 ///
-/// Runs against the DEBUG-only
+/// Runs against the Debug and Developer only
 /// `--debug.article=reader-presentation-fixture` article: one figure with
 /// alt text, one wide table with a caption, one code block, one formula and
 /// one tracking pixel. The demo article carries no figure alt and no table

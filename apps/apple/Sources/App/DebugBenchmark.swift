@@ -1,14 +1,14 @@
-#if DEBUG
+#if DEBUG || DEVELOPER
 import Foundation
 import ReadLaterCore
 #if os(macOS)
 import AppKit
 #endif
 
-/// The whole Debug-only benchmark surface. This file is the only place the
-/// app learns about `--debug.telemetryDir`, `--debug.benchmarkExit` and
-/// `--debug.interactions` beyond `LaunchOptions`, and nothing here compiles
-/// into Release.
+/// The whole Debug- and Developer-only benchmark surface. This file is the
+/// only place the app learns about `--debug.telemetryDir`,
+/// `--debug.benchmarkExit` and `--debug.interactions` beyond `LaunchOptions`,
+/// and nothing here compiles into Production Release.
 ///
 /// Two call sites: `ReadLaterApp.init` arms the launch exit, and `RootView`
 /// starts the interaction driver once.
@@ -38,7 +38,7 @@ enum DebugBenchmark {
     }
 
 
-    static let warmupIterations = 3
+    static var warmupIterations: Int { DebugLaunch.options.warmupIterations }
     /// The `FrameCounter` tap window caps at 120 frames, about 2 s at 60 Hz.
     /// Wait past that so a stuck window reports `missing` instead of racing
     /// the next tap.

@@ -137,7 +137,9 @@ pub fn interaction_arguments(inputs: &Inputs, iterations: usize, seed: &str) -> 
         "--debug.preset=e2e".to_string(),
         format!("--debug.seedTextB64={seed}"),
         format!("--debug.interactions={iterations}"),
+        format!("--debug.warmups={}", inputs.warmups),
         format!("--debug.telemetryDir={}", directory.display()),
+        format!("--debug.storeDir={}", directory.join("store").display()),
     ]
 }
 
@@ -234,9 +236,14 @@ mod tests {
         assert!(args.contains(&"--debug.preset=e2e".to_string()));
         assert!(args.contains(&"--debug.interactions=23".to_string()));
         assert!(args.contains(&"--debug.seedTextB64=YWJj".to_string()));
+        assert!(args.contains(&"--debug.warmups=3".to_string()));
         assert!(
             args.iter()
                 .any(|arg| arg == "--debug.telemetryDir=/tmp/bench-telemetry/interactions")
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg == "--debug.storeDir=/tmp/bench-telemetry/interactions/store")
         );
     }
 
