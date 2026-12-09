@@ -219,6 +219,8 @@ mod tests {
             head_sha: Some("0123456789abcdef".to_string()),
             run_id: None,
             recorded_at: None,
+            regime_version: None,
+            key: None,
             threshold: None,
             baseline_records: None,
         }

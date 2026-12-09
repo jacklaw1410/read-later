@@ -70,37 +70,64 @@ All writes use the existing public `read-later-dev` bucket under
 across toolchains.
 
 - `stage/latest.json` — current stage record. Last write.
-- `stage/history.json` — the last three stage record shas, newest first.
-- `stage/records/main/<sha>.json` — immutable stage records.
+- `stage/history.json` — schema 2 run-keyed entries, newest first, each with its record key, head SHA, run ID, recording time and regime version.
+- `stage/records/main/<sha>-<run_id>.json` — immutable stage records, one per `main` run.
 - `launch/latest.json` — current launch record. Last write.
-- `launch/history.json` — the last three launch record shas, newest first.
-- `launch/records/main/<sha>.json` — immutable launch records.
+- `launch/history.json` — run-keyed entries, newest first.
+- `launch/records/main/<sha>-<run_id>.json` — immutable launch records, one per
+  `main` run.
+
+A record keeps the head SHA, run ID, recording time and `regime_version`.
+`regime_version` hashes the harness schema, center statistic, iteration counts,
+warmup policy, manifest schema, Xcode version, runner image and destination
+architecture. Application or package code is not an input, so an ordinary change
+keeps the version. The harness declares those inputs in its manifest's `harness`
+block.
 
 A missing pointer is a normal first run. The job measures, renders a bootstrap
 baseline from that measurement, reruns the suite to prove the round-trip, and
-publishes nothing on a pull request. A main run writes the immutable record,
-prepends its sha to the history, and writes the pointer last.
+publishes nothing on a pull request. A main run writes one immutable record per
+run, prepends its key to the history, and writes the pointer last.
+
+`history.json` is schema 2. A schema 1 index of bare SHA strings is read as
+legacy and rewritten to schema 2 on the next main record. An unsupported schema,
+an object entry without a key, or a schema entry of the wrong shape is an error,
+not a skip.
 
 The gate fetches `history.json` and aggregates the recorded means into a median
-per test. When the history is absent, it asks the Actions API for the last three
-successful `main` benchmark runs and falls back to `latest.json` if that fails.
-It ignores a history entry that is missing or unreadable, so a record written
-before this change still works. A skip can leave fewer than three contributors;
-the report states the actual count used and the baseline step emits a warning.
-The aggregate keeps the record schema; the optional `baseline_records` field
-states how many main records contributed.
+per test. When the history is absent, it falls back to `latest.json`. A history
+entry that names a missing or unreadable record is an error, not a skip. The
+aggregate keeps the record schema; the optional `baseline_records` field states
+how many main records contributed.
 
 The record keeps the runner image, Xcode version, architecture, destination and
 the measured configuration. The baseline is rendered for that destination UUID
 under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
 
+## Known limitations
+
+History is read-modify-write. The publish step reads `history.json`, adds the
+record, and writes it back with `wrangler r2 object put`. Wrangler exposes no
+`If-Match` or ETag option for that command, and the workflow has no S3 client
+credentials for a conditional write. The write is therefore not conditional.
+Two main runs on different SHAs are in different concurrency groups and can
+overlap; the later writer can drop the other entry. A run cancelled after the
+record PUT and before the history PUT leaves a record that the index does not
+name. Re-running the failed job heals its own entry, but nothing lists
+`records/main/` to find an orphan. #152 must reconcile the window by listing the
+record prefix and not by trusting the index alone.
+
+`regime_version` hashes declared harness values, not the Swift implementation. A
+harness code change that does not update the manifest's `harness` block is not
+detected. The manifest is the declaration of record, and a harness change must
+update it.
+
 ## Pull request
 
 `benchmark` runs one matrix job per suite, both report-only in branch protection:
 
-1. Pull `<suite>/history.json` and up to three `records/main/<sha>.json` from R2.
-   When the history is absent, discover the last three successful main runs
-   through the Actions API. Fall back to `<suite>/latest.json` when that fails.
+1. Pull `<suite>/history.json` and up to three run-keyed records from R2. When
+   the history is absent, fall back to `<suite>/latest.json`.
 2. Aggregate the records into a median baseline per test.
 3. Render it as an XCTest baseline for the pinned destination. The rendered
    limits are explicitly `1000000000` for percent regression, absolute
@@ -133,9 +160,9 @@ main baseline, so the classification can be exercised without opening a PR.
 The record job runs the same suite without a baseline fetch:
 
 1. Measure the suite.
-2. Export the full record, including reference rows.
-3. Publish `records/main/<sha>.json` as immutable.
-4. Publish `history.json` with the new sha first and at most three shas total.
+2. Export the full record, including reference rows, its run key and its regime.
+3. Publish `records/main/<sha>-<run_id>.json` as immutable.
+4. Publish `history.json` with the new entry first.
 5. Publish `latest.json` last.
 
 ## Thresholds
@@ -187,7 +214,7 @@ Launch:
 
 ```bash
 benchmark export --metrics <json> --manifest <json> --runner-image <id> \
-  --xcode <version> [--destination <json>] --head-sha <sha> \
+  --xcode <version> [--destination <json>] --head-sha <sha> --run-id <id> \
   [--max-percent-regression <percent>] [--max-regression-seconds <seconds>] \
   [--max-relative-standard-deviation <percent>] --out <json>
 benchmark render --record <json> --manifest <json> \
@@ -196,8 +223,15 @@ benchmark report --current <json> [--baseline <json>] --outcome <value> \
   [--classification <json>] [--retry-classification <json>] --markdown <file>
 benchmark aggregate --records <a.json,b.json,c.json> --out <json>
 benchmark classify --current <json> --baseline <json> --out <json>
+benchmark history --record <json> [--history <json>] [--latest <json>] \
+  --out <json>
 benchmark generate --manifest <json> --out <swift> [--check]
 ```
+
+`export` writes a run key only when both `--head-sha` and `--run-id` are present.
+`history` requires that key, adds the entry newest first, and rejects a record
+without one. `--history` reads the previous index; `--latest` seeds an index that
+does not exist yet.
 
 `export` reads `xcrun xcresulttool get test-results metrics --format json` and
 selects every manifest row. A metric selector can be the exact identifier, a

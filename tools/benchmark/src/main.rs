@@ -15,13 +15,16 @@
 //!                  [--markdown <file>]
 //! benchmark aggregate --records <a.json,b.json,c.json> --out <json>
 //! benchmark classify --current <json> --baseline <json> --out <json>
+//! benchmark history --record <json> --history <json> --out <json>
 //! ```
 
 mod args;
 mod gate;
 mod generate;
+mod history;
 mod host;
 mod model;
+mod regime;
 mod render;
 mod report;
 mod xcresult;
@@ -31,10 +34,12 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use args::Args;
+use history::History;
 use model::{
     DEFAULT_MAX_PERCENT_REGRESSION, DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
     DEFAULT_MAX_REGRESSION_SECONDS, Manifest, Record, Row, Runner, Samples, Threshold,
 };
+use regime::{Regime, record_key};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -58,6 +63,8 @@ usage:
                    [--markdown <file>]
   benchmark aggregate --records <a.json,b.json,c.json> --out <json>
   benchmark classify --current <json> --baseline <json> --out <json>
+  benchmark history --record <json> [--history <json>] [--latest <json>]
+                    --out <json>
   benchmark generate --manifest <json> --out <swift> [--check]";
 
 fn main() -> ExitCode {
@@ -72,6 +79,7 @@ fn main() -> ExitCode {
         "report" => command_report(rest),
         "aggregate" => command_aggregate(rest),
         "classify" => command_classify(rest),
+        "history" => command_history(rest),
         "generate" => command_generate(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -132,21 +140,31 @@ fn command_export(raw: &[String]) -> Result<(), String> {
         Some(path) => read_json(Path::new(path))?,
         None => host::destination()?,
     };
+    let runner = Runner {
+        image: args.required("runner-image")?.to_string(),
+        xcode: args.required("xcode")?.to_string(),
+        os: args.value("runner-os").unwrap_or("macos").to_string(),
+        architecture: args.value("architecture").unwrap_or("unknown").to_string(),
+    };
+    let regime = Regime::for_record(&manifest, &runner, &destination);
+    let head_sha = args.value("head-sha").map(str::to_string);
+    let run_id = args.value("run-id").map(str::to_string);
+    let key = match (head_sha.as_deref(), run_id.as_deref()) {
+        (Some(head_sha), Some(run_id)) => Some(record_key(head_sha, run_id)?),
+        _ => None,
+    };
     let record = Record {
         schema: 2,
         suite: manifest.suite,
         configuration: manifest.configuration,
         rows,
         destination,
-        runner: Runner {
-            image: args.required("runner-image")?.to_string(),
-            xcode: args.required("xcode")?.to_string(),
-            os: args.value("runner-os").unwrap_or("macos").to_string(),
-            architecture: args.value("architecture").unwrap_or("unknown").to_string(),
-        },
-        head_sha: args.value("head-sha").map(str::to_string),
-        run_id: args.value("run-id").map(str::to_string),
+        runner,
+        head_sha,
+        run_id,
         recorded_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        regime_version: Some(regime.version()),
+        key,
         threshold: Some(Threshold {
             max_percent_regression: args
                 .f64_or("max-percent-regression", DEFAULT_MAX_PERCENT_REGRESSION)?,
@@ -298,6 +316,36 @@ fn command_classify(raw: &[String]) -> Result<(), String> {
     for finding in &classification.findings {
         println!("- {}: {}", finding.test, finding.detail);
     }
+    Ok(())
+}
+
+fn command_history(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["record", "history", "latest", "out"], &[])?;
+    let record: Record = read_json(Path::new(args.required("record")?))?;
+
+    let mut history = match args.value("history") {
+        Some(path) if Path::new(path).exists() => {
+            let text =
+                fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))?;
+            History::parse(&text, &record.suite)?
+        }
+        _ => History::empty(&record.suite),
+    };
+    if history.records.is_empty()
+        && let Some(path) = args.value("latest")
+        && Path::new(path).exists()
+    {
+        let latest: Record = read_json(Path::new(path))?;
+        history.add(&latest)?;
+    }
+    history.add(&record)?;
+    write_json(Path::new(args.required("out")?), &history)?;
+    println!(
+        "{} record(s), newest {}",
+        history.records.len(),
+        history.records[0].key
+    );
     Ok(())
 }
 

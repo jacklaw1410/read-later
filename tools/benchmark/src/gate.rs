@@ -308,6 +308,8 @@ mod tests {
             head_sha: Some("0123456789abcdef".to_string()),
             run_id: Some("1".to_string()),
             recorded_at: None,
+            regime_version: None,
+            key: None,
             threshold: Some(threshold()),
             baseline_records: None,
         }
