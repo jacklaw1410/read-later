@@ -45,9 +45,9 @@ enum DebugLaunch {
             return ScriptedSpeechController(millisecondsPerWord: millisecondsPerWord)
         }
         let speech = AVSpeechController(telemetry: telemetry)
-        // Stall evidence is a Debug tool. The controller owns the probe, the
-        // probe holds the voice weakly, so there is no cycle and no probe in
-        // a Production Release build at all.
+        // Stall evidence is a Debug and Developer tool. The controller owns
+        // the probe, the probe holds the voice weakly, so there is no cycle
+        // and no probe in a Production Release build at all.
         let probe = StallProbe(
             sample: { [weak speech] in speech?.health },
             record: { name, fields in telemetry.record(name, fields: fields) }
@@ -58,7 +58,11 @@ enum DebugLaunch {
 
     private static func resetStore() {
         guard let dir = StoreBootstrap.storeDirectory else { return }
-        try? FileManager.default.removeItem(at: dir)
+        // `--debug.storeDir` is user-supplied. Delete only the store's files,
+        // never the directory or whatever else it holds.
+        for name in ["store.sqlite", "store.sqlite-wal", "store.sqlite-shm"] {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
     }
 
     private static func resetDefaults() {

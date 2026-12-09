@@ -206,8 +206,9 @@ A journey can override one field of the preset:
 
 The interaction runner also passes `--debug.interactions`, `--debug.warmups`,
 `--debug.telemetryDir`, and `--debug.storeDir`. Warmups default to 3. A store
-directory override points both the resume store and the debug reset at the same
-directory.
+directory override points the resume store and the debug reset at the same
+directory. Reset deletes only `store.sqlite`, `store.sqlite-wal`, and
+`store.sqlite-shm`, never the directory itself.
 
 The surface compiles in `Debug` and in the Release-optimized `Developer`
 configuration. No flag means production behaviour. The Production Release
@@ -217,9 +218,10 @@ ignored with a warning, never a crash.
 `Developer` sets `DEVELOPER` on the app target only: Xcode does not deliver a
 custom config's compilation condition to local SwiftPM package targets. The
 launch parser therefore lives in the app target (`Sources/App/LaunchOptions.swift`).
-Parser unit coverage is integration-only: Debug and Developer launches exercise
-the parser end to end. Stage and launch performance gates stay on Production
-Release.
+Parser unit coverage is integration-only. `E2ETests/LaunchSurfaceTests.swift`
+launches the interaction driver with a temporary store and asserts both the
+`benchmark.done` warmup count and the store file under `--debug.storeDir`.
+Stage and launch performance gates stay on Production Release.
 
 ## 7. The snapshot harness
 

@@ -6,8 +6,9 @@ import ReadLaterUI
 /// Opens the resume store and seeds it for a debug launch. Kept out of
 /// `AppModel` so the model holds observable state and wording only.
 enum StoreBootstrap {
-    /// Application Support/ReadLater. Shared with the debug reset, so a test
-    /// launch deletes the same directory this opens.
+    /// Application Support/ReadLater, or the `--debug.storeDir` override.
+    /// Shared with the debug reset, so a test launch deletes the store files
+    /// in the same directory this opens.
     nonisolated static var storeDirectory: URL? {
         #if DEBUG || DEVELOPER
         if let directory = DebugLaunch.options.storeDirectory {

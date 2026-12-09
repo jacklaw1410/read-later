@@ -353,7 +353,7 @@ payload: {"phrase_id":"…","document_id":"…","block_id":"0","char_offset":"12
 
 ## Reading the logs
 
-The Diagnostics screen is DEBUG-only
+The Diagnostics screen is Debug and Developer only
 (`apps/apple/Sources/App/DiagnosticsExport.swift:14-24`). It reads the log
 through `DiagnosticsAdapter`: source path, file count, pending count, and the
 last five event names (`apps/apple/Sources/App/DiagnosticsAdapter.swift:19-29`).
