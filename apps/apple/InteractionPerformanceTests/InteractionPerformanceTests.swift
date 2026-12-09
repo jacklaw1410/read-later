@@ -4,21 +4,20 @@ import ReadLaterUI
 import XCTest
 
 final class InteractionPerformanceTests: XCTestCase {
-    private let pace = 120
+    private let pace = 80
 
     func testDeveloperInteractionDriverCompletes() throws {
         let fixture = try Self.fixtureText()
-        let warmups = Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 1)
+        let warmups = Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 3)
         let measured = Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 20)
-        guard warmups >= 0 else {
-            XCTFail("READ_LATER_BENCH_WARMUPS must be zero or greater; got \(warmups)")
+        let counts: InteractionCounts
+        do {
+            counts = try InteractionCounts(warmups: warmups, measured: measured)
+        } catch {
+            XCTFail("invalid interaction counts: \(error)")
             return
         }
-        guard measured > 0 else {
-            XCTFail("READ_LATER_BENCH_ITERATIONS must be greater than zero; got \(measured)")
-            return
-        }
-        let iterations = warmups + measured
+        let iterations = counts.iterations
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
         let store = directory.appendingPathComponent("store", isDirectory: true)
@@ -93,11 +92,6 @@ final class InteractionPerformanceTests: XCTestCase {
             "the run did not plan the fixture text"
         )
 
-        XCTAssertNotEqual(
-            warmups,
-            3,
-            "READ_LATER_BENCH_WARMUPS must differ from the three-warm-up default"
-        )
         let kinds = ["play", "speed.apply", "pause", "scrub", "lookup.hit", "lookup.miss"]
         let interactions = events.filter { $0.event == TelemetryName.benchmarkInteraction }
         for kind in kinds {

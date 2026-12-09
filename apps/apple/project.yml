@@ -159,6 +159,9 @@ targets:
     bundleId: app.readlater.reader.interactionperftests
     sources:
       - path: InteractionPerformanceTests
+      # The parser test compiles the same source the app uses, so a dropped
+      # `--debug.voice-pace` or `--debug.warmups` key fails in this bundle.
+      - path: Sources/App/LaunchOptions.swift
     dependencies:
       - target: ReadLater
       - package: ReadLaterCore

@@ -72,16 +72,17 @@ uses the bundled demo pack and the miss uses a non-word, so neither needs the
 network.
 
 `READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts.
-The test runs one warm-up and twenty measured iterations by default; the driver
-itself defaults to three warm-ups. Every intent writes a `benchmark.interaction`
-row with its iteration, warm-up mark, voice, pace, outcome and the state each
-wait observed. The run closes with one `benchmark.done` row carrying the
-warm-up and measured counts.
+The smoke keeps the prior Release interaction regime: pace 80, three warm-ups,
+and twenty measured iterations. A focused `LaunchOptions` unit test parses a
+non-default pace of 120 and one warm-up, so dropping either key fails separately
+from the end-to-end run. Every intent writes a `benchmark.interaction` row with
+its iteration, warm-up mark, voice, pace, outcome and the state each wait
+observed. The run closes with one `benchmark.done` row carrying the warm-up and
+measured counts.
 
-The test uses a pace and warm-up count that differ from the driver defaults, so
-it proves the fixture plan, scripted voice, pace, warm-up count, measured sample
-count, telemetry directory, and store directory. The smoke job proves the run
-completes; it gates no metric. Stage and launch stay on Production Release.
+The smoke proves the fixture plan, scripted voice, warm-up and measured counts,
+telemetry directory, and store directory on the preserved regime. It gates no
+metric. Stage and launch stay on Production Release.
 
 ## Manifests
 
