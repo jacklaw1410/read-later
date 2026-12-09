@@ -203,6 +203,9 @@ A journey can override one field of the preset:
 | `--debug.animations` | `on`, `off` |
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
+| `--debug.snapshot` | a directory for the snapshot harness (§7) |
+
+`--debug.snapshot` starts the harness; the rows above override a preset field.
 
 The interaction runner also passes `--debug.interactions` (4 to 10000),
 `--debug.warmups` (0 to 1000, default 3), `--debug.telemetryDir`, and
@@ -251,8 +254,8 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
 The harness pins the window to 430 × 760, so two runs of the same build write
-the same pixels. Launch it with `open -n`, or run the binary in
-`Contents/MacOS` directly. Both write captures.
+the same pixels. Open the app bundle with `open -n`, as in the command above.
+Running `Contents/MacOS/ReadLater` directly writes no captures.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances

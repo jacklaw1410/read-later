@@ -237,6 +237,8 @@ jobs:
             MACOSX_DEPLOYMENT_TARGET=14.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      # The measured suite removed the derived data before it built, so this
+      # path is the Release product from the step above, not a cached leftover.
       - name: prove the Production Release has no snapshot surface
         if: matrix.suite == 'launch'
         run: |
@@ -246,6 +248,8 @@ jobs:
             echo "::error::no Production Release app at $BIN"
             exit 1
           fi
+          echo "checking the Release binary built by the test step: $BIN"
+          ls -l "$BIN"
           for token in '--debug.snapshot' '[snapshot]' 'SnapshotHarness'; do
             if strings -a "$BIN" | grep -F -- "$token" >/dev/null; then
               echo "::error::the Production Release binary still holds $token"
