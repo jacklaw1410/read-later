@@ -247,7 +247,7 @@ jobs:
             exit 1
           fi
           for token in '--debug.snapshot' '[snapshot]' 'SnapshotHarness'; do
-            if strings -a "$BIN" | grep -Fq -- "$token"; then
+            if strings -a "$BIN" | grep -F -- "$token" >/dev/null; then
               echo "::error::the Production Release binary still holds $token"
               exit 1
             fi
