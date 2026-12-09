@@ -203,8 +203,8 @@ compile out of Release and require launch arguments
 | `speech.did_pause` | `TelemetryLog.swift:80` | `AVSpeechController.swift:502-505` | Pause delegate callback, including late ones | `tracked`, `state` |
 | `speech.did_resume` | `TelemetryLog.swift:81` | `AVSpeechController.swift:512-515` | Resume delegate callback | `tracked`, `state` |
 | `speech.did_cancel` | `TelemetryLog.swift:88` | `StallProbe.swift:52-55` | Utterance cancel delegate callback, including the hold's own stop | `tracked`, `state` |
-| `speech.word` | `TelemetryLog.swift:86` | `StallProbe.swift:47-50` | Every word boundary; Debug builds only, so a stall shows its last word | `word`, `utterance` |
-| `speech.heartbeat` | `TelemetryLog.swift:87` | `StallProbe.swift:102` | 1 Hz while the voice runs; Debug builds only, for stall evidence. The probe stops if the sampled state leaves `.speaking` | `state`, `isSpeaking`, `isPaused`, `inFlight`, `word`, `uptime`, `outputVolume` (iOS) |
+| `speech.word` | `TelemetryLog.swift:86` | `StallProbe.swift:47-50` | Every word boundary; Debug and Developer builds only, so a stall shows its last word | `word`, `utterance` |
+| `speech.heartbeat` | `TelemetryLog.swift:87` | `StallProbe.swift:102` | 1 Hz while the voice runs; Debug and Developer builds only, for stall evidence. The probe stops if the sampled state leaves `.speaking` | `state`, `isSpeaking`, `isPaused`, `inFlight`, `word`, `uptime`, `outputVolume` (iOS) |
 
 ### Lookup and card
 

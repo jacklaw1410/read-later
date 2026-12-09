@@ -113,9 +113,9 @@ enum SnapshotHarness {
 
     /// Moves the wash forward by `words`.
     ///
-    /// Debug builds only, and only the wash: the run-loop and the transport
-    /// stay real. The pause after the loop is what the screenshots need, so
-    /// the platform text view can scroll the new word into place.
+    /// Debug and Developer builds only, and only the wash: the run-loop and the
+    /// transport stay real. The pause after the loop is what the screenshots
+    /// need, so the platform text view can scroll the new word into place.
     private static func advance(_ words: Int, app: AppModel) async {
         #if DEBUG || DEVELOPER
         guard let session = app.session else { return }

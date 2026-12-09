@@ -182,7 +182,9 @@ jobs:
             destination: "platform=macOS"
     env:
       SUITE: core
-      MIN_TESTS: "1"
+      # EntryTests has 2 methods and LaunchSurfaceTests has 1. Keep this in step
+      # with the `for cls in EntryTests LaunchSurfaceTests` selection below.
+      MIN_TESTS: "3"
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2

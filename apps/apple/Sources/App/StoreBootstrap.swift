@@ -36,7 +36,7 @@ enum StoreBootstrap {
     /// article arrives as base64 in `--debug.seedTextB64` and lands in the
     /// store with its place at word zero, so the test opens the newest
     /// library row instead of typing the raw text. Runs before the library
-    /// refresh, so the row is there on launch. Debug builds only.
+    /// refresh, so the row is there on launch. Debug and Developer builds only.
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
         #if DEBUG || DEVELOPER

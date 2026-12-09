@@ -204,11 +204,13 @@ A journey can override one field of the preset:
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 
-The interaction runner also passes `--debug.interactions`, `--debug.warmups`,
-`--debug.telemetryDir`, and `--debug.storeDir`. Warmups default to 3. A store
-directory override points the resume store and the debug reset at the same
-directory. Reset deletes only `store.sqlite`, `store.sqlite-wal`, and
-`store.sqlite-shm`, never the directory itself.
+The interaction runner also passes `--debug.interactions` (4 to 10000),
+`--debug.warmups` (0 to 1000, default 3), `--debug.telemetryDir`, and
+`--debug.storeDir`. The interaction count must exceed the warmup count: the
+driver runs the warmups, then measures the rest. A store directory override
+points the resume store and the debug reset at the same directory. Reset deletes
+only `store.sqlite`, `store.sqlite-wal`, and `store.sqlite-shm`, never the
+directory itself.
 
 The surface compiles in `Debug` and in the Release-optimized `Developer`
 configuration. No flag means production behaviour. The Production Release

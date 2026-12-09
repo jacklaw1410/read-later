@@ -13,8 +13,12 @@ final class LaunchSurfaceTests: XCTestCase {
         let telemetry = root.appendingPathComponent("telemetry", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        let storeFile = store.appendingPathComponent("store.sqlite")
         let sentinel = store.appendingPathComponent("keep.txt")
         try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        // A stale entry at the database path. A skipped reset leaves it in
+        // place and the store cannot open, so the benchmark never succeeds.
+        try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
         try Data().write(to: sentinel)
 
         let seed = Data(Self.article.utf8).base64EncodedString()
@@ -39,10 +43,15 @@ final class LaunchSurfaceTests: XCTestCase {
         XCTAssertEqual(end["outcome"], "ok", end["reason"] ?? "")
         XCTAssertEqual(end["warmup"], "1")
         XCTAssertEqual(end["iterations"], "4")
-        XCTAssertTrue(
-            FileManager.default.fileExists(
-                atPath: store.appendingPathComponent("store.sqlite").path
-            ),
+        let stored = try FileManager.default.attributesOfItem(atPath: storeFile.path)
+        XCTAssertEqual(
+            stored[.type] as? FileAttributeType,
+            .typeRegular,
+            "a skipped reset left the stale store entry in place"
+        )
+        XCTAssertGreaterThan(
+            stored[.size] as? NSNumber ?? 0,
+            0,
             "the seeded store was not written under --debug.storeDir"
         )
         XCTAssertTrue(
