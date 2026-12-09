@@ -71,15 +71,17 @@ these arguments, so it keeps the system voice and its own store. The lookup hit
 uses the bundled demo pack and the miss uses a non-word, so neither needs the
 network.
 
-`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts, and
-default to three warm-ups and twenty measured iterations. Every intent writes a
-`benchmark.interaction` row with its iteration, warm-up mark, voice, pace,
-outcome and the state each wait observed. The run closes with one
-`benchmark.done` row carrying the warm-up and measured counts.
+`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts.
+The test runs one warm-up and twenty measured iterations by default; the driver
+itself defaults to three warm-ups. Every intent writes a `benchmark.interaction`
+row with its iteration, warm-up mark, voice, pace, outcome and the state each
+wait observed. The run closes with one `benchmark.done` row carrying the
+warm-up and measured counts.
 
-The test proves the fixture plan, scripted voice, pace, warm-up count, sample
-count, telemetry directory, and store directory. Stage and launch stay on
-Production Release.
+The test uses a pace and warm-up count that differ from the driver defaults, so
+it proves the fixture plan, scripted voice, pace, warm-up count, measured sample
+count, telemetry directory, and store directory. The smoke job proves the run
+completes; it gates no metric. Stage and launch stay on Production Release.
 
 ## Manifests
 

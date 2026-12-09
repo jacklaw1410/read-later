@@ -512,6 +512,9 @@ jobs:
           path: artifacts/benchmark
           if-no-files-found: ignore
 
+  # Runs on every pull request because this is the only job that compiles the
+  # Developer app target and drives the shared interaction path. It gates no
+  # metric; the cost on xcode-27 is accepted for that coverage.
   interaction:
     name: interaction (smoke)
     if: github.event_name == 'pull_request'

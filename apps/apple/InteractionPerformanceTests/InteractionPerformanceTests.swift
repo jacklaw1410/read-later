@@ -4,12 +4,20 @@ import ReadLaterUI
 import XCTest
 
 final class InteractionPerformanceTests: XCTestCase {
-    private let pace = 80
+    private let pace = 120
 
     func testDeveloperInteractionDriverCompletes() throws {
         let fixture = try Self.fixtureText()
-        let warmups = Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 3)
+        let warmups = Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 1)
         let measured = Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 20)
+        guard warmups >= 0 else {
+            XCTFail("READ_LATER_BENCH_WARMUPS must be zero or greater; got \(warmups)")
+            return
+        }
+        guard measured > 0 else {
+            XCTFail("READ_LATER_BENCH_ITERATIONS must be greater than zero; got \(measured)")
+            return
+        }
         let iterations = warmups + measured
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
@@ -85,8 +93,14 @@ final class InteractionPerformanceTests: XCTestCase {
             "the run did not plan the fixture text"
         )
 
+        XCTAssertNotEqual(
+            warmups,
+            3,
+            "READ_LATER_BENCH_WARMUPS must differ from the three-warm-up default"
+        )
+        let kinds = ["play", "speed.apply", "pause", "scrub", "lookup.hit", "lookup.miss"]
         let interactions = events.filter { $0.event == TelemetryName.benchmarkInteraction }
-        for kind in ["play", "speed.apply", "pause", "scrub", "lookup.hit", "lookup.miss"] {
+        for kind in kinds {
             XCTAssertEqual(
                 interactions.filter { $0.fields["kind"] == kind }.count,
                 iterations,
@@ -95,9 +109,25 @@ final class InteractionPerformanceTests: XCTestCase {
         }
         let warmupRows = interactions.filter { $0.fields["warmup"] == "1" }
         XCTAssertEqual(
-            Set(warmupRows.compactMap { $0.fields["iteration"] }).count,
-            warmups,
+            warmupRows.count,
+            warmups * kinds.count,
             "the run did not record every warm-up"
+        )
+        XCTAssertEqual(
+            Set(warmupRows.compactMap { $0.fields["iteration"] }),
+            Set((0 ..< warmups).map(String.init)),
+            "the run recorded another warm-up set"
+        )
+        let measuredRows = interactions.filter { $0.fields["warmup"] == "0" }
+        XCTAssertEqual(
+            measuredRows.count,
+            measured * kinds.count,
+            "the run did not exclude warm-ups from the measured samples"
+        )
+        XCTAssertEqual(
+            Set(measuredRows.compactMap { $0.fields["iteration"] }),
+            Set((warmups ..< iterations).map(String.init)),
+            "the run recorded measured samples in another set"
         )
         for event in interactions {
             XCTAssertEqual(event.fields["voice"], "scripted", "an interaction used another voice")
