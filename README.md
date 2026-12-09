@@ -204,9 +204,22 @@ A journey can override one field of the preset:
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 
-The surface is DEBUG-only. No flag means production behaviour. The Release
+The interaction runner also passes `--debug.interactions`, `--debug.warmups`,
+`--debug.telemetryDir`, and `--debug.storeDir`. Warmups default to 3. A store
+directory override points both the resume store and the debug reset at the same
+directory.
+
+The surface compiles in `Debug` and in the Release-optimized `Developer`
+configuration. No flag means production behaviour. The Production Release
 binary must not contain the `--debug.` marker. An unknown key or a bad value is
 ignored with a warning, never a crash.
+
+`Developer` sets `DEVELOPER` on the app target only: Xcode does not deliver a
+custom config's compilation condition to local SwiftPM package targets. The
+launch parser therefore lives in the app target (`Sources/App/LaunchOptions.swift`).
+Parser unit coverage is integration-only: Debug and Developer launches exercise
+the parser end to end. Stage and launch performance gates stay on Production
+Release.
 
 ## 7. The snapshot harness
 

@@ -1,8 +1,11 @@
-#if DEBUG
 import Foundation
 import ReadLaterCore
 
-/// DEBUG-only article for the title-repeat journey.
+// Compiled in every configuration: the Developer app seeds this fixture, and a
+// custom Xcode configuration's compilation condition does not reach this
+// package target. Production Release never references it.
+
+/// Test-only article for the title-repeat journey.
 ///
 /// The page opens by repeating its own title as the first paragraph, with the
 /// trailing full stop the rule strips. The blocks come from the real
@@ -45,4 +48,3 @@ public enum TitleRepeatFixture {
         )
     }
 }
-#endif

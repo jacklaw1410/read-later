@@ -9,7 +9,12 @@ enum StoreBootstrap {
     /// Application Support/ReadLater. Shared with the debug reset, so a test
     /// launch deletes the same directory this opens.
     nonisolated static var storeDirectory: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        #if DEBUG || DEVELOPER
+        if let directory = DebugLaunch.options.storeDirectory {
+            return URL(fileURLWithPath: directory, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("ReadLater", isDirectory: true)
     }
 
@@ -33,7 +38,7 @@ enum StoreBootstrap {
     /// refresh, so the row is there on launch. Debug builds only.
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         guard let store else { return }
         if let fixture = DebugLaunch.options.articleFixture {
             let document: ReadLaterCore.Document?

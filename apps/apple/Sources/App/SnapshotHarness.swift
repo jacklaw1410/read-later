@@ -117,7 +117,7 @@ enum SnapshotHarness {
     /// stay real. The pause after the loop is what the screenshots need, so
     /// the platform text view can scroll the new word into place.
     private static func advance(_ words: Int, app: AppModel) async {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         guard let session = app.session else { return }
         for _ in 0 ..< words {
             session.simulateWash(toWord: session.washWordIndex + 1)

@@ -70,7 +70,7 @@ struct RootView: View {
         .frame(minWidth: 380, minHeight: 560)
 #if os(macOS)
         .onAppear {
-            #if DEBUG
+            #if DEBUG || DEVELOPER
             let options = LaunchOptions()
             if options.isActive {
                 DispatchQueue.main.async {
@@ -139,7 +139,7 @@ struct RootView: View {
                 break
             }
         }
-        #if os(iOS) && DEBUG
+        #if os(iOS) && (DEBUG || DEVELOPER)
         .task { @MainActor in
             guard let delay = DebugLaunch.options.autoPlayAfterMs else { return }
             do {
@@ -164,7 +164,7 @@ struct RootView: View {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
             }
         }
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         .task {
             await DebugBenchmark.runIfRequested(app: model, telemetry: telemetry)
         }
@@ -175,7 +175,7 @@ struct RootView: View {
     /// Debug overrides. Nil in every Release build, so the modifiers below
     /// fall back to the stored choice and the system environment.
     private var debugAppearance: Appearance? {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         return DebugLaunch.options.appearance
         #else
         return nil
@@ -183,7 +183,7 @@ struct RootView: View {
     }
 
     private var debugLocale: Locale? {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         return DebugLaunch.options.locale.map(Locale.init(identifier:))
         #else
         return nil
@@ -191,7 +191,7 @@ struct RootView: View {
     }
 
     private var debugDisablesMotion: Bool {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         let options = DebugLaunch.options
         return options.isActive && !options.animations
         #else

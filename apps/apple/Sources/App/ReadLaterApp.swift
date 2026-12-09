@@ -25,7 +25,7 @@ struct ReadLaterApp: App {
         self.telemetry = telemetry
         self.diagnostics = DiagnosticsAdapter(
             packs: registry, speedStore: speedStore, hub: telemetry)
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         DebugLaunch.prepare()
         DebugProbes.start()
         DebugBenchmark.prepare(telemetry: telemetry)
@@ -49,7 +49,7 @@ struct ReadLaterApp: App {
         let machine = withUnsafeBytes(of: &info.machine) { raw in
             String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
         }
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         let configuration = "debug"
         #else
         let configuration = "release"

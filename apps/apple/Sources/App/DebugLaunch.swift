@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || DEVELOPER
 import Foundation
 import ReadLaterCore
 import ReadLaterUI
@@ -9,7 +9,7 @@ import UIKit
 #endif
 
 /// Applies `LaunchOptions`. This is the only place a debug flag changes the
-/// app. Release builds compile the whole file out.
+/// app. Production Release builds compile the whole file out.
 enum DebugLaunch {
     /// Parsed once per process. Every read is a plain static lookup.
     static let options = LaunchOptions()

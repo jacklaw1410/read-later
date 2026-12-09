@@ -1,7 +1,11 @@
-#if DEBUG
+#if DEBUG || DEVELOPER
 import Foundation
 
 /// Launch configuration for debug runs.
+///
+/// This parser lives in the app target because a custom Xcode configuration's
+/// compilation condition does not reach SwiftPM package targets. Parser
+/// coverage is integration-only; Debug and Developer launches exercise it.
 ///
 /// The default is production behaviour: no `--debug.` flag changes nothing.
 /// A preset fills a group of fields, and an explicit flag overrides one field
@@ -21,7 +25,9 @@ import Foundation
 ///     --debug.article=reader-presentation-fixture
 ///     --debug.autoplay=3000
 ///     --debug.telemetryDir=/tmp/telemetry
+///     --debug.storeDir=/tmp/store
 ///     --debug.interactions=23
+///     --debug.warmups=3
 ///     --debug.benchmarkExit=firstFrame
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
@@ -80,11 +86,17 @@ public struct LaunchOptions: Equatable, Sendable {
     /// only at launch and cannot host a test runner's taps (M7).
     public private(set) var autoPlayAfterMs: Int?
     /// Number of scripted reader-interaction iterations to run after the
-    /// reader opens, warmups included. Nil = off. Debug-only benchmark driver.
+    /// reader opens, warmups included. Nil = off. Debug and Developer driver.
     public private(set) var interactionIterations: Int?
+    /// Warmup iterations at the start of a scripted interaction run. Defaults
+    /// to 3; only read when `interactionIterations` is set.
+    public private(set) var warmupIterations = 3
     /// Telemetry output directory for benchmark runs. Nil = the stock
-    /// Application Support directory. Debug-only.
+    /// Application Support directory. Debug and Developer only.
     public private(set) var telemetryDirectory: String?
+    /// Store directory for benchmark runs. Nil = the stock Application
+    /// Support directory. Debug-only.
+    public private(set) var storeDirectory: String?
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
     public private(set) var benchmarkExit: BenchmarkExit?
@@ -200,11 +212,27 @@ public struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["warmups"] {
+            if let count = Int(raw), (0 ... 1_000).contains(count) {
+                warmupIterations = count
+            } else {
+                warnings.append("ignored warmups=\(raw): expected count 0...1000")
+            }
+        }
+
         if let raw = values["telemetryDir"] {
             if raw.isEmpty {
                 warnings.append("ignored telemetryDir: the value is empty")
             } else {
                 telemetryDirectory = raw
+            }
+        }
+
+        if let raw = values["storeDir"] {
+            if raw.isEmpty {
+                warnings.append("ignored storeDir: the value is empty")
+            } else {
+                storeDirectory = raw
             }
         }
 
@@ -237,7 +265,7 @@ public struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "interactions", "telemetryDir", "benchmarkExit",
+        "interactions", "warmups", "telemetryDir", "storeDir", "benchmarkExit",
     ]
 
     private static func pace(from raw: String?) -> Int? {
