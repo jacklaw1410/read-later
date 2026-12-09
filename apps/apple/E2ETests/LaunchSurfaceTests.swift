@@ -50,7 +50,7 @@ final class LaunchSurfaceTests: XCTestCase {
             "a skipped reset left the stale store entry in place"
         )
         XCTAssertGreaterThan(
-            stored[.size] as? NSNumber ?? 0,
+            (stored[.size] as? NSNumber)?.intValue ?? 0,
             0,
             "the seeded store was not written under --debug.storeDir"
         )
