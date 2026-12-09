@@ -170,6 +170,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.interactionperftests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
         TEST_TARGET_NAME: ReadLater
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
