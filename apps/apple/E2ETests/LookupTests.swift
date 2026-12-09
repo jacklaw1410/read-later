@@ -78,7 +78,8 @@ final class LookupTests: XCTestCase {
         func dismissCard() {
             guard eitherCard.exists else { return }
             JourneySteps.front(app)
-            let scrim = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+            let wash = app.scrollViews[AccessibilityID.readerWash]
+            let scrim = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
             #if os(macOS)
             scrim.click()
             #else
