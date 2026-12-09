@@ -181,7 +181,7 @@ For macOS, replace the destination with `-destination 'platform=macOS'` and add 
 `CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO`.
 
 A journey launches the built app, taps real views and uses the scripted voice.
-It asserts wiring, not voice timing. Voice timing belongs to the unit tests.
+It asserts wiring, not voice timing.
 
 The background test (`LifecycleTests.test_backgroundPausesAndReturns`) is
 iOS-only: it presses the Home button, which macOS has no equivalent for, so it
@@ -248,7 +248,7 @@ the same pixels. Launch it with `open -n`, or run the binary in
 
 Known limitation: in a `--snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances
-the wash itself (`simulateWash`, DEBUG builds only) at the measured reference
+the wash itself (`simulateWash`, Debug and Developer builds) at the measured reference
 pace of 429 ms a word. Screenshots show where the voice would be, not live
 speech tracking.
 

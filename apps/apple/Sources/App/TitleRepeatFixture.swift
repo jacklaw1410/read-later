@@ -1,9 +1,6 @@
+#if DEBUG || DEVELOPER
 import Foundation
 import ReadLaterCore
-
-// Compiled in every configuration: the Developer app seeds this fixture, and a
-// custom Xcode configuration's compilation condition does not reach this
-// package target. Production Release never references it.
 
 /// Test-only article for the title-repeat journey.
 ///
@@ -12,17 +9,17 @@ import ReadLaterCore
 /// `SwiftSoupExtractor` and the real `SpokenPlanBuilder`, so the journey proves
 /// the drop where it runs instead of hand-building the result.
 /// `--debug.article=title-repeat-fixture` seeds it into the store.
-public enum TitleRepeatFixture {
-    public static let title = "The bench, the model"
-    public static let repeated = "The bench, the model."
-    public static let firstParagraph = "A slow bench tells the truth about a model. Train three seeds, write down every number, and let the table carry the weight it was built to carry."
-    public static let secondParagraph = "The reader should meet the first paragraph, not the title again. A page that repeats itself costs a reader their place."
+enum TitleRepeatFixture {
+    static let title = "The bench, the model"
+    static let repeated = "The bench, the model."
+    static let firstParagraph = "A slow bench tells the truth about a model. Train three seeds, write down every number, and let the table carry the weight it was built to carry."
+    static let secondParagraph = "The reader should meet the first paragraph, not the title again. A page that repeats itself costs a reader their place."
 
-    public static let spokenWords = (firstParagraph + " " + secondParagraph)
+    static let spokenWords = (firstParagraph + " " + secondParagraph)
         .split(whereSeparator: { $0.isWhitespace })
         .count
 
-    public static func makeDocument() -> Document? {
+    static func makeDocument() -> Document? {
         let html = """
         <html><head><title>\(title)</title></head><body><div id="content">
         <p>\(repeated)</p>
@@ -48,3 +45,4 @@ public enum TitleRepeatFixture {
         )
     }
 }
+#endif

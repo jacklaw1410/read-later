@@ -6,10 +6,10 @@ import ReadLaterCore
 import AppKit
 #endif
 
-/// DEBUG-only display-frame recorder for M1 (tap pixel side), M5 (scrub), the
+/// Debug- and Developer-only display-frame recorder for M1 (tap pixel side), M5 (scrub), the
 /// scripted speed change, and sustained playback.
 ///
-/// The whole file compiles out of Release, so shipping behavior cannot
+/// The whole file compiles out of Production Release, so shipping behavior cannot
 /// change. The driver feeds vsync times (`targetTimestamp`, the time the
 /// frame will display) into the `FrameCounter` accumulator and writes one
 /// telemetry event per window:

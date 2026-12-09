@@ -483,7 +483,7 @@ final class ReaderSession {
     /// The snapshot harness runs in a launch where `AVSpeechSynthesizer`
     /// starts an utterance and then delivers no word boundaries at all, so
     /// every screenshot of playback would show word zero. This drives the same
-    /// wash the voice would drive, and nothing else. Release builds do not
+    /// wash the voice would drive, and nothing else. Production Release builds do not
     /// contain it.
     var washWordIndex: Int { washState.wordIndex ?? 0 }
 

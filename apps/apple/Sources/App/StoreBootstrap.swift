@@ -31,7 +31,7 @@ enum StoreBootstrap {
         )
     }
 
-    /// Debug-only seeding for device latency runs (M2/M4 treatment). The
+    /// Debug and Developer seeding for device latency runs (M2/M4 treatment). The
     /// article arrives as base64 in `--debug.seedTextB64` and lands in the
     /// store with its place at word zero, so the test opens the newest
     /// library row instead of typing the raw text. Runs before the library

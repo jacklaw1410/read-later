@@ -172,7 +172,7 @@ struct RootView: View {
         #endif
     }
 
-    /// Debug overrides. Nil in every Release build, so the modifiers below
+    /// Debug overrides. Nil in every Production Release build, so the modifiers below
     /// fall back to the stored choice and the system environment.
     private var debugAppearance: Appearance? {
         #if DEBUG || DEVELOPER

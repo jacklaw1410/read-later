@@ -47,7 +47,7 @@ enum DebugLaunch {
         let speech = AVSpeechController(telemetry: telemetry)
         // Stall evidence is a Debug tool. The controller owns the probe, the
         // probe holds the voice weakly, so there is no cycle and no probe in
-        // a Release build at all.
+        // a Production Release build at all.
         let probe = StallProbe(
             sample: { [weak speech] in speech?.health },
             record: { name, fields in telemetry.record(name, fields: fields) }

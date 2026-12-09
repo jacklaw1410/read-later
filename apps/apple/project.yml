@@ -76,7 +76,7 @@ targets:
           CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
           CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
         Developer:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEVELOPER
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
           CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
           CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
           CODE_SIGN_IDENTITY[sdk=macosx*]: "-"

@@ -5,7 +5,7 @@ import ReadLaterCore
 import AVFoundation
 #endif
 
-/// Debug-only stall probe: the 1 Hz heartbeat and the marks that name a stall.
+/// Debug and Developer stall probe: the 1 Hz heartbeat and the marks that name a stall.
 ///
 /// The voice reports events through `AVSpeechController.onProbe`; this type
 /// decides what to log. It owns its timer, its fields, and its `os` imports,

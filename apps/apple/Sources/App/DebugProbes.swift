@@ -4,9 +4,9 @@ import Foundation
 import QuartzCore
 import ReadLaterCore
 
-/// Debug-only probes for the device latency runs
+/// Debug- and Developer-only probes for the device latency runs
 /// (`read-later-research/spec/device-verification-latency.md`, section 3 and 5).
-/// Compiled out of Release. Launch arguments turn them on:
+/// Compiled out of Production Release. Launch arguments turn them on:
 ///
 ///   --debug.marker=<count>   plays <count> clicks, one per second, starting 2 s
 ///                            after launch. Each click logs `marker.request`.

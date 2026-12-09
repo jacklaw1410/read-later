@@ -26,7 +26,7 @@ public final class AVSpeechController: NSObject, SpeechController {
     private var bridge: SpeechDelegateBridge?
     public var onWord: ((SpokenWordRange) -> Void)?
     public var onStateChange: ((SpeechState) -> Void)?
-    /// Debug-only stall probe. Nil in Release, so every call is one optional
+    /// Debug and Developer stall probe. Nil in Production Release, so every call is one optional
     /// check. The probe owns its timer and its log lines; this class only
     /// reports what happened.
     public var onProbe: ((SpeechProbeEvent) -> Void)?
