@@ -1,14 +1,14 @@
-#if DEBUG
+#if DEBUG || DEVELOPER
 import Foundation
 import ReadLaterCore
 #if os(macOS)
 import AppKit
 #endif
 
-/// The whole Debug-only benchmark surface. This file is the only place the
-/// app learns about `--debug.telemetryDir`, `--debug.benchmarkExit` and
-/// `--debug.interactions` beyond `LaunchOptions`, and nothing here compiles
-/// into Release.
+/// The whole Debug- and Developer-only benchmark surface. This file is the
+/// only place the app learns about `--debug.telemetryDir`,
+/// `--debug.benchmarkExit` and `--debug.interactions` beyond `LaunchOptions`,
+/// and nothing here compiles into Production Release.
 ///
 /// Two call sites: `ReadLaterApp.init` arms the launch exit, and `RootView`
 /// starts the interaction driver once.
@@ -37,7 +37,7 @@ enum DebugBenchmark {
     }
 
 
-    static let warmupIterations = 3
+    static var warmupIterations: Int { DebugLaunch.options.warmupIterations }
     /// The `FrameCounter` tap window caps at 120 frames, about 2 s at 60 Hz.
     /// Wait past that so a stuck window reports `missing` instead of racing
     /// the next tap.
@@ -81,6 +81,7 @@ enum DebugBenchmark {
                 "iteration": String(index),
                 "warmup": warmup ? "1" : "0",
                 "voice": voice,
+                "pace": voicePace,
             ]
 
             // Capture the mark before the tap: a stale window from the previous
@@ -204,6 +205,8 @@ enum DebugBenchmark {
             "iterations": String(iterations),
             "warmup": String(warmups),
             "measured": String(iterations - warmups),
+            "voice": voice,
+            "pace": voicePace,
         ], failed: false)
     }
 
@@ -232,6 +235,15 @@ enum DebugBenchmark {
             fields["frame"] = seen ? "present" : "missing"
         }
         telemetry.record(TelemetryName.benchmarkInteraction, fields: fields)
+    }
+
+    private static var voicePace: String {
+        switch DebugLaunch.options.voice {
+        case .system:
+            return "system"
+        case let .scripted(millisecondsPerWord):
+            return String(millisecondsPerWord)
+        }
     }
 
     private static var voiceName: String {

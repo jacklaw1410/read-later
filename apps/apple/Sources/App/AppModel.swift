@@ -43,7 +43,7 @@ final class AppModel {
     /// synthesizer; a debug launch can substitute the scripted voice.
     @MainActor
     private static func makeSpeech(telemetry: TelemetryHub) -> SpeechController {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         return DebugLaunch.makeSpeech(telemetry: telemetry)
         #else
         return AVSpeechController(telemetry: telemetry)

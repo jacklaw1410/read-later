@@ -181,7 +181,7 @@ For macOS, replace the destination with `-destination 'platform=macOS'` and add 
 `CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO`.
 
 A journey launches the built app, taps real views and uses the scripted voice.
-It asserts wiring, not voice timing. Voice timing belongs to the unit tests.
+It asserts wiring, not voice timing.
 
 The background test (`LifecycleTests.test_backgroundPausesAndReturns`) is
 iOS-only: it presses the Home button, which macOS has no equivalent for, so it
@@ -203,10 +203,31 @@ A journey can override one field of the preset:
 | `--debug.animations` | `on`, `off` |
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
+| `--debug.snapshot` | a directory for the snapshot harness (§7) |
 
-The surface is DEBUG-only. No flag means production behaviour. The Release
+`--debug.snapshot` starts the harness; the rows above override a preset field.
+
+The interaction runner also passes `--debug.interactions` (4 to 10000),
+`--debug.warmups` (0 to 1000, default 3), `--debug.telemetryDir`, and
+`--debug.storeDir`. The snapshot harness reads `--debug.snapshot` (§7). The
+interaction count must exceed the warmup count: the
+driver runs the warmups, then measures the rest. A store directory override
+points the resume store and the debug reset at the same directory. Reset deletes
+only `store.sqlite`, `store.sqlite-wal`, and `store.sqlite-shm`, never the
+directory itself.
+
+The surface compiles in `Debug` and in the Release-optimized `Developer`
+configuration. No flag means production behaviour. The Production Release
 binary must not contain the `--debug.` marker. An unknown key or a bad value is
 ignored with a warning, never a crash.
+
+`Developer` sets `DEVELOPER` on the app target only: Xcode does not deliver a
+custom config's compilation condition to local SwiftPM package targets. The
+launch parser therefore lives in the app target (`Sources/App/LaunchOptions.swift`).
+Parser unit coverage is integration-only. `E2ETests/LaunchSurfaceTests.swift`
+launches the interaction driver with a temporary store and asserts both the
+`benchmark.done` warmup count and the store file under `--debug.storeDir`.
+Stage and launch performance gates stay on Production Release.
 
 ## 7. The snapshot harness
 
@@ -220,22 +241,25 @@ captures grab the attached sheet, not the parent behind it. The model owns the
 two presentation flags, so the harness raises the same sheets the buttons
 raise.
 
-Launch it with `open -n` and pass the output directory after `--snapshot`:
+Build the Developer app, then launch it with `open -n` and pass the output
+directory in `--debug.snapshot`:
 
 ```bash
 cd apps/apple
-open -n ./build/Build/Products/Debug/ReadLater.app --args --snapshot /tmp/rlsnap
+xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
+  -destination 'platform=macOS' \
+  -derivedDataPath build -configuration Developer build
+open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
 ```
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
-Without a directory, they land in a `readlater-snapshots` temp folder.
 The harness pins the window to 430 × 760, so two runs of the same build write
-the same pixels. Launch it with `open -n`, or run the binary in
-`Contents/MacOS` directly. Both write captures.
+the same pixels. Open the app bundle with `open -n`, as in the command above.
+Running `Contents/MacOS/ReadLater` directly writes no captures.
 
-Known limitation: in a `--snapshot` launch, `AVSpeechSynthesizer` starts the
+Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances
-the wash itself (`simulateWash`, DEBUG builds only) at the measured reference
+the wash itself (`simulateWash`, Debug and Developer builds) at the measured reference
 pace of 429 ms a word. Screenshots show where the voice would be, not live
 speech tracking.
 
@@ -246,8 +270,8 @@ speech tracking.
 | `xcodebuild: error: The project 'ReadLater.xcodeproj' does not exist` | `xcodegen generate` never ran, or the file list changed | Run `xcodegen generate` in `apps/apple`, then retry |
 | `Ad Hoc code signing is not allowed with SDK 'iOS 27.2'` | Ad-hoc signing (`CODE_SIGN_IDENTITY="-"` with signing on) against the iOS SDK | Use `CODE_SIGNING_ALLOWED=NO` for simulator builds. Seen in the past; on Xcode 27.2 ad-hoc signing also builds clean |
 | Simulator list is empty or the build asks for a runtime | iOS simulator runtime is not installed | Run `xcodebuild -downloadPlatform iOS` (about 7 GB), then retry |
-| No PNGs appear after a snapshot run | Binary was run directly instead of through LaunchServices | Launch with `open -n … --args --snapshot <dir>`, not by path to the binary |
-| Wash stays on word zero in a `--snapshot` launch | Word-boundary callbacks do not arrive in that launch | Expected. The harness drives the wash itself. See §7 |
+| No PNGs appear after a snapshot run | Binary was run directly instead of through LaunchServices, or the harness is not in a Debug/Developer build | Launch with `open -n … --args --debug.snapshot=<dir>`, not by path to the binary |
+| Wash stays on word zero in a `--debug.snapshot` launch | Word-boundary callbacks do not arrive in that launch | Expected. The harness drives the wash itself. See §7 |
 | `error: Could not find Package.swift` in `packages/ReadLaterTestKit` | TestKit is a source library inside the app project, not a package | Do not run `swift test` there. Test it through the packages that use it |
 | `The app identifier "…" cannot be registered to your development team because it is not available` | the bundle id is already registered to another Apple team; ids are unique across all accounts | Change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` to a unique id, then `xcodegen generate` |
 | `No profiles for '…' were found` | Xcode has not created a profile for this bundle id and team | Add `-allowProvisioningUpdates` so xcodebuild can register the App ID |

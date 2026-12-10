@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The portable baseline record. It does not depend on Xcode's baseline file
@@ -19,8 +21,20 @@ pub struct Record {
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at: Option<String>,
+    /// Hash of the conditions that change what a measurement means. Missing on
+    /// records written before regimes existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regime_version: Option<String>,
+    /// Run-keyed location under the suite prefix, for example
+    /// `records/main/<sha>-<run_id>.json`. Missing on old records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<Threshold>,
+    /// Number of `main` records this record was aggregated from. Missing on a
+    /// record written before aggregation existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_records: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -37,9 +51,36 @@ pub struct Row {
 /// identity reviewable instead of hiding it in test names.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Manifest {
+    /// Identity of the manifest shape itself, independent of the harness.
+    #[serde(default = "default_manifest_schema")]
+    pub schema: u32,
     pub suite: String,
     pub configuration: String,
+    /// What the harness does to produce a sample. Declared here so a regime
+    /// change is reviewable next to the rows it affects.
+    #[serde(default)]
+    pub harness: HarnessRegime,
     pub rows: Vec<ManifestRow>,
+}
+
+pub const DEFAULT_MANIFEST_SCHEMA: u32 = 1;
+
+fn default_manifest_schema() -> u32 {
+    DEFAULT_MANIFEST_SCHEMA
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct HarnessRegime {
+    #[serde(default)]
+    pub schema: String,
+    #[serde(default)]
+    pub statistic: String,
+    /// Iteration count per harness arm, plus `default` for any arm not listed.
+    #[serde(default)]
+    pub iterations: BTreeMap<String, u32>,
+    /// Warmup policy name, for example `untimed-pass-for:record,invariant`.
+    #[serde(default)]
+    pub warmup: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -108,6 +149,14 @@ fn default_max_percent_relative_standard_deviation() -> f64 {
 pub const DEFAULT_MAX_PERCENT_REGRESSION: f64 = 25.0;
 pub const DEFAULT_MAX_REGRESSION_SECONDS: f64 = 0.01;
 pub const DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION: f64 = 25.0;
+
+impl Threshold {
+    /// The gate fails when the mean exceeds the larger of the percentage
+    /// budget and the absolute budget.
+    pub fn limit(&self, baseline: f64) -> f64 {
+        baseline + (baseline * self.max_percent_regression / 100.0).max(self.max_regression_seconds)
+    }
+}
 
 impl Samples {
     pub fn from_values(values: Vec<f64>) -> Result<Self, String> {

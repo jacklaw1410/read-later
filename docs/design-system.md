@@ -87,10 +87,15 @@ Change a value:
 3. Run the same command with `-- --check`. It must pass.
 4. Build the app. Take snapshots. Compare them.
 
-Compare snapshots with `apps/apple/Sources/App/SnapshotHarness.swift`:
-`ReadLater.app/Contents/MacOS/ReadLater --snapshot <dir>`. The harness pins the
-window to 430 × 760, so two runs produce the same pixels. A token change that
-only moves values shows as identical captures.
+Compare snapshots with `apps/apple/Sources/App/SnapshotHarness.swift`. Build the
+Developer app and open the bundle; the canonical command is in root README §7:
+
+```bash
+open -n ReadLater.app --args --debug.snapshot=<dir>
+```
+
+The harness pins the window to 430 × 760, so two runs produce the same pixels.
+A token change that only moves values shows as identical captures.
 
 Add a semantic role:
 

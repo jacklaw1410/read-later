@@ -17,7 +17,11 @@ report-only while the XCTest gate is rolled out.
 - Tests: `StagePerformanceTests`.
 - Corpus: `027-hn`, `095-sciencedaily`, `004-averages`, `005-great-work`, all
   from `fixtures/pages/` and bundled as test resources.
-- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations.
+- Metric: `com.apple.dt.XCTMetric_Clock.time.monotonic`, 20 iterations for most
+  arms. `invariant`, `sha256`, and `save` use 100, `library` uses 50, and
+  `record` uses 200. Those arms also run one untimed warmup pass over the
+  selected fixtures, so a sub-millisecond operation is not judged by scheduler
+  or cache noise in the first sample.
 
 Every gated arm (`extract`, `plan`, `invariant`, `sha256`, `save`, `seed`,
 `library`, `record`) has one aggregate test over the four fixtures and one test
@@ -47,6 +51,39 @@ app to reach the foreground and present a window, then terminates it. It does
 not use the Debug launch exit hook. The baseline record states
 `"configuration": "release"`.
 
+### Interaction
+
+- Target: `ReadLaterInteractionPerformanceTests` in `apps/apple`.
+- Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
+- Test: `InteractionPerformanceTests/testDeveloperInteractionDriverCompletes`.
+- Fixture: `fixtures/bench/interaction.txt`, passed as base64 at launch.
+- Driver: play, pause, scrub, lookup hit, lookup miss and card close, with
+  configurable warm-up and measured iterations.
+- Metric: none gated yet. The run records telemetry intent rows so later
+  tickets can attach signpost metrics.
+
+The runner launches the Developer app with `--debug.` arguments. The app seeds
+the fixture into the resume store, opens the newest saved place, selects the
+scripted voice and pace, and runs after `reader.entered`. The runner passes
+`--debug.storeDir` so the fixture never lands in the user's store; a Developer
+launch without it uses the app's normal store. A normal launch passes none of
+these arguments, so it keeps the system voice and its own store. The lookup hit
+uses the bundled demo pack and the miss uses a non-word, so neither needs the
+network.
+
+`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts.
+The smoke keeps the prior Release interaction regime: pace 80, three warm-ups,
+and twenty measured iterations. A focused `LaunchOptions` unit test parses a
+non-default pace of 120 and one warm-up, so dropping either key fails separately
+from the end-to-end run. Every intent writes a `benchmark.interaction` row with
+its iteration, warm-up mark, voice, pace, outcome and the state each wait
+observed. The run closes with one `benchmark.done` row carrying the warm-up and
+measured counts.
+
+The smoke proves the fixture plan, scripted voice, warm-up and measured counts,
+telemetry directory, and store directory on the preserved regime. It gates no
+metric. Stage and launch stay on Production Release.
+
 ## Manifests
 
 The test identity, arm and fixture mapping lives in a reviewed manifest, not in
@@ -61,53 +98,134 @@ exported to the report but is not rendered.
 ## R2 layout
 
 All writes use the existing public `read-later-dev` bucket under
-`benchmarks/native/v2/`.
+`benchmarks/native/v2-xcode27-20261123.0387.2-27B52/`. The previous
+`benchmarks/native/v2/` records are legacy Xcode 16.4 and are not compared
+across toolchains.
 
-- `stage/latest.json` — current stage baseline. Last write.
-- `stage/records/main/<sha>.json` — immutable stage records.
-- `launch/latest.json` — current launch baseline. Last write.
-- `launch/records/main/<sha>.json` — immutable launch records.
+- `stage/latest.json` — current stage record. Last write.
+- `stage/history.json` — schema 2 run-keyed entries, newest first, each with its record key, head SHA, run ID, recording time and regime version.
+- `stage/records/main/<sha>-<run_id>.json` — immutable stage records, one per `main` run.
+- `launch/latest.json` — current launch record. Last write.
+- `launch/history.json` — run-keyed entries, newest first.
+- `launch/records/main/<sha>-<run_id>.json` — immutable launch records, one per
+  `main` run.
+
+A record keeps the head SHA, run ID, recording time and `regime_version`.
+`regime_version` hashes the harness schema, center statistic, iteration counts,
+warmup policy, manifest schema, Xcode version, runner image and destination
+architecture. Application or package code is not an input, so an ordinary change
+keeps the version. The harness declares those inputs in its manifest's `harness`
+block.
 
 A missing pointer is a normal first run. The job measures, renders a bootstrap
 baseline from that measurement, reruns the suite to prove the round-trip, and
-publishes nothing on a pull request. A main run writes the record and then the
-pointer.
+publishes nothing on a pull request. A main run writes one immutable record per
+run, prepends its key to the history, and writes the pointer last.
+
+`history.json` is schema 2. A schema 1 index of bare SHA strings is read as
+legacy and rewritten to schema 2 on the next main record. An unsupported schema,
+an object entry without a key, or a schema entry of the wrong shape is an error,
+not a skip.
+
+The gate fetches `history.json` and aggregates the recorded means into a median
+per test. When the history is absent, it falls back to `latest.json`. A history
+entry that names a missing or unreadable record is an error, not a skip. The
+aggregate keeps the record schema; the optional `baseline_records` field states
+how many main records contributed.
 
 The record keeps the runner image, Xcode version, architecture, destination and
 the measured configuration. The baseline is rendered for that destination UUID
 under `ReadLater.xcodeproj/xcshareddata/xcbaselines/`.
 
+## Known limitations
+
+History is read-modify-write. The publish step reads `history.json`, adds the
+record, and writes it back with `wrangler r2 object put`. Wrangler exposes no
+`If-Match` or ETag option for that command, and the workflow has no S3 client
+credentials for a conditional write. The write is therefore not conditional.
+Two main runs on different SHAs are in different concurrency groups and can
+overlap; the later writer can drop the other entry. A run cancelled after the
+record PUT and before the history PUT leaves a record that the index does not
+name. Re-running the failed job heals its own entry, but nothing lists
+`records/main/` to find an orphan. #152 must reconcile the window by listing the
+record prefix and not by trusting the index alone.
+
+`regime_version` hashes declared harness values, not the Swift implementation. A
+harness code change that does not update the manifest's `harness` block is not
+detected. The manifest is the declaration of record, and a harness change must
+update it.
+
 ## Pull request
 
-`benchmark` runs one matrix job per suite, both report-only in branch protection:
+`benchmark` runs the stage and launch suites, both report-only in branch
+protection. A separate `interaction (smoke)` job runs the Developer interaction
+suite on pull requests without comparing a baseline or gating a metric.
 
-1. Pull `<suite>/latest.json` from R2.
-2. Render it as an XCTest baseline for the pinned destination.
-3. Run the Release suite.
-4. Export every row from the result bundle into `current.json`.
-5. If there was no baseline, render a bootstrap baseline from `current.json`,
+1. Pull `<suite>/history.json` and up to three run-keyed records from R2. When
+   the history is absent, fall back to `<suite>/latest.json`.
+2. Aggregate the records into a median baseline per test.
+3. Render it as an XCTest baseline for the pinned destination. The rendered
+   limits are explicitly `1000000000` for percent regression, absolute
+   regression seconds, and percent RSD. That is effectively unbounded: XCTest
+   only loads the baseline and reports metrics, so it cannot fail on a metric
+   comparison, including a noisy sample over 100% RSD. The Rust gate keeps the
+   25% comparison.
+4. Run the Release suite.
+5. Export every row from the result bundle into `current.json`. A missing gated
+   row fails the export.
+6. Classify the measurement against the real 25% limits. A single-sample
+   outlier or an RSD breach is variance; retry the suite once. A consistent mean
+   regression does not retry.
+7. If there was no baseline, render a bootstrap baseline from `current.json`,
    rerun the suite, and check that XCTest loaded `baselineAverage`.
-6. Report the table and fail the job when the native baseline fails.
+8. Report the table, the contributing record count, the classification, and the
+   retry result. The report records a failed comparison; the job stays green.
+
+The native benchmark gate reports on pull requests and does not block them. A
+regression or variance classification is a warning annotation and a successful
+job; the report is the signal. A missing measurement, a missing baseline, an
+unloaded rendered baseline, a structural classification finding such as
+`missing-baseline` or `invalid-baseline`, or a failed measured suite still
+fails the job. The check is not required in branch protection.
+A `workflow_dispatch` runs the gate for the selected branch against the same
+main baseline, so the classification can be exercised without opening a PR.
 
 ## Main
 
 The record job runs the same suite without a baseline fetch:
 
 1. Measure the suite.
-2. Export the full record, including reference rows.
-3. Publish `records/main/<sha>.json` as immutable.
-4. Publish `latest.json` last.
+2. Export the full record, including reference rows, its run key and its regime.
+3. Publish `records/main/<sha>-<run_id>.json` as immutable.
+4. Publish `history.json` with the new entry first.
+5. Publish `latest.json` last.
 
 ## Thresholds
 
-The renderer writes the XCTest baseline thresholds:
+The Rust gate applies these comparison thresholds:
 
 - `maxPercentRegression` = 25
 - `maxRegression` = 0.01 s
 - `maxPercentRelativeStandardDeviation` = 25
 
+The XCTest baseline rendered for a gate run does not carry these values. It
+carries the effectively unbounded bootstrap-only limits described above, so
+XCTest only loads the baseline and reports metrics.
+
 The report limit uses the larger of the percentage budget and the absolute
 budget, matching the old telemetry rule.
+
+The limits do not move for the aggregate baseline; only the baseline value
+changes. The gate compares the current mean against the median of the last three
+main records. After a failed XCTest measurement, `benchmark classify` reports
+one of:
+
+- **consistent regression** — the mean is over the limit and more than one
+  sample is over it; fail without a retry.
+- **variance** — the mean is over the limit from one sample only, or the
+  relative standard deviation is over 25%; retry the suite once.
+- **pass** — no gated row exceeds either limit.
+- **inconclusive** — no gated row was available to classify.
 
 ## Prove the gate
 
@@ -115,15 +233,15 @@ Stage:
 
 1. Add a deliberate delay to a gated arm, for example
    `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
-2. Open a pull request with the delay. The `gate (stage)` job fails on the
-   native XCTest baseline.
+2. Open a pull request with the delay. The `gate (stage)` report records a
+   consistent regression and no retry; the job stays green.
 
 Launch:
 
 1. Add a deliberate delay before the first frame, for example
    `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
-2. Open a pull request. The `gate (launch)` job fails on the measured launch
-   interval.
+2. Open a pull request. The `gate (launch)` report records the failed
+   comparison; the job stays green.
 
 ## Tool
 
@@ -131,15 +249,24 @@ Launch:
 
 ```bash
 benchmark export --metrics <json> --manifest <json> --runner-image <id> \
-  --xcode <version> [--destination <json>] --head-sha <sha> \
+  --xcode <version> [--destination <json>] --head-sha <sha> --run-id <id> \
   [--max-percent-regression <percent>] [--max-regression-seconds <seconds>] \
   [--max-relative-standard-deviation <percent>] --out <json>
 benchmark render --record <json> --manifest <json> \
   --project apps/apple/ReadLater.xcodeproj --target <name>
 benchmark report --current <json> [--baseline <json>] --outcome <value> \
-  --markdown <file>
+  [--classification <json>] [--retry-classification <json>] --markdown <file>
+benchmark aggregate --records <a.json,b.json,c.json> --out <json>
+benchmark classify --current <json> --baseline <json> --out <json>
+benchmark history --record <json> [--history <json>] [--latest <json>] \
+  --out <json>
 benchmark generate --manifest <json> --out <swift> [--check]
 ```
+
+`export` writes a run key only when both `--head-sha` and `--run-id` are present.
+`history` requires that key, adds the entry newest first, and rejects a record
+without one. `--history` reads the previous index; `--latest` seeds an index that
+does not exist yet.
 
 `export` reads `xcrun xcresulttool get test-results metrics --format json` and
 selects every manifest row. A metric selector can be the exact identifier, a
@@ -156,6 +283,11 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `apps/apple/PerformanceTests/StagePerformanceHarness.swift`
 - `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift`
 - `apps/apple/LaunchPerformanceTests/LaunchPerformanceTests.swift`
+- `apps/apple/InteractionPerformanceTests/InteractionPerformanceTests.swift`
+- `apps/apple/Sources/App/LaunchOptions.swift`
+- `apps/apple/Sources/App/DebugLaunch.swift`
+- `apps/apple/Sources/App/DebugBenchmark.swift`
+- `fixtures/bench/interaction.txt`
 - `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the

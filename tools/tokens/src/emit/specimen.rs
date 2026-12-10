@@ -480,7 +480,7 @@ pub fn emit_index(doc: &Doc) -> Result<String, String> {
     );
 
     out.push_str(
-        "<section>\n<h2>2 · Captures</h2>\n<p>No PNG is committed. Take them locally with <code class=\"t-code\">ReadLater.app/Contents/MacOS/ReadLater --snapshot &lt;dir&gt;</code> from <code class=\"t-code\">apps/apple/Sources/App/SnapshotHarness.swift</code>; the harness pins the window to 430 by 760. A release copies the set into <code class=\"t-code\">evidence/</code>, dated, never edited.</p>\n</section>\n",
+        "<section>\n<h2>2 · Captures</h2>\n<p>No PNG is committed. Take them locally with <code class=\"t-code\">open -n ReadLater.app --args --debug.snapshot=&lt;dir&gt;</code> from <code class=\"t-code\">apps/apple/Sources/App/SnapshotHarness.swift</code>; the root README §7 has the canonical Developer command. The harness pins the window to 430 by 760. A release copies the set into <code class=\"t-code\">evidence/</code>, dated, never edited.</p>\n</section>\n",
     );
 
     out.push_str(&format!(

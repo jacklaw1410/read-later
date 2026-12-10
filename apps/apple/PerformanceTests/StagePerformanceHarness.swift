@@ -14,7 +14,10 @@ import XCTest
 /// Shared setup and measurement for the generated matrix in
 /// `StagePerformanceTests.generated.swift`.
 class StagePerformanceHarness: XCTestCase {
-    private static let iterations = 20
+    private static let defaultIterations = 20
+    /// Sub-millisecond and store-backed arms need more samples and one untimed
+    /// pass. At 20 samples a scheduler or cache stall dominates the relative
+    /// standard deviation without changing the operation being measured.
     private static let corpus = ["027-hn", "095-sciencedaily", "004-averages", "005-great-work"]
 
     enum Arm: String {
@@ -65,6 +68,28 @@ class StagePerformanceHarness: XCTestCase {
 
     // MARK: - Measurement
 
+    private static func iterations(for arm: Arm) -> Int {
+        switch arm {
+        case .record:
+            return 200
+        case .invariant, .sha256, .save:
+            return 100
+        case .library:
+            return 50
+        default:
+            return defaultIterations
+        }
+    }
+
+    private static func needsWarmup(_ arm: Arm) -> Bool {
+        switch arm {
+        case .invariant, .sha256, .save, .library, .record:
+            return true
+        default:
+            return false
+        }
+    }
+
     func measure(_ arm: Arm, fixture label: String? = nil) throws {
         let fixtures = try makeFixtures()
         defer {
@@ -77,8 +102,14 @@ class StagePerformanceHarness: XCTestCase {
         }
         XCTAssertEqual(selected.count, label == nil ? Self.corpus.count : 1)
 
+        if Self.needsWarmup(arm) {
+            for fixture in selected {
+                _ = Self.work(arm, fixture: fixture)
+            }
+        }
+
         let options = XCTMeasureOptions()
-        options.iterationCount = Self.iterations
+        options.iterationCount = Self.iterations(for: arm)
         measure(metrics: [XCTClockMetric()], options: options) {
             for fixture in selected {
                 let result = Self.work(arm, fixture: fixture)

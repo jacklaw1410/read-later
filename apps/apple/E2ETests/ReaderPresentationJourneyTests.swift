@@ -19,7 +19,7 @@ import AppKit
 /// The footnote marker journey and the lookup miss-card journey also live
 /// here, on the shipped sample and paste paths rather than the fixture.
 ///
-/// Runs against the DEBUG-only
+/// Runs against the Debug and Developer only
 /// `--debug.article=reader-presentation-fixture` article: one figure with
 /// alt text, one wide table with a caption, one code block, one formula and
 /// one tracking pixel. The demo article carries no figure alt and no table
@@ -397,7 +397,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         // One field takes a link or a paragraph; no mode switch.
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
-        JourneySteps.tap(app, field)
+        JourneySteps.focus(app, field)
         // "zxqv" is word-shaped but in neither the system dictionary (which
         // never answers on iOS) nor the demo pack, so every tap is a miss.
 #if os(macOS)

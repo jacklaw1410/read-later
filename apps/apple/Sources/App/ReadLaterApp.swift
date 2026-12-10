@@ -14,7 +14,7 @@ struct ReadLaterApp: App {
     private let telemetry: TelemetryHub
 
     init() {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         // Prepare first: a reset must clear defaults and the store before any
         // state reads them, or the process keeps the pre-reset values.
         DebugLaunch.prepare()
@@ -24,7 +24,7 @@ struct ReadLaterApp: App {
         // afterwards; the last call wins, so this needs no configuration
         // switch of its own.
         telemetry.configure()
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         DebugProbes.start()
         DebugBenchmark.prepare(telemetry: telemetry)
         #endif
@@ -55,7 +55,7 @@ struct ReadLaterApp: App {
         let machine = withUnsafeBytes(of: &info.machine) { raw in
             String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
         }
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         let configuration = "debug"
         #else
         let configuration = "release"

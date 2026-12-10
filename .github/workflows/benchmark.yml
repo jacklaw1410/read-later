@@ -4,8 +4,9 @@ name: benchmark
 # from R2 and runs the Release performance tests report-only. A main run
 # measures first, then publishes the next baseline for its suite.
 #
-# The PR jobs are regular checks but are not required in branch protection yet.
-# A red run reports a regression without blocking the merge.
+# The PR jobs are report-only: a performance comparison failure is a warning
+# annotation, not a failed check. A missing measurement or baseline still fails.
+# The report is the signal, and the job is not required in branch protection.
 
 on:
   pull_request:
@@ -16,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: benchmark-${{ github.event.pull_request.head.sha || github.sha }}
@@ -24,21 +26,28 @@ concurrency:
 env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
-  PREFIX: benchmarks/native/v2
+  # Xcode 27.2 on the 20261123.0387.2 image is a new toolchain, so its
+  # baselines live under their own prefix keyed to the image and build.
+  # The gate bootstraps report-only until main records the first baseline;
+  # 16.4 records under v2 stay readable but are legacy.
+  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
-  # The bootstrap rerun only proves that XCTest loads the rendered baseline.
-  # It runs on a cold DerivedData, so its thresholds must not enforce regression.
-  MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000"
-  MAX_REGRESSION_SECONDS_BOOTSTRAP: "1000"
-  MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "100"
+  # The rendered baseline exists only so XCTest loads a baseline and reports
+  # metrics. These limits are effectively unbounded, so XCTest cannot fail on a
+  # metric comparison: 1e9 percent regression, 1e9 seconds, and 1e9 percent
+  # relative standard deviation. The Rust gate owns the 25 percent comparison
+  # and variance classification. The bootstrap rerun uses the same limits.
+  MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000000000"
+  MAX_REGRESSION_SECONDS_BOOTSTRAP: "1000000000"
+  MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "1000000000"
 
 jobs:
   gate:
     name: gate (${{ matrix.suite }})
-    if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -57,7 +66,7 @@ jobs:
             result: ReadLaterLaunchPerformance.xcresult
             bootstrap: LaunchBootstrap.xcresult
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
       TARGET: ${{ matrix.target }}
@@ -67,6 +76,13 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: pull the main baseline from R2
@@ -74,28 +90,98 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/benchmark
-          code="$(curl -sSL -o artifacts/benchmark/baseline.json -w '%{http_code}' \
-            "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
           present=false
+          saw_reference=false
+          record_list=artifacts/benchmark/history-records.txt
+          : > "$record_list"
+          history=artifacts/benchmark/history.json
+          code="$(curl -sSL -o "$history" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
           case "$code" in
             200)
-              if ! jq -e --arg suite "$SUITE" \
-                '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
-                artifacts/benchmark/baseline.json >/dev/null; then
-                echo "::error::cannot read the baseline: malformed record"
+              saw_reference=true
+              if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
+                echo "::error::malformed baseline history"
                 exit 1
               fi
-              present=true
+              if ! jq -e '([.records[]? | select(type == "object") | select(((.key | type) != "string") or ((.key // "") == ""))] | length) == 0' \
+                "$history" >/dev/null; then
+                echo "::error::baseline history entry has no key"
+                exit 1
+              fi
+              jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
+                | head -n 3 > "$record_list"
               ;;
-            404)
-              echo "::notice::no $SUITE baseline yet; this run bootstraps one"
-              rm -f artifacts/benchmark/baseline.json
-              ;;
+            404) ;;
             *)
-              echo "::error::cannot read the baseline: HTTP $code"
+              echo "::error::cannot read the baseline history: HTTP $code"
               exit 1
               ;;
           esac
+          latest=artifacts/benchmark/latest.json
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          case "$latest_code" in
+            200) saw_reference=true ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the baseline pointer: HTTP $latest_code"
+              exit 1
+              ;;
+          esac
+          if [ ! -s "$record_list" ] && [ "$latest_code" = "200" ]; then
+            jq -r '.key // empty' "$latest" > "$record_list"
+          fi
+          baselines=""
+          count=0
+          valid=0
+          while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            count=$((count + 1))
+            target="artifacts/benchmark/main-$count.json"
+            code="$(curl -sSL -o "$target" -w '%{http_code}' \
+              "$PUBLIC/$PREFIX/$SUITE/$key" || true)"
+            if [ "$code" != "200" ]; then
+              echo "::error::cannot read main record $key: HTTP $code"
+              exit 1
+            fi
+            if ! jq -e --arg suite "$SUITE" \
+              '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
+              "$target" >/dev/null; then
+              echo "::error::malformed main record $key"
+              exit 1
+            fi
+            baselines="${baselines:+$baselines,}$target"
+            valid=$((valid + 1))
+          done < "$record_list"
+          if [ -z "$baselines" ] && [ "$latest_code" = "200" ]; then
+            if jq -e --arg suite "$SUITE" \
+              '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
+              "$latest" >/dev/null; then
+              baselines="$latest"
+              valid=1
+            else
+              echo "::error::malformed baseline pointer"
+              exit 1
+            fi
+          fi
+          if [ -z "$baselines" ]; then
+            if [ "$saw_reference" = "true" ]; then
+              echo "::error::cannot read the baseline: malformed record"
+              exit 1
+            fi
+            echo "::notice::no $SUITE baseline yet; this run bootstraps one"
+            rm -f "$history" "$latest" artifacts/benchmark/baseline.json
+          else
+            tools/benchmark/target/debug/benchmark aggregate \
+              --records "$baselines" \
+              --out artifacts/benchmark/baseline.json
+            present=true
+            echo "::notice::comparing against $valid main record(s)"
+            if [ "$valid" -lt 3 ]; then
+              echo "::warning::using $valid main record(s) for the median; expected 3"
+            fi
+          fi
           echo "present=$present" >> "$GITHUB_OUTPUT"
       - name: render the XCTest baseline
         if: steps.baseline.outputs.present == 'true'
@@ -106,9 +192,33 @@ jobs:
             --manifest "$MANIFEST" \
             --project apps/apple/ReadLater.xcodeproj \
             --target "$TARGET" \
-            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
-            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
-            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION"
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+      - name: assert the rendered baseline is unbounded
+        if: steps.baseline.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r baseline; do
+            count=$((count + 1))
+            if ! plutil -convert json -o - "$baseline" | jq -e '
+              [.. | objects | select(has("maxPercentRegression"))]
+              | length > 0
+                and all(.[];
+                  .maxPercentRegression >= 1000000000 and
+                  .maxRegression >= 1000000000 and
+                  .maxPercentRelativeStandardDeviation >= 1000000000)
+            ' > /dev/null; then
+              echo "::error::the rendered baseline did not use the unbounded bootstrap limits: $baseline"
+              exit 1
+            fi
+          done < <(find apps/apple/ReadLater.xcodeproj/xcshareddata/xcbaselines \
+            -type f -name '*.plist' ! -name 'Info.plist')
+          if [ "$count" -eq 0 ]; then
+            echo "::error::the render produced no XCTest baseline plist"
+            exit 1
+          fi
       - name: run the measured suite
         id: gate
         continue-on-error: true
@@ -123,8 +233,12 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the measurement
+        id: export
         if: always()
         run: |
           set -euo pipefail
@@ -138,7 +252,7 @@ jobs:
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
-            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
@@ -148,6 +262,83 @@ jobs:
             --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
             --out artifacts/benchmark/current.json
+      - name: classify the measurement
+        id: classify
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "retry=false" >> "$GITHUB_OUTPUT"
+          if [ ! -f artifacts/benchmark/current.json ] || [ ! -f artifacts/benchmark/baseline.json ]; then
+            echo "::notice::no current measurement or baseline to classify"
+            exit 0
+          fi
+          tools/benchmark/target/debug/benchmark classify \
+            --current artifacts/benchmark/current.json \
+            --baseline artifacts/benchmark/baseline.json \
+            --out artifacts/benchmark/classification-1.json
+          kind="$(jq -r '.kind' artifacts/benchmark/classification-1.json)"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.gate.outcome }}" = "success" ] && [ "$kind" = "variance" ]; then
+            echo "retry=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: retry the measured suite
+        id: retry-gate
+        if: steps.classify.outputs.retry == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: export the retry measurement
+        id: retry-export
+        if: always() && steps.classify.outputs.retry == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+            echo "::warning::the retry produced no result bundle"
+            exit 0
+          fi
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/metrics.json
+          tools/benchmark/target/debug/benchmark export \
+            --metrics artifacts/benchmark/metrics.json \
+            --manifest "$MANIFEST" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.run_id }}" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+            --out artifacts/benchmark/current.json
+      - name: classify the retry
+        id: retry-classify
+        if: always() && steps.classify.outputs.retry == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -f artifacts/benchmark/current.json ]; then
+            echo "kind=inconclusive" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tools/benchmark/target/debug/benchmark classify \
+            --current artifacts/benchmark/current.json \
+            --baseline artifacts/benchmark/baseline.json \
+            --out artifacts/benchmark/classification-2.json
+          echo "kind=$(jq -r '.kind' artifacts/benchmark/classification-2.json)" >> "$GITHUB_OUTPUT"
       - name: prove the bootstrap baseline round-trip
         id: bootstrap
         if: always() && steps.baseline.outputs.present != 'true' && steps.gate.outcome == 'success'
@@ -171,7 +362,10 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: check the rendered baseline was used
         id: check
         if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
@@ -217,15 +411,32 @@ jobs:
             exit 0
           fi
           outcome=failed
-          if [ "${{ steps.gate.outcome }}" = "success" ] &&
-             [ "${{ steps.check.outcome }}" = "success" ] &&
-             { [ "${{ steps.baseline.outputs.present }}" = "true" ] ||
-               [ "${{ steps.bootstrap.outcome }}" = "success" ]; }; then
-            outcome=passed
+          gate_outcome="${{ steps.gate.outcome }}"
+          classification=artifacts/benchmark/classification-1.json
+          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+            gate_outcome="${{ steps.retry-gate.outcome }}"
+            classification=artifacts/benchmark/classification-2.json
+          fi
+          if [ "$gate_outcome" = "success" ] &&
+             [ "${{ steps.check.outcome }}" = "success" ]; then
+            if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+              if [ -f "$classification" ] &&
+                 [ "$(jq -r '.kind // empty' "$classification")" = "pass" ]; then
+                outcome=passed
+              fi
+            elif [ "${{ steps.bootstrap.outcome }}" = "success" ]; then
+              outcome=passed
+            fi
           fi
           args=(--current artifacts/benchmark/current.json --outcome "$outcome" --markdown artifacts/benchmark/report.md)
           if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
             args+=(--baseline artifacts/benchmark/baseline.json)
+          fi
+          if [ -f artifacts/benchmark/classification-1.json ]; then
+            args+=(--classification artifacts/benchmark/classification-1.json)
+          fi
+          if [ -f artifacts/benchmark/classification-2.json ]; then
+            args+=(--retry-classification artifacts/benchmark/classification-2.json)
           fi
           tools/benchmark/target/debug/benchmark report "${args[@]}"
           cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
@@ -237,11 +448,6 @@ jobs:
             echo "::error::the performance test produced no measurement"
             exit 1
           fi
-          if [ "${{ steps.baseline.outputs.present }}" = "true" ] &&
-             [ "${{ steps.gate.outcome }}" != "success" ]; then
-            echo "::error::the native $SUITE benchmark gate failed"
-            exit 1
-          fi
           if [ "${{ steps.check.outcome }}" != "success" ]; then
             echo "::error::the rendered baseline was not loaded"
             exit 1
@@ -251,6 +457,54 @@ jobs:
             echo "::error::the bootstrap baseline round-trip failed"
             exit 1
           fi
+          gate_outcome="${{ steps.gate.outcome }}"
+          classification=artifacts/benchmark/classification-1.json
+          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+            gate_outcome="${{ steps.retry-gate.outcome }}"
+            classification=artifacts/benchmark/classification-2.json
+          fi
+          if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+            if [ ! -f "$classification" ]; then
+              echo "::error::the performance comparison produced no classification"
+              exit 1
+            fi
+            kind="$(jq -r '.kind // empty' "$classification" 2>/dev/null || true)"
+            case "$kind" in
+              pass|regression|variance|inconclusive) ;;
+              *)
+                echo "::error::the performance comparison has an unexpected classification '$kind'"
+                exit 1
+                ;;
+            esac
+            # The rendered baseline is permissive, so a failed measured suite is
+            # a real test or infrastructure failure. Only these finding kinds
+            # describe the 25 percent comparison; anything else is structural.
+            structural="$(jq -r '
+              [.findings[]?.kind
+                | select(. != "mean-regression")
+                | select(. != "single-sample-outlier")
+                | select(. != "rsd")]
+              | unique | join(",")
+            ' "$classification" 2>/dev/null || true)"
+            if [ -n "$structural" ]; then
+              echo "::error::the performance comparison has a structural finding: $structural"
+              exit 1
+            fi
+            if [ "$gate_outcome" != "success" ]; then
+              echo "::error::the measured suite failed; the native gate cannot report on a failed measurement"
+              exit 1
+            fi
+            case "$kind" in
+              regression|variance)
+                echo "::warning::the native $SUITE benchmark gate failed ($kind); the gate is report-only"
+                ;;
+              pass) ;;
+              *)
+                echo "::error::the performance comparison has unexpected classification '$kind'"
+                exit 1
+                ;;
+            esac
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -258,10 +512,49 @@ jobs:
           path: artifacts/benchmark
           if-no-files-found: ignore
 
+  # Runs on every pull request and manual dispatch because this is the only job
+  # that compiles the Developer app target and drives the shared interaction
+  # path. It gates no metric; the cost on xcode-27 is accepted for that coverage.
+  interaction:
+    name: interaction (smoke)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DESTINATION: platform=macOS,arch=arm64
+      RESULT: ReadLaterInteractionPerformance.xcresult
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build the pull-request head, not GitHub's merge commit, so the
+          # measured binary is the one under review.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/benchmark-setup
+        id: setup
+      - name: run the interaction suite
+        run: |
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-InteractionPerformance \
+            -destination "$DESTINATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-interaction
+          path: artifacts/benchmark
+          if-no-files-found: ignore
+
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     environment:
       # The only place that can write the XCTest baseline prefix.
@@ -287,11 +580,19 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: run the measurement
         run: |
           set -euo pipefail
+          echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
           rm -rf apps/apple/build/benchmark artifacts/benchmark
           mkdir -p apps/apple/build artifacts/benchmark
           xcodebuild test \
@@ -301,7 +602,10 @@ jobs:
             -configuration Release \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the measurement
         run: |
           set -euo pipefail
@@ -311,7 +615,7 @@ jobs:
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
-            --runner-image "macos-15-${ImageVersion:-unknown}" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
             --architecture "$(uname -m)" \
@@ -329,6 +633,14 @@ jobs:
             --outcome measured \
             --markdown artifacts/benchmark/report.md
           cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo
+            echo "### record ($SUITE)"
+            echo
+            echo "| Phase | Seconds |"
+            echo "|-------|--------:|"
+            echo "| measured suite | $(($(date +%s) - MEASURE_START)) |"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: publish the record
         id: publish
         env:
@@ -336,12 +648,21 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          key="$PREFIX/$SUITE/records/main/$HEAD_SHA.json"
+          key="$(jq -r '.key // empty' artifacts/benchmark/record.json)"
+          if [ -z "$key" ]; then
+            echo "::error::the record has no key"
+            exit 1
+          fi
+          key="$PREFIX/$SUITE/$key"
           code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
           case "$code" in
             200)
-              # A rerun of the same commit must not rewrite its record.
+              # A rerun of one workflow run reuses that run's immutable record.
               curl -fsSL "$PUBLIC/$key" -o artifacts/benchmark/record.json
+              if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$SUITE/"}" ]; then
+                echo "::error::$key holds a different record key"
+                exit 1
+              fi
               echo "record already present at $key"
               ;;
             404)
@@ -356,6 +677,46 @@ jobs:
               exit 1
               ;;
           esac
+      - name: publish the history
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          history=artifacts/benchmark/history.json
+          next=artifacts/benchmark/history.next.json
+          rm -f "$history" "$next"
+          code="$(curl -sSL -o "$history" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+          history_args=(--record artifacts/benchmark/record.json --out "$next")
+          case "$code" in
+            200)
+              history_args+=(--history "$history")
+              ;;
+            404)
+              rm -f "$history"
+              ;;
+            *)
+              echo "::error::cannot read the history: HTTP $code"
+              exit 1
+              ;;
+          esac
+          latest=artifacts/benchmark/latest.json
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          case "$latest_code" in
+            200) history_args+=(--latest "$latest") ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the pointer: HTTP $latest_code"
+              exit 1
+              ;;
+          esac
+          tools/benchmark/target/debug/benchmark history "${history_args[@]}"
+          mv "$next" "$history"
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/history.json" \
+            --file "$history" \
+            --content-type application/json \
+            --cache-control "public, max-age=60" \
+            --remote
       - name: publish the pointer last
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

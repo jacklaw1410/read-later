@@ -1,6 +1,15 @@
 {
+  "schema": 1,
   "suite": "launch",
   "configuration": "release",
+  "harness": {
+    "schema": "launch-performance-harness/1",
+    "statistic": "median-of-means",
+    "iterations": {
+      "default": 10
+    },
+    "warmup": "none"
+  },
   "rows": [
     {
       "test": "LaunchPerformanceTests/testLaunchPerformance()",

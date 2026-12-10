@@ -1,7 +1,12 @@
-#if DEBUG
+#if DEBUG || DEVELOPER
 import Foundation
+import ReadLaterUI
 
 /// Launch configuration for debug runs.
+///
+/// This parser lives in the app target because a custom Xcode configuration's
+/// compilation condition does not reach SwiftPM package targets. Parser
+/// coverage is integration-only; Debug and Developer launches exercise it.
 ///
 /// The default is production behaviour: no `--debug.` flag changes nothing.
 /// A preset fills a group of fields, and an explicit flag overrides one field
@@ -21,18 +26,21 @@ import Foundation
 ///     --debug.article=reader-presentation-fixture
 ///     --debug.autoplay=3000
 ///     --debug.telemetryDir=/tmp/telemetry
+///     --debug.storeDir=/tmp/store
+///     --debug.snapshot=/tmp/snapshots
 ///     --debug.interactions=23
+///     --debug.warmups=3
 ///     --debug.benchmarkExit=firstFrame
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.
-public struct LaunchOptions: Equatable, Sendable {
-    public enum Voice: Equatable, Sendable {
+struct LaunchOptions: Equatable, Sendable {
+    enum Voice: Equatable, Sendable {
         case system
         case scripted(millisecondsPerWord: Int)
     }
 
-    public enum Reset: String, Equatable, Sendable {
+    enum Reset: String, Equatable, Sendable {
         case none
         case store
         case defaults
@@ -40,60 +48,70 @@ public struct LaunchOptions: Equatable, Sendable {
     }
 
     /// Launch mark after which a benchmark run exits on its own.
-    public enum BenchmarkExit: String, Equatable, Sendable {
+    enum BenchmarkExit: String, Equatable, Sendable {
         case firstFrame
     }
 
     /// A seeded article a debug run opens instead of a user-saved one.
-    public enum ArticleFixture: String, Equatable, Sendable {
+    enum ArticleFixture: String, Equatable, Sendable {
         case readerPresentationFixture = "reader-presentation-fixture"
         case titleRepeatFixture = "title-repeat-fixture"
     }
 
-    public static let flagPrefix = "--debug."
-    public static let defaultScriptedPace = 80
-    public static let scriptedPaceRange = 20 ... 1_000
+    static let flagPrefix = "--debug."
+    static let defaultScriptedPace = 80
+    static let scriptedPaceRange = 20 ... 1_000
 
     /// Delete the reading store, the defaults, or both, before the store opens.
-    public private(set) var reset: Reset = .none
+    private(set) var reset: Reset = .none
     /// Which voice drives the wash.
-    public private(set) var voice: Voice = .system
+    private(set) var voice: Voice = .system
     /// SwiftUI motion. Off also sets the reduce-motion environment.
-    public private(set) var animations = true
+    private(set) var animations = true
     /// Pins the colour scheme. Nil follows the stored choice.
-    public private(set) var appearance: Appearance?
+    private(set) var appearance: Appearance?
     /// Pins the locale. Nil follows the system.
-    public private(set) var locale: String?
+    private(set) var locale: String?
     /// Debug seed for device latency runs (M2/M4 treatment): base64 article
     /// text. The app saves it to the store with its place at word zero, so
     /// the test opens the resume offer instead of typing the raw text.
-    public private(set) var seedTextB64: String?
+    private(set) var seedTextB64: String?
     /// Debug article fixture, saved to the store before the library reads.
     /// Nil = no fixture.
-    public private(set) var articleFixture: ArticleFixture?
+    private(set) var articleFixture: ArticleFixture?
     /// Debug seed for the pasteboard (paste journeys): plain text, no `=`.
     /// Set at launch inside the app process, because a UI test runner
     /// cannot reach the simulator's board from the host.
-    public private(set) var seedPasteboard: String?
+    private(set) var seedPasteboard: String?
     /// Milliseconds after launch to resume the offered article and start
     /// playback. Nil = off. Exists for CLI SwiftUI traces, which interpose
     /// only at launch and cannot host a test runner's taps (M7).
-    public private(set) var autoPlayAfterMs: Int?
+    private(set) var autoPlayAfterMs: Int?
     /// Number of scripted reader-interaction iterations to run after the
-    /// reader opens, warmups included. Nil = off. Debug-only benchmark driver.
-    public private(set) var interactionIterations: Int?
+    /// reader opens, warmups included. Nil = off. Debug and Developer driver.
+    private(set) var interactionIterations: Int?
+    /// Warmup iterations at the start of a scripted interaction run. Defaults
+    /// to 3; only read when `interactionIterations` is set.
+    private(set) var warmupIterations = 3
     /// Telemetry output directory for benchmark runs. Nil = the stock
-    /// Application Support directory. Debug-only.
-    public private(set) var telemetryDirectory: String?
+    /// Application Support directory. Debug and Developer only.
+    private(set) var telemetryDirectory: String?
+
+    /// Output directory for the snapshot harness. Nil runs no harness.
+    private(set) var snapshotDirectory: String?
+
+    /// Store directory for benchmark runs. Nil = the stock Application
+    /// Support directory. Debug and Developer only.
+    private(set) var storeDirectory: String?
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
-    public private(set) var benchmarkExit: BenchmarkExit?
+    private(set) var benchmarkExit: BenchmarkExit?
     /// True when at least one `--debug.` flag was present.
-    public private(set) var isActive = false
+    private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
-    public private(set) var warnings: [String] = []
+    private(set) var warnings: [String] = []
 
-    public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+    init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         var values: [String: String] = [:]
 
         for argument in arguments where argument.hasPrefix(Self.flagPrefix) {
@@ -200,11 +218,35 @@ public struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["warmups"] {
+            if let count = Int(raw), (0 ... 1_000).contains(count) {
+                warmupIterations = count
+            } else {
+                warnings.append("ignored warmups=\(raw): expected count 0...1000")
+            }
+        }
+
         if let raw = values["telemetryDir"] {
             if raw.isEmpty {
                 warnings.append("ignored telemetryDir: the value is empty")
             } else {
                 telemetryDirectory = raw
+            }
+        }
+
+        if let raw = values["storeDir"] {
+            if raw.isEmpty {
+                warnings.append("ignored storeDir: the value is empty")
+            } else {
+                storeDirectory = raw
+            }
+        }
+
+        if let raw = values["snapshot"] {
+            if raw.isEmpty {
+                warnings.append("ignored snapshot: the value is empty")
+            } else {
+                snapshotDirectory = raw
             }
         }
 
@@ -237,7 +279,7 @@ public struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "interactions", "telemetryDir", "benchmarkExit",
+        "interactions", "warmups", "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
     ]
 
     private static func pace(from raw: String?) -> Int? {

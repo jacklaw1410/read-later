@@ -33,7 +33,7 @@ final class CrossAppPasteTests: XCTestCase {
         let app = AppLauncher.launch()
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
-        JourneySteps.tap(app, field)
+        JourneySteps.focus(app, field)
         // Select all, then delete: clear the field without rewriting the
         // board (Cut would overwrite the cross-app item with the sample).
         field.press(forDuration: 1.2)
@@ -112,7 +112,7 @@ final class CrossAppPasteTests: XCTestCase {
         let app = AppLauncher.launch()
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
-        JourneySteps.tap(app, field)
+        JourneySteps.focus(app, field)
         field.press(forDuration: 1.2)
         let selectAll = app.menuItems["Select All"]
         XCTAssertTrue(selectAll.waitForExistence(timeout: Waits.state), "no Select All menu")

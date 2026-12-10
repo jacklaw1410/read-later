@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && (DEBUG || DEVELOPER)
 import AppKit
 import Foundation
 import ReadLaterCore
@@ -8,13 +8,13 @@ import SwiftUI
 /// Writes PNGs of the running window so the surface can be inspected without a
 /// screen-recording permission.
 ///
-/// Runs only when the app is launched with `--snapshot`. It drives the same
-/// session the reader drives, so what it captures is the real rendering,
-/// including the platform text views the wash lives in.
+/// Runs only when the app is launched with `--debug.snapshot=<dir>`. It drives
+/// the same session the reader drives, so what it captures is the real
+/// rendering, including the platform text views the wash lives in.
 @MainActor
 enum SnapshotHarness {
     static var isEnabled: Bool {
-        ProcessInfo.processInfo.arguments.contains("--snapshot")
+        DebugLaunch.options.snapshotDirectory != nil
     }
 
     static func run(app: AppModel, registry: PackRegistry, telemetry: TelemetryHub) async {
@@ -113,11 +113,11 @@ enum SnapshotHarness {
 
     /// Moves the wash forward by `words`.
     ///
-    /// Debug builds only, and only the wash: the run-loop and the transport
-    /// stay real. The pause after the loop is what the screenshots need, so
-    /// the platform text view can scroll the new word into place.
+    /// Debug and Developer builds only, and only the wash: the run-loop and the
+    /// transport stay real. The pause after the loop is what the screenshots
+    /// need, so the platform text view can scroll the new word into place.
     private static func advance(_ words: Int, app: AppModel) async {
-        #if DEBUG
+        #if DEBUG || DEVELOPER
         guard let session = app.session else { return }
         for _ in 0 ..< words {
             session.simulateWash(toWord: session.washWordIndex + 1)
@@ -219,10 +219,8 @@ enum SnapshotHarness {
     }
 
     private static func outputDirectory() -> URL {
-        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--snapshot"),
-           ProcessInfo.processInfo.arguments.count > index + 1
-        {
-            return URL(fileURLWithPath: ProcessInfo.processInfo.arguments[index + 1])
+        if let raw = DebugLaunch.options.snapshotDirectory {
+            return URL(fileURLWithPath: raw)
         }
         return FileManager.default.temporaryDirectory.appendingPathComponent("readlater-snapshots")
     }
@@ -267,7 +265,7 @@ enum SnapshotHarness {
 }
 #endif
 
-#if os(macOS)
+#if os(macOS) && (DEBUG || DEVELOPER)
 import AppKit
 
 extension NSRect {

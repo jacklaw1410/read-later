@@ -256,14 +256,19 @@ mod tests {
             head_sha: Some("0123456789abcdef".to_string()),
             run_id: None,
             recorded_at: None,
+            regime_version: None,
+            key: None,
             threshold: None,
+            baseline_records: None,
         }
     }
 
     fn manifest() -> Manifest {
         Manifest {
+            schema: 1,
             suite: "stage".to_string(),
             configuration: "release".to_string(),
+            harness: Default::default(),
             rows: vec![ManifestRow {
                 test: "StagePerformanceTests/testAggregateExtract()".to_string(),
                 metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
@@ -312,6 +317,27 @@ mod tests {
         assert!(plist.contains("<key>maxPercentRelativeStandardDeviation</key>"));
         assert!(plist.contains("<real>25.00</real>"));
         assert!(plist.contains("<key>testAggregateExtract()</key>"));
+    }
+
+    #[test]
+    fn renders_an_effectively_unbounded_but_loadable_gate_baseline() {
+        let plist = baseline_plist(
+            &record(),
+            &Threshold {
+                max_percent_regression: 1_000_000_000.0,
+                max_regression_seconds: 1_000_000_000.0,
+                max_percent_relative_standard_deviation: 1_000_000_000.0,
+            },
+        )
+        .unwrap();
+        assert!(plist.contains("<key>baselineAverage</key>"));
+        assert!(plist.contains("<real>0.052000000</real>"));
+        assert!(plist.contains("<key>maxPercentRegression</key>"));
+        assert!(plist.contains("<real>1000000000.00</real>"));
+        assert!(plist.contains("<key>maxRegression</key>"));
+        assert!(plist.contains("<real>1000000000.000000000</real>"));
+        assert!(plist.contains("<key>maxPercentRelativeStandardDeviation</key>"));
+        assert!(plist.contains("<real>1000000000.00</real>"));
     }
 
     #[test]

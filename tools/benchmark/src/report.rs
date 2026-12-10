@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::gate::Classification;
 use crate::model::{
     DEFAULT_MAX_PERCENT_REGRESSION, DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
     DEFAULT_MAX_REGRESSION_SECONDS, Record, Row, Samples, Threshold,
@@ -7,7 +8,13 @@ use crate::model::{
 
 const TOTAL_ARMS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
 
-pub fn markdown(current: &Record, baseline: Option<&Record>, outcome: &str) -> String {
+pub fn markdown_with(
+    current: &Record,
+    baseline: Option<&Record>,
+    classification: Option<&Classification>,
+    retry_classification: Option<&Classification>,
+    outcome: &str,
+) -> String {
     let threshold = current.threshold.clone().unwrap_or(Threshold {
         max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
         max_regression_seconds: DEFAULT_MAX_REGRESSION_SECONDS,
@@ -22,6 +29,13 @@ pub fn markdown(current: &Record, baseline: Option<&Record>, outcome: &str) -> S
         .collect::<BTreeMap<_, _>>();
 
     let mut text = String::from("## Native benchmark gate\n\n");
+    text.push_str(&baseline_provenance(baseline));
+    if let Some(classification) = classification {
+        text.push_str(&classification_line("Classification", classification));
+    }
+    if let Some(retry) = retry_classification {
+        text.push_str(&classification_line("Retry classification", retry));
+    }
     text.push_str(
         "| Scope | Kind | Mean | Std dev | p95 | n | Baseline | Delta | Limit |\n\
          | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
@@ -29,7 +43,7 @@ pub fn markdown(current: &Record, baseline: Option<&Record>, outcome: &str) -> S
     for row in current_rows {
         let baseline_row = baseline_rows.get(&row.test);
         let baseline_mean = baseline_row.map(|row| row.samples.mean);
-        let limit = baseline_mean.map(|mean| limit(&threshold, mean));
+        let limit = baseline_mean.map(|mean| threshold.limit(mean));
         let delta = match baseline_mean {
             Some(mean) if mean > 0.0 => Some((row.samples.mean - mean) / mean * 100.0),
             _ => None,
@@ -82,10 +96,29 @@ fn scope(row: &Row) -> String {
     format!("{} / {}", row.arm, row.fixture)
 }
 
-fn limit(threshold: &Threshold, baseline: f64) -> f64 {
-    baseline
-        + (baseline * threshold.max_percent_regression / 100.0)
-            .max(threshold.max_regression_seconds)
+fn baseline_provenance(baseline: Option<&Record>) -> String {
+    match baseline {
+        Some(record) => match record.baseline_records {
+            Some(1) => "Baseline: single main record.  \n".to_string(),
+            Some(count) => format!("Baseline: median of {count} main record(s).  \n"),
+            None => "Baseline: single main record.  \n".to_string(),
+        },
+        None => String::new(),
+    }
+}
+
+fn classification_line(label: &str, classification: &Classification) -> String {
+    let case = match classification.kind {
+        crate::gate::Kind::Pass => "PASS",
+        crate::gate::Kind::Variance => "VARIANCE - retry allowed",
+        crate::gate::Kind::Regression => "CONSISTENT REGRESSION - no retry",
+        crate::gate::Kind::Inconclusive => "INCONCLUSIVE",
+    };
+    let mut text = format!("{label}: **{case}**. {}.  \n", classification.summary);
+    for finding in &classification.findings {
+        text.push_str(&format!("- {}: {}\n", finding.test, finding.detail));
+    }
+    text
 }
 
 /// `total` is derived, never measured. The report sums the component means and
@@ -143,7 +176,8 @@ fn fixture_rank(fixture: &str) -> (u8, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{limit, markdown, with_derived_totals};
+    use super::{markdown_with, with_derived_totals};
+    use crate::gate::{Classification, Kind};
     use crate::model::{
         Destination, LocalComputer, Record, Row, Runner, Samples, TargetDevice, Threshold,
     };
@@ -185,7 +219,10 @@ mod tests {
             head_sha: Some("0123456789abcdef".to_string()),
             run_id: None,
             recorded_at: None,
+            regime_version: None,
+            key: None,
             threshold: None,
+            baseline_records: None,
         }
     }
 
@@ -239,12 +276,36 @@ mod tests {
             row("extract", "aggregate", 0.008, true),
             row("read", "aggregate", 0.040, false),
         ]);
-        let text = markdown(&current, Some(&baseline), "pass");
+        let text = markdown_with(&current, Some(&baseline), None, None, "pass");
         assert!(text.contains("| extract / aggregate | gated |"));
         assert!(text.contains("| read / aggregate | reference |"));
         assert!(text.contains("10.000 ms"));
         assert!(text.contains("50.000 ms"));
         assert!(text.contains("+25.0%"));
+    }
+
+    #[test]
+    fn report_states_the_aggregate_baseline_and_classification() {
+        let current = record(vec![row("extract", "aggregate", 0.010, true)]);
+        let mut baseline = record(vec![row("extract", "aggregate", 0.008, true)]);
+        baseline.baseline_records = Some(3);
+        let classification = Classification {
+            kind: Kind::Variance,
+            retry: true,
+            summary: "variance-only failure; one retry allowed".to_string(),
+            findings: Vec::new(),
+        };
+
+        let text = markdown_with(
+            &current,
+            Some(&baseline),
+            Some(&classification),
+            None,
+            "failed",
+        );
+
+        assert!(text.contains("Baseline: median of 3 main record(s)."));
+        assert!(text.contains("Classification: **VARIANCE - retry allowed**"));
     }
 
     #[test]
@@ -254,8 +315,8 @@ mod tests {
             max_regression_seconds: 0.01,
             max_percent_relative_standard_deviation: 25.0,
         };
-        let small = limit(&threshold, 0.028);
-        let large = limit(&threshold, 0.400);
+        let small = threshold.limit(0.028);
+        let large = threshold.limit(0.400);
         assert!((small - 0.038).abs() < 1e-12);
         assert!((large - 0.500).abs() < 1e-12);
     }
