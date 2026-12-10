@@ -55,34 +55,42 @@ not use the Debug launch exit hook. The baseline record states
 
 - Target: `ReadLaterInteractionPerformanceTests` in `apps/apple`.
 - Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
-- Test: `InteractionPerformanceTests/testDeveloperInteractionDriverCompletes`.
-- Fixture: `fixtures/bench/interaction.txt`, passed as base64 at launch.
-- Driver: play, pause, scrub, lookup hit, lookup miss and card close, with
-  configurable warm-up and measured iterations.
-- Metric: none gated yet. The run records telemetry intent rows so later
-  tickets can attach signpost metrics.
+- Test: `InteractionPerformanceTests/testInteractionPerformance`.
+- Fixture: the reader presentation fixture
+  (`--debug.article=reader-presentation-fixture`), seeded into an isolated
+  store. Its linked block carries one deterministic hit word (`susurrus`)
+  and one miss word (`zxqv`), so lookup taps are offline and repeatable.
+- Driver: XCUITest taps the real reader controls (play/pause, speed
+  steppers, the progress rail, words in the wash, the card scrim). The app
+  emits `os_signpost` intervals on `app.readlater` / `interaction` for
+  `play`, `pause`, `scrub`, `speed`, `lookup.hit`, `lookup.miss`,
+  `lookup.present`, `lookup.resume` and `card.close`, each wrapping only
+  product work from handler entry to the observed state change. One
+  launch runs the whole suite; each kind gets one
+  `measure(metrics:)` block with manual start/stop, and calibration plus
+  warm-ups run before `manualStart`, outside every sample set.
+- Metric: `lookup.present` (lookup start through card paint) is the gated
+  row. The other eight kinds are exported and reported until stable. The
+  manifest is `benchmarks/native/interaction-rows.json`; the suite runs
+  in the same native gate as stage and launch, on the Developer
+  configuration. Stage and launch stay on Production Release.
 
-The runner launches the Developer app with `--debug.` arguments. The app seeds
-the fixture into the resume store, opens the newest saved place, selects the
-scripted voice and pace, and runs after `reader.entered`. The runner passes
-`--debug.storeDir` so the fixture never lands in the user's store; a Developer
-launch without it uses the app's normal store. A normal launch passes none of
-these arguments, so it keeps the system voice and its own store. The lookup hit
-uses the bundled demo pack and the miss uses a non-word, so neither needs the
-network.
+Lookup ground truth is telemetry, not the card element: the harness
+polls `lookup.start` (word) paired with the following `lookup.hit` or
+`lookup.miss` event. Warm-up calibration taps bounded candidate points
+on the known word lines until telemetry confirms each word, and the
+measured iterations reuse that one point. The test then asserts at
+least one hit start and one miss start landed.
 
-`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts.
-The smoke keeps the prior Release interaction regime: pace 80, three warm-ups,
-and twenty measured iterations. A focused `LaunchOptions` unit test parses a
-non-default pace of 120 and one warm-up, so dropping either key fails separately
-from the end-to-end run. Every intent writes a `benchmark.interaction` row with
-its iteration, warm-up mark, voice, pace, outcome and the state each wait
-observed. The run closes with one `benchmark.done` row carrying the warm-up and
-measured counts.
+`READ_LATER_BENCH_WARMUPS` (default 2) and `READ_LATER_BENCH_ITERATIONS`
+(default 10) set the counts; the scripted voice pace is 80. A focused
+`LaunchOptions` unit test parses a non-default pace of 120 so dropping
+that key fails separately from the end-to-end run.
 
-The smoke proves the fixture plan, scripted voice, warm-up and measured counts,
-telemetry directory, and store directory on the preserved regime. It gates no
-metric. Stage and launch stay on Production Release.
+The device latency legs (M2–M16) are an extension of the same test
+class in the same target: a separate manual run on a device
+destination, skipped unless `TEST_RUNNER_LATENCY_DEVICE_RUN=1`. They
+are not part of the macOS guarded baseline.
 
 ## Manifests
 
@@ -91,6 +99,7 @@ a test-name parser:
 
 - `benchmarks/native/stage-rows.json`
 - `benchmarks/native/launch-rows.json`
+- `benchmarks/native/interaction-rows.json`
 
 A gated manifest row is rendered as an XCTest baseline row. A reference row is
 exported to the report but is not rendered.
@@ -157,9 +166,9 @@ update it.
 
 ## Pull request
 
-`benchmark` runs the stage and launch suites, both report-only in branch
-protection. A separate `interaction (smoke)` job runs the Developer interaction
-suite on pull requests without comparing a baseline or gating a metric.
+`benchmark` runs the stage, launch and interaction suites, all report-only
+in branch protection. Interaction runs on Developer; stage and launch stay
+on Production Release.
 
 1. Pull `<suite>/history.json` and up to three run-keyed records from R2. When
    the history is absent, fall back to `<suite>/latest.json`.
@@ -287,8 +296,8 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `apps/apple/Sources/App/LaunchOptions.swift`
 - `apps/apple/Sources/App/DebugLaunch.swift`
 - `apps/apple/Sources/App/DebugBenchmark.swift`
-- `fixtures/bench/interaction.txt`
-- `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
+- `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`,
+  `benchmarks/native/interaction-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
   `launch` signpost interval.

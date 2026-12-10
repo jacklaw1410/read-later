@@ -195,14 +195,6 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs, so the
-          # example placeholder satisfies the generator without a secret.
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
       - name: install xcodegen
         run: brew install xcodegen
       - name: generate project
@@ -225,7 +217,7 @@ jobs:
           key: xcode-cas-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
             xcode-cas-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
-      - name: cache Debug build intermediates
+      - name: cache Developer build intermediates
         uses: actions/cache@v6
         with:
           path: |
@@ -233,7 +225,7 @@ jobs:
             apps/apple/build/e2e/SourcePackages
           # The `-e2e` marker keeps cache entries saved for the old
           # build/macos path from matching this moved path.
-          key: xcode-debug-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          key: xcode-developer-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
             xcode-debug-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       - name: unsigned macOS build
@@ -242,7 +234,8 @@ jobs:
           # The hosted runner is arm64. Build its active slice, not a
           # universal app that also carries an x86_64 slice nobody runs.
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'platform=macOS' -derivedDataPath build/e2e \
+            -destination 'platform=macOS' -configuration Developer \
+            -derivedDataPath build/e2e \
             build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
@@ -252,7 +245,7 @@ jobs:
         run: |
           # No deployment-target override is passed to the build above, so
           # this reads project.yml's options.deploymentTarget.macOS.
-          PLIST="build/e2e/Build/Products/Debug/ReadLater.app/Contents/Info.plist"
+          PLIST="build/e2e/Build/Products/Developer/ReadLater.app/Contents/Info.plist"
           MIN="$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
           if [ "$MIN" != "14.0" ]; then
             echo "::error::the app targets macOS $MIN, expected 14.0"
@@ -264,7 +257,7 @@ jobs:
         run: |
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
+            -destination '${{ matrix.destination }}' -configuration Developer \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
@@ -289,7 +282,7 @@ jobs:
           mkdir -p artifacts
           xcodebuild test-without-building \
             -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
+            -destination '${{ matrix.destination }}' -configuration Developer \
             -derivedDataPath build/e2e \
             -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
             "${ONLY[@]}" \
@@ -371,7 +364,7 @@ jobs:
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: xcode-27
     # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
-    # The nightly now owns iOS Debug coverage, so a cancelled run hides a
+    # The nightly now owns iOS Developer coverage, so a cancelled run hides a
     # compile break; keep an hour of headroom.
     timeout-minutes: 60
     strategy:
@@ -383,11 +376,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 45 E2E methods minus 15 reviewed skips: the device and fixture
-      # journeys that cannot run on a stock simulator or release runner, plus
-      # the iOS 27 paste journey quarantined pending #133.
+      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # cannot run on a stock simulator, plus the iOS 27 paste journey
+      # quarantined pending #133. The device latency legs moved to the
+      # interaction harness (#160), so they no longer skip here.
       MIN_PASSED: "30"
-      EXPECTED_SKIPS: "15"
+      EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -397,12 +391,6 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
       - name: install xcodegen
         run: brew install xcodegen
       - name: generate project
@@ -440,7 +428,7 @@ jobs:
         run: |
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
+            -destination '${{ matrix.destination }}' -configuration Developer \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
@@ -473,7 +461,7 @@ jobs:
           mkdir -p artifacts
           xcodebuild test-without-building \
             -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
+            -destination '${{ matrix.destination }}' -configuration Developer \
             -derivedDataPath build/e2e \
             -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
             -only-testing:ReadLaterE2ETests \
@@ -584,12 +572,6 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
       - name: install xcodegen
         run: brew install xcodegen
       - name: xcode version

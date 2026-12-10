@@ -1,7 +1,7 @@
 //! telemetrybench: the only code that reads the baseline or judges a result.
 //!
 //! ```text
-//! telemetrybench run     --app <ReadLater.app> --mode launch|interactions [--text <file>]
+//! telemetrybench run     --app <ReadLater.app> --mode launch
 //!                        --samples N --warmups N --telemetry <dir> --timeout S
 //! telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
 //!                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]
@@ -40,7 +40,7 @@ use result::{Config, ResultInputs, RunInfo, Runner};
 
 const USAGE: &str = "\
 usage:
-  telemetrybench run --app <ReadLater.app> --mode launch|interactions [--text <file>]
+  telemetrybench run --app <ReadLater.app> --mode launch
                      [--samples N] [--warmups N] --telemetry <dir> [--timeout S]
   telemetrybench result --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                      --runner-image <id> --head-sha <sha> [--json] [--out <file>]
@@ -92,7 +92,6 @@ fn command_run(raw: &[String]) -> Result<u8, String> {
         &[
             "app",
             "mode",
-            "text",
             "samples",
             "warmups",
             "telemetry",
@@ -102,25 +101,19 @@ fn command_run(raw: &[String]) -> Result<u8, String> {
     )?;
     let mode = match args.required("mode")? {
         "launch" => run::Mode::Launch,
-        "interactions" => run::Mode::Interactions,
         other => {
             return Err(format!(
-                "--mode must be launch or interactions, got {other}"
+                "--mode must be launch (interaction measurement moved to InteractionPerformanceTests), got {other}"
             ));
         }
     };
-    let default_samples = if mode == run::Mode::Launch { 10 } else { 20 };
-    let default_warmups = if mode == run::Mode::Launch { 2 } else { 3 };
     let inputs = run::Inputs {
         app: PathBuf::from(args.required("app")?),
         mode,
-        text: args.value("text").map(PathBuf::from),
-        samples: args.usize_or("samples", default_samples)?,
-        warmups: args.usize_or("warmups", default_warmups)?,
+        samples: args.usize_or("samples", 10)?,
+        warmups: args.usize_or("warmups", 2)?,
         telemetry: PathBuf::from(args.required("telemetry")?),
-        timeout_seconds: args
-            .usize_or("timeout", if mode == run::Mode::Launch { 30 } else { 600 })?
-            as u64,
+        timeout_seconds: args.usize_or("timeout", 30)? as u64,
     };
     run::run(&inputs)?;
     println!(

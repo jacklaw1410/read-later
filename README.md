@@ -94,35 +94,33 @@ plutil -p ~/Library/Preferences/com.apple.dt.Xcode.plist \
   | grep -A4 IDEProvisioningTeamByIdentifier
 ```
 
-2. Build with the `Debug` configuration and pass signing on the command line.
-   Do not use the `Device` configuration: a custom config name makes the local
-   packages compile Release, which drops the `DEBUG` launch surface and fails
-   with `cannot find 'LaunchOptions' in scope`.
+2. Build with the `Developer` configuration. Signing rides on that
+   config (automatic, Apple Development identity for the device slice):
+   Xcode does not apply a command-line `CODE_SIGNING_ALLOWED` to a target
+   that sets it, so the phone settings live on `Developer` instead of a
+   separate config. `Developer` is Release-optimized and carries the
+   `DEVELOPER` launch surface on the app target.
 
 ```bash
 cd apps/apple
-cp Config/Device.xcconfig.example Config/Device.xcconfig  # once; add your team id
+cp Config/Developer.xcconfig.example Config/Developer.xcconfig  # once; add your team id
 xcodegen generate
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-  -configuration Debug \
+  -configuration Developer \
   -destination 'id=<UDID>' \
   -derivedDataPath build-device \
-  -allowProvisioningUpdates \
-  CODE_SIGN_IDENTITY="Apple Development" \
-  DEVELOPMENT_TEAM=<TEAM_ID> \
-  CODE_SIGN_STYLE=Automatic build
+  -allowProvisioningUpdates build
 ```
 
 `-allowProvisioningUpdates` lets xcodebuild register the App ID and create the
 profile; without it the build fails with `No profiles … were found`. The build
-lands in `build-device/Build/Products/Debug-iphoneos/ReadLater.app`. A stale
-`Device-iphoneos` folder can sit beside it and fails signature verification on
-install, so install the `Debug-iphoneos` path explicitly.
+lands in `build-device/Build/Products/Developer-iphoneos/ReadLater.app`, so
+install the `Developer-iphoneos` path explicitly.
 
 3. Install and launch:
 
 ```bash
-APP=build-device/Build/Products/Debug-iphoneos/ReadLater.app
+APP=build-device/Build/Products/Developer-iphoneos/ReadLater.app
 xcrun devicectl device install app --device <UDID> "$APP"
 xcrun devicectl device process launch --device <UDID> app.readlater.reader
 ```
@@ -131,8 +129,8 @@ xcrun devicectl device process launch --device <UDID> app.readlater.reader
    Settings → General → VPN & Device Management. Until then the launch fails
    with `… its profile has not been explicitly trusted by the user`.
 
-Keep the team id out of commits: it lives in `apps/apple/Config/Device.xcconfig`,
-which is gitignored. Only `Config/Device.xcconfig.example` is committed.
+Keep the team id out of commits: it lives in `apps/apple/Config/Developer.xcconfig`,
+which is gitignored. Only `Config/Developer.xcconfig.example` is committed.
 
 ## 6. Tests
 

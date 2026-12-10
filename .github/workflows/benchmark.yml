@@ -53,18 +53,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Stage and launch stay on Production Release. Interaction runs
+          # on Developer, the Release-optimized build that carries the
+          # `--debug.` surface and the signpost intervals it measures.
           - suite: stage
             scheme: ReadLater-Performance
             target: ReadLaterPerformanceTests
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
             bootstrap: StageBootstrap.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             target: ReadLaterLaunchPerformanceTests
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
             bootstrap: LaunchBootstrap.xcresult
+            configuration: Release
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            target: ReadLaterInteractionPerformanceTests
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            bootstrap: InteractionBootstrap.xcresult
+            configuration: Developer
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
@@ -73,6 +85,7 @@ jobs:
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
       BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
+      CONFIGURATION: ${{ matrix.configuration }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -230,7 +243,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -293,7 +306,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -359,7 +372,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -512,45 +525,6 @@ jobs:
           path: artifacts/benchmark
           if-no-files-found: ignore
 
-  # Runs on every pull request and manual dispatch because this is the only job
-  # that compiles the Developer app target and drives the shared interaction
-  # path. It gates no metric; the cost on xcode-27 is accepted for that coverage.
-  interaction:
-    name: interaction (smoke)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DESTINATION: platform=macOS,arch=arm64
-      RESULT: ReadLaterInteractionPerformance.xcresult
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Build the pull-request head, not GitHub's merge commit, so the
-          # measured binary is the one under review.
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: ./.github/actions/benchmark-setup
-        id: setup
-      - name: run the interaction suite
-        run: |
-          set -euo pipefail
-          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-InteractionPerformance \
-            -destination "$DESTINATION" \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: benchmark-interaction
-          path: artifacts/benchmark
-          if-no-files-found: ignore
-
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
@@ -567,16 +541,24 @@ jobs:
             scheme: ReadLater-Performance
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
+            configuration: Release
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            configuration: Developer
     env:
       HEAD_SHA: ${{ github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
+      CONFIGURATION: ${{ matrix.configuration }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -599,7 +581,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO \

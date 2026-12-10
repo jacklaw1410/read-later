@@ -92,7 +92,16 @@ later (`TelemetryHub.swift:253-260`).
 `SignpostEmitter` emits `os_signpost` intervals `launch` and `ttfw`, and
 events under subsystem `app.readlater`, category `ttfw`
 (`TelemetryHub.swift:52-65`, `:77-130`). Only the ten checkpoint names get a
-signpost; every other name is telemetry-log-only (`TelemetryHub.swift:132-163`).
+signpost event; every other name is telemetry-log-only
+(`TelemetryHub.swift:132-163`). Interaction intervals are separate: on
+subsystem `app.readlater`, category `interaction`, the emitter holds one
+in-flight interval per name for `play`, `pause`, `scrub`, `speed`,
+`lookup.hit`, `lookup.miss`, `lookup.present`, `lookup.resume` and
+`card.close`, begun and ended by the product handlers through
+`TelemetryHub.beginInteraction(_:)` / `endInteraction(_:)`. A second begin
+for a name ends the dangling interval first. `card.shown` ends
+`lookup.present`; `.speaking` ends `play` and `lookup.resume`; `.paused`
+ends `pause`.
 Checkpoints with signposts: `launch.entry_ready`, `launch.first_frame`,
 `entry.tap`, `fetch.start`, `fetch.headers`, `fetch.body_done`, `extract.parsed`,
 `plan.ready`, `speech.enqueued`, `speech.first_word`
@@ -250,21 +259,21 @@ the tap, scrub, speed and playback windows.
 
 The stage probe runs in the test process and writes directly. Its three names
 are string literals in the test target, not `TelemetryName` constants: the
-vocabulary guard requires a production call site, and a probe has none. The
-interaction driver runs only in a Debug macOS app, with the `e2e` preset:
-scripted voice and animations off. Play and pause rows therefore time the app
-handler, and `card.shown` marks paint rather than the first frame of a sheet
-animation. Each row records `voice` so a later change cannot pass unnoticed.
+vocabulary guard requires a production call site, and a probe has none.
 `probe.record` is the payload the `record` arm times; it stays in the ring and
-never reaches a file.
+never reaches a file. The in-app interaction driver that wrote
+`benchmark.interaction` rows is retired (#160): XCUITest drives interactions
+and the signpost intervals above carry the numbers. `benchmark.done` is no
+longer written; `benchmark.failed` survives only for the launch-exit timeout.
+Historical logs still parse through the same names.
 
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
 | `probe.start` | test literal | `packages/ReadLaterUI/Tests/ReadLaterUITests/EntryStageBenchmarkTests.swift:51-55` | Stage probe begins, after the output directory is created | `build`, `os`, `arms` |
 | `probe.sample` | test literal | `EntryStageBenchmarkTests.swift:255` | One per fixture and arm, after two untimed and 20 timed calls | `source`, `article`, `arm`, `blocks`, `words`, `sentences`, `bytes`, `wpb`, `ms`, `ms_p50`, `ms_p95`, `ms_min`, `ms_max`, `reps`, `nodes`, `page_sha256`, `checksum`, `check_ok` |
-| `benchmark.interaction` | `TelemetryLog.swift:102` | `apps/apple/Sources/App/DebugBenchmark.swift:127`, `:200` | One per scripted intent: `play`, `pause`, `scrub`, `lookup.hit`, `lookup.miss` | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, and `frame` (`present`/`missing`) on `play`, `pause` and `scrub`. `ms` is handler-to-speech-state for play and pause, release handler for scrub, and resolve for lookup; the card wait is outside the row |
-| `benchmark.done` | `TelemetryLog.swift:103` | `DebugBenchmark.swift:212-216` | Last iteration finished; followed by flush and exit | `iterations`, `warmup`, `measured`, `outcome` |
-| `benchmark.failed` | `TelemetryLog.swift:104` | `DebugBenchmark.swift:212-216`, `:271` | No session, no reader, a failed resume, too few iterations, or the launch mark timed out | `reason`; `outcome` from the driver only |
+| `benchmark.interaction` | `TelemetryLog.swift:102` | retired (#160); was `DebugBenchmark` | Historical only: one row per scripted intent under the old in-app driver | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, `frame` |
+| `benchmark.done` | `TelemetryLog.swift:103` | retired (#160) | Historical only: last iteration of the old in-app driver finished | `iterations`, `warmup`, `measured`, `outcome` |
+| `benchmark.failed` | `TelemetryLog.swift:104` | `apps/apple/Sources/App/DebugBenchmark.swift` (launch exit) | The launch-exit mark never landed within the timeout | `reason` |
 
 ### Dynamic names (not in `TelemetryName`)
 

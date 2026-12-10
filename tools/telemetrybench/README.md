@@ -29,21 +29,17 @@ owns `open -n -W`, the timeout and the kill; never put process launch in YAML.
 
 | Mode | Launches | Arguments |
 |---|---:|---|
-| `interactions` | 1 | `--debug.preset=e2e`, `--debug.seedTextB64=<file>`, `--debug.interactions=<samples + warmups>`, `--debug.warmups=<interaction-warmups>`, `--debug.telemetryDir=<dir>/interactions`, `--debug.storeDir=<dir>/interactions/store` |
 | `launch` | `samples + warmups` | `--debug.benchmarkExit=firstFrame`, `--debug.telemetryDir=<dir>/launch-<n>` |
 
-The interaction count is the `<samples + warmups>` total and must exceed the
-warmup count. `--debug.interactions` accepts 4 to 10000 and
-`--debug.warmups` accepts 0 to 1000 (default 3). The warmup count is passed
-separately so the driver discards the same leading iterations the result reader
-discards. The store lives under `interactions/store`, not Application Support,
-so a benchmark run never writes the user store.
+Interaction measurement moved to the XCUITest harness
+(`InteractionPerformanceTests`, #160); this runner collects launch
+telemetry only. Historical `benchmark.interaction` logs still feed
+`result` through `--interactions`.
 
-The mode's own output is cleared first: `interactions/` or every `launch-*`
-directory. A baseline or the other suite beside it is left alone. A launch that
-does not write its expected mark is an error, and an app that overruns
-`--timeout` (default 600 s for interactions, 30 s for one launch) is stopped
-with SIGTERM then SIGKILL before the command fails.
+The mode's own output is cleared first: every `launch-*` directory beside
+it is left alone. A launch that does not write its expected mark is an
+error, and an app that overruns `--timeout` (default 30 s for one launch)
+is stopped with SIGTERM then SIGKILL before the command fails.
 
 ## result
 

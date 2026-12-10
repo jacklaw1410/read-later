@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "suite": "interaction",
+  "configuration": "developer",
+  "harness": {
+    "schema": "interaction-performance-harness/1",
+    "statistic": "median-of-means",
+    "iterations": {
+      "default": 10
+    },
+    "warmup": "untimed-calibration-and-rounds-before-manualStart"
+  },
+  "rows": [
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-play.duration",
+      "arm": "play",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-pause.duration",
+      "arm": "pause",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-scrub.duration",
+      "arm": "scrub",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-speed.duration",
+      "arm": "speed",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-lookup.hit.duration",
+      "arm": "lookup.hit",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-lookup.miss.duration",
+      "arm": "lookup.miss",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-lookup.present.duration",
+      "arm": "lookup.present",
+      "fixture": "presentation",
+      "gated": true
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-lookup.resume.duration",
+      "arm": "lookup.resume",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
+      "test": "InteractionPerformanceTests/testInteractionPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-card.close.duration",
+      "arm": "card.close",
+      "fixture": "presentation",
+      "gated": false
+    }
+  ]
+}
