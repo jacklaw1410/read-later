@@ -1,6 +1,7 @@
 import CryptoKit
 import Dispatch
 import Foundation
+import os
 import ReadLaterCore
 import ReadLaterStore
 import ReadLaterUI
@@ -19,6 +20,12 @@ class StagePerformanceHarness: XCTestCase {
     /// pass. At 20 samples a scheduler or cache stall dominates the relative
     /// standard deviation without changing the operation being measured.
     private static let corpus = ["027-hn", "095-sciencedaily", "004-averages", "005-great-work"]
+    /// Uniform measured iterations for every journey test, after one untimed
+    /// warmup journey. The journey total stays derived downstream as
+    /// extract + plan + sha256 + save + seed.
+    private static let journeyIterations = 50
+    private static let journeySegments = ["extract", "plan", "sha256", "save", "seed"]
+    private static let signposter = OSSignposter(subsystem: "app.readlater", category: "ttfw")
 
     enum Arm: String {
         case extract
@@ -116,6 +123,102 @@ class StagePerformanceHarness: XCTestCase {
                 XCTAssertGreaterThanOrEqual(result, 0, "\(arm.rawValue) failed on \(fixture.label)")
             }
         }
+    }
+
+    /// One measured journey per fixture: extract, plan, sha256, save and seed
+    /// in order, from page HTML to a seeded reader. Each segment emits one
+    /// matched signpost interval per iteration, measured as its own
+    /// `XCTOSSignpostMetric` under the launch signpost subsystem and category.
+    func measureJourney(fixture label: String) throws {
+        let fixtures = try makeFixtures()
+        defer {
+            for fixture in fixtures {
+                try? FileManager.default.removeItem(at: fixture.directory)
+            }
+        }
+        let selected = fixtures.filter { $0.label == label }
+        XCTAssertEqual(selected.count, 1, "journey fixture \(label) is missing")
+        guard let fixture = selected.first else {
+            return
+        }
+
+        let warmupFailures = Self.journey(fixture: fixture)
+        XCTAssertTrue(
+            warmupFailures.isEmpty,
+            "journey warmup failed on \(label): \(warmupFailures.joined(separator: "; "))"
+        )
+
+        let metrics: [XCTMetric] = Self.journeySegments.map { segment in
+            XCTOSSignpostMetric(
+                subsystem: "app.readlater",
+                category: "ttfw",
+                name: segment
+            )
+        }
+        let options = XCTMeasureOptions()
+        options.iterationCount = Self.journeyIterations
+        measure(metrics: metrics, options: options) {
+            let failures = Self.journey(fixture: fixture)
+            XCTAssertTrue(
+                failures.isEmpty,
+                "journey failed on \(label): \(failures.joined(separator: "; "))"
+            )
+        }
+    }
+
+    /// Runs the entry segments once, each inside one matched signpost
+    /// interval. The interval ends before any failed segment is reported, so
+    /// a throwing segment still leaves a matched begin/end pair per iteration.
+    private static func journey(fixture: Fixture) -> [String] {
+        var failures: [String] = []
+
+        let extractState = signposter.beginInterval("extract", id: signposter.makeSignpostID())
+        let extracted = try? SwiftSoupExtractor().extract(
+            html: fixture.html,
+            source: fixture.page.url.absoluteString,
+            httpStatus: 200
+        )
+        signposter.endInterval("extract", extractState)
+        guard let blocks = extracted?.blocks, !blocks.isEmpty else {
+            return ["extract produced no blocks"]
+        }
+
+        let planState = signposter.beginInterval("plan", id: signposter.makeSignpostID())
+        let sentences = SpokenPlanBuilder.build(
+            blocks: blocks,
+            source: "benchmark",
+            sourceSHA256: ""
+        ).sentenceCount
+        signposter.endInterval("plan", planState)
+        if sentences <= 0 {
+            failures.append("plan produced no sentences")
+        }
+
+        let shaState = signposter.beginInterval("sha256", id: signposter.makeSignpostID())
+        let digestCount = Data(SHA256.hash(data: Data(fixture.html.utf8))).count
+        signposter.endInterval("sha256", shaState)
+        if digestCount != 32 {
+            failures.append("sha256 produced \(digestCount) bytes")
+        }
+
+        let saveState = signposter.beginInterval("save", id: signposter.makeSignpostID())
+        let saved = (try? fixture.store.save(document: fixture.document)) != nil
+        signposter.endInterval("save", saveState)
+        if !saved {
+            failures.append("save failed")
+        }
+
+        let seedState = signposter.beginInterval("seed", id: signposter.makeSignpostID())
+        let words = ReaderSeed(
+            document: fixture.document,
+            savedWordIndex: nil
+        ).spoken.totalWords
+        signposter.endInterval("seed", seedState)
+        if words <= 0 {
+            failures.append("seed produced no words")
+        }
+
+        return failures
     }
 
     private func makeFixtures() throws -> [Fixture] {

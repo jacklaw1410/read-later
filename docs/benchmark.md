@@ -35,6 +35,15 @@ the report. It is never rendered into the baseline.
 it is not measured as a test. `library`, `record` and `read` are not summed
 with it, and `invariant` stays its own gated row.
 
+`JourneyPerformanceTests` adds one journey test per fixture on the same
+Release target. Each journey runs extract, plan, sha256, save and seed in
+order on one fixture, after one untimed warmup journey, at 50 measured
+iterations for every fixture. Each segment emits one matched signpost
+interval per iteration under `app.readlater` / `ttfw`, measured with its own
+`XCTOSSignpostMetric`. A segment that fails fails the journey test. The
+journey rows are not in the stage manifest yet, so the existing gate and the
+derived `total` are unchanged.
+
 Stage p95 is not gated. The report carries the mean, standard deviation, sample
 count, baseline, delta and limit for every row.
 
