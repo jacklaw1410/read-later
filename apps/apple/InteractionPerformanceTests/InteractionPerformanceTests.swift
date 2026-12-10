@@ -70,6 +70,10 @@ final class InteractionPerformanceTests: XCTestCase {
         store = directory.appendingPathComponent("store", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
+        // A run left over from the previous method makes launch() fail
+        // with "Failed to terminate"; clear it first, as the device
+        // latency legs do.
+        XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
         app = AppLauncher.launch(extraArguments: [
             "--debug.article=reader-presentation-fixture",
             "--debug.voice=scripted",
@@ -472,9 +476,11 @@ final class InteractionPerformanceTests: XCTestCase {
         // from an earlier tap must never satisfy this tap's wait.
         let landed = pollTelemetry(timeout: timeout) { events in
             let fresh = events.dropFirst(min(baseline, events.count))
-            guard let start = fresh.firstIndex(where: {
-                $0.event == TelemetryName.lookupStart && $0.fields["word"] == word
-            }) else { return false }
+            // Offset within the slice, not its absolute index: dropFirst
+            // counts elements from the slice start.
+            guard let start = fresh.enumerated().first(where: { _, event in
+                event.event == TelemetryName.lookupStart && event.fields["word"] == word
+            })?.offset else { return false }
             return fresh.dropFirst(start + 1).contains { $0.event == eventName }
         }
         // Calibration probes wrong points on purpose: a miss here is a
