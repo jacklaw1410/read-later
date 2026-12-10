@@ -41,6 +41,7 @@ jobs:
             -configuration Developer \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            -only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testScrubPerformance \
             CODE_SIGNING_ALLOWED=NO
       - name: export the measurement
         if: always()
