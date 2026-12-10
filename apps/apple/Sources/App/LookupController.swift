@@ -69,6 +69,8 @@ final class LookupController {
         // Present interval: lookup start through card paint. It ends in
         // TelemetryHub when a card records `card.shown`.
         telemetry.beginInteraction("lookup.present")
+        // DELAY-PROOF (throwaway, never land): 1s inside the lookup.present interval.
+        Thread.sleep(forTimeInterval: 1.0)
 
         task?.cancel()
         task = Task { [weak self] in
