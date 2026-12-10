@@ -84,6 +84,55 @@ The smoke proves the fixture plan, scripted voice, warm-up and measured counts,
 telemetry directory, and store directory on the preserved regime. It gates no
 metric. Stage and launch stay on Production Release.
 
+#### Frame counters and `XCTHitchMetric` (#126)
+
+Resolution: on the pinned runner the tap and scrub frame counters stay as
+diagnostics, and the hard tap frames-over-budget gate is removed from the
+enforced path. The old telemetry judge already judged both counters
+reference-only (a row can warn, never fail, and never change the exit code);
+the `tools/telemetrybench` README still described the tap counter as gating
+at `max(baseline.over * 1.5, baseline.over + 3)`. That description is
+corrected to match the enforced behavior. Both counters remain visible in
+the report as `over / n` rows.
+
+The counters are not gated on the pinned runner because the measurement
+cannot carry a relative limit there: 20 measured windows per run are too few,
+and their run-to-run spread on a hosted runner is wide, so a relative limit
+would decide pass or fail on display-link scheduling noise rather than on app
+work. Frame gaps there record when the hosted runner produced frames, not
+only what the app did inside the window.
+
+`XCTHitchMetric` is evaluated only where the OS and runner support it, and
+no substitute gate is invented where it is not measured. Apple documents
+`XCTHitchMetric` for macOS 26.0 and later, initialized with an `XCUIApplication`
+(the deprecated `XCTHitchMetricBeta` was the earlier, narrower form). The
+pinned runner below meets that OS floor on paper. Presence in the SDK is not
+runner support, though: the interaction suite passes no `XCTMetric` to a
+`measure` block and exports no hitch metric from its result bundle, and no
+pinned-runner run has shown `XCTHitchMetric` emitting a value or responding
+to a deliberate hitch. It is therefore unavailable as evidence on the pinned
+runner at this resolution, and promoting the frame counters (or any other
+derived threshold) in its place would invent a gate the measurement does not
+support. Revisit only with a measured interaction on the pinned runner that
+proves the metric responds to a deliberate hitch.
+
+The pinned runner for this resolution, recorded from the stage `latest.json`
+record written 2026-12-10 and from the workflow pin:
+
+| Field | Value |
+|---|---|
+| Runner label | `xcode-27` |
+| Runner image | `20261123.0387.2` (`ImageVersion`) |
+| Runner OS | `macos27` (`ImageOS`, also the record's `runner.os`) |
+| Xcode | 27.2, build 27B52 |
+| Architecture | `arm64` |
+| Destination | `platform=macOS,arch=arm64` |
+
+The image rotates, so each run's own record `runner` block (image, OS,
+Xcode, architecture) is the authority for that run; the interaction job also
+writes the label, image, OS and toolchain into its step summary. A runner
+image change re-measures and re-baselines like any other regime change.
+
 ## Manifests
 
 The test identity, arm and fixture mapping lives in a reviewed manifest, not in

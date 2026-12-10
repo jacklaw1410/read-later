@@ -544,6 +544,21 @@ jobs:
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO
+      # Record the pinned-runner facts the #126 frame-gate resolution rests
+      # on. Tap and scrub frame counters are diagnostics on this runner, and
+      # XCTHitchMetric is not measured here, so no frame gate is applied.
+      - name: record runner OS for the frame-gate resolution
+        if: always()
+        run: |
+          {
+            echo "### Frame gate resolution (#126)"
+            echo
+            echo "- Runner label: \`xcode-27\`"
+            echo "- Runner image: \`${ImageVersion:-unknown}\`"
+            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
+            echo "- Toolchain: \`$(xcodebuild -version | head -1)\`"
+            echo "- XCTHitchMetric: not measured by this suite. Tap and scrub frame counters are diagnostics, not a gate; no substitute gate is applied."
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
