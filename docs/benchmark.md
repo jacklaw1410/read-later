@@ -35,6 +35,21 @@ the report. It is never rendered into the baseline.
 it is not measured as a test. `library`, `record` and `read` are not summed
 with it, and `invariant` stays its own gated row.
 
+`JourneyPerformanceTests` adds one journey test per fixture on the same
+Release target. Each journey runs the segment arms in sequence on one
+fixture — extract, plan, sha256, save and seed — after one untimed warmup
+journey, at 50 measured iterations for every fixture. Each segment emits one
+matched signpost interval per iteration under `app.readlater` / `ttfw`,
+measured with its own `XCTOSSignpostMetric`. A segment that fails fails the
+journey test. The journey rows are not in the stage manifest yet, so the
+existing gate and the derived `total` are unchanged.
+
+#153 acceptance is only partly met. The ticket sequence (extract, plan,
+invariant, save, record, read, library), the clock-measured journey total,
+and the manifest/exporter/report criteria remain open; the journey tests
+cover the entry-stage subset only (extract, plan, sha256, save, seed;
+derived total). Deferred items are tracked in #173.
+
 Stage p95 is not gated. The report carries the mean, standard deviation, sample
 count, baseline, delta and limit for every row.
 
@@ -358,4 +373,4 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
   `launch` signpost interval.
-- `.github/workflows/benchmark.yml`
+- `.github/workflows/apple.yml`
