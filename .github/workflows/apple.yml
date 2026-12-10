@@ -218,11 +218,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
         id: xcode
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
@@ -322,11 +322,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
         id: xcode
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
@@ -556,11 +556,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 45 E2E methods minus 15 reviewed skips: the device and fixture
-      # journeys that cannot run on a stock simulator or release runner, plus
-      # the iOS 27 paste journey quarantined pending #133.
+      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # cannot run on a stock simulator, plus the iOS 27 paste journey
+      # quarantined pending #133. The device latency legs moved to the
+      # interaction harness (#160), so they no longer skip here.
       MIN_PASSED: "30"
-      EXPECTED_SKIPS: "15"
+      EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
@@ -726,7 +727,9 @@ jobs:
     name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
-    timeout-minutes: 30
+    # 60: the interaction suite bootstraps by measuring twice (see the
+    # bootstrap step), and its nine methods take ~20 min per run.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -737,12 +740,27 @@ jobs:
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
             bootstrap: StageBootstrap.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             target: ReadLaterLaunchPerformanceTests
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
             bootstrap: LaunchBootstrap.xcresult
+            configuration: Release
+          # Interaction runs on Developer (the Release-optimized build
+          # carrying the `--debug.` surface), with fewer iterations in
+          # the gate because bootstrapping measures twice; the main
+          # record job keeps the harness default. Stage and launch
+          # ignore the iteration env var.
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            target: ReadLaterInteractionPerformanceTests
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            bootstrap: InteractionBootstrap.xcresult
+            configuration: Developer
+            bench-iterations: "6"
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
@@ -751,6 +769,8 @@ jobs:
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
       BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
+      CONFIGURATION: ${{ matrix.configuration }}
+      READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -908,7 +928,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -971,7 +991,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -1037,7 +1057,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -1191,69 +1211,11 @@ jobs:
           if-no-files-found: ignore
 
 
-  interaction:
-    name: interaction (smoke)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    needs: build-developer-macos
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DESTINATION: platform=macOS,arch=arm64
-      RESULT: ReadLaterInteractionPerformance.xcresult
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Checkout is only the landing dir for the producer artifact
-          # (built from the PR merge commit); nothing compiles here.
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      # Slim consumer (#162 merge): no xcodegen, no benchmark tool build,
-      # no caches. The producer ships the generated project in the
-      # artifact; this job only selects Xcode, unzips, asserts, and tests.
-      - uses: ./.github/actions/select-xcode272
-      - name: download the Developer products
-        uses: actions/download-artifact@v7
-        with:
-          name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/developer-download
-      - name: unzip the Developer products
-        run: |
-          rm -rf apps/apple/build/developer-unzip apps/apple/build/e2e/Build/Products apps/apple/ReadLater.xcodeproj
-          mkdir -p apps/apple/build/developer-unzip apps/apple/build/e2e/Build
-          ditto -x -k "apps/apple/build/developer-download/developer-macos-products.zip" "apps/apple/build/developer-unzip"
-          ditto "apps/apple/build/developer-unzip/artifact-staging/Products" "apps/apple/build/e2e/Build/Products"
-          ditto "apps/apple/build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "apps/apple/ReadLater.xcodeproj"
-      - name: assert the Developer products landed
-        run: |
-          test -d "apps/apple/build/e2e/Build/Products/Developer/ReadLater.app"
-          ls apps/apple/build/e2e/Build/Products/*.xctestrun
-      - name: run the interaction suite
-        run: |
-          set -euo pipefail
-          rm -rf "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test-without-building \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-InteractionPerformance \
-            -configuration Developer \
-            -destination "$DESTINATION" \
-            -derivedDataPath apps/apple/build/e2e \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            -only-testing:ReadLaterInteractionPerformanceTests \
-            CODE_SIGNING_ALLOWED=NO
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: benchmark-interaction
-          path: artifacts/benchmark
-          if-no-files-found: ignore
-
-
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment:
       # The only place that can write the XCTest baseline prefix.
       name: benchmark-write
@@ -1265,16 +1227,24 @@ jobs:
             scheme: ReadLater-Performance
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
+            configuration: Release
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            configuration: Developer
     env:
       HEAD_SHA: ${{ github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
+      CONFIGURATION: ${{ matrix.configuration }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1297,7 +1267,7 @@ jobs:
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -1459,11 +1429,11 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen

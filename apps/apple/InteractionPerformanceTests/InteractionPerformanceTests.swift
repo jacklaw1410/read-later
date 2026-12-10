@@ -87,10 +87,14 @@ final class InteractionPerformanceTests: XCTestCase {
             missPoint = Self.sharedMissPoint
             // A previous method may have left a card open or playback
             // running (it asserts its own end state, but a failure can
-            // strand either). Reset to the paused, card-closed state
-            // every method's preconditions assume.
+            // strand either), and the shared voice has been advancing
+            // through the article the whole suite. Reset to the paused,
+            // card-closed, article-start state every method assumes:
+            // scrubbing to the top while paused latches word zero
+            // without playing.
             closeCardIfOpen(app)
             ensurePaused(app)
+            resetPositionToStart(app)
         } else {
             Self.sharedApp = nil
             Self.calibrated = false
@@ -272,13 +276,22 @@ final class InteractionPerformanceTests: XCTestCase {
     // MARK: - Acts (measured section: drive, then wait for observed state)
 
     private func playAct(_ app: XCUIApplication) {
-        JourneySteps.tap(app, playButton(app))
-        waitForReaderLabel("Pause", on: app, "play did not reach the speaking state")
+        tapPlayToggle(app, expect: "Pause", message: "play did not reach the speaking state")
     }
 
     private func pauseAct(_ app: XCUIApplication) {
-        JourneySteps.tap(app, playButton(app))
-        waitForReaderLabel("Play", on: app, "pause did not reach the paused state")
+        tapPlayToggle(app, expect: "Play", message: "pause did not reach the paused state")
+    }
+
+    /// One tap, plus one re-tap only when the label provably never
+    /// flipped (a lost synthesized click emits no handler interval, so
+    /// the measured sample still comes from exactly one handler entry).
+    private func tapPlayToggle(_ app: XCUIApplication, expect: String, message: String) {
+        let play = playButton(app)
+        JourneySteps.tap(app, play)
+        if pollReaderLabel(expect, on: play, timeout: 2) { return }
+        JourneySteps.tap(app, play)
+        waitForReaderLabel(expect, on: app, message)
     }
 
     private func speedAct(_ app: XCUIApplication) {
@@ -454,6 +467,25 @@ final class InteractionPerformanceTests: XCTestCase {
             eitherCard(app).waitForExistence(timeout: Waits.state),
             "the precondition card did not open"
         )
+    }
+
+    /// Paused scrub to the article top, so the shared session's word
+    /// cursor restarts for each method instead of running dry. Setup
+    /// only: the scrub interval it emits sits outside every window.
+    private func resetPositionToStart(_ app: XCUIApplication) {
+        let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
+        guard progress.waitForExistence(timeout: Waits.screen) else { return }
+        let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
+        JourneySteps.front(app)
+        let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        #if os(macOS)
+        coordinate.click()
+        #else
+        coordinate.tap()
+        #endif
+        _ = pollTelemetry(timeout: 3) {
+            $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
+        }
     }
 
     private func openCard(_ app: XCUIApplication, point: CGVector) {
