@@ -512,12 +512,114 @@ jobs:
           path: artifacts/benchmark
           if-no-files-found: ignore
 
-  # Runs on every pull request and manual dispatch because this is the only job
-  # that compiles the Developer app target and drives the shared interaction
-  # path. It gates no metric; the cost on xcode-27 is accepted for that coverage.
+  # One Developer build for the interaction suite, handed over as a
+  # run-scoped artifact (#162). Artifacts cannot cross workflow runs, so
+  # this workflow builds its own macOS Developer products; the apple
+  # workflow builds its own for E2E. Cache keys carry the `developer`
+  # marker and never match the Production (`release`) keys.
+  build-developer-macos:
+    name: build-developer (macos)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build the pull-request head, not GitHub's merge commit, so the
+          # measured binary is the one under review.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: xcode version
+        id: xcode
+        run: |
+          version="$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: swift version
+        id: swift
+        run: |
+          version="$(swift --version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: cache compilation cache
+        uses: actions/cache@v6
+        with:
+          path: apps/apple/build/benchmark/CompilationCache.noindex
+          key: xcode-cas-developer-macos-bench-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            xcode-cas-developer-macos-bench-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+      - name: cache Developer build intermediates
+        uses: actions/cache@v6
+        with:
+          path: |
+            apps/apple/build/benchmark/Build/Intermediates.noindex
+            apps/apple/build/benchmark/SourcePackages
+          key: xcode-developer-macos-bench-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            xcode-developer-macos-bench-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: build for testing, Developer (macOS)
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          write_summary() {
+            end=$(date +%s)
+            {
+              echo "### build-developer (macos)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing (Developer, macOS) | $((end - start)) |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          mkdir -p apps/apple/build
+          xcodebuild build-for-testing \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-InteractionPerformance \
+            -destination platform=macOS,arch=arm64 \
+            -configuration Developer \
+            -derivedDataPath apps/apple/build/benchmark \
+            -only-testing:ReadLaterInteractionPerformanceTests \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: stage the products for upload
+        run: |
+          du -sh apps/apple/build/benchmark/Build/Products/*
+          du -sh apps/apple/build/benchmark/Build/Products
+      - name: upload the Developer products
+        uses: actions/upload-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/benchmark/Build/Products
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs on every pull request and manual dispatch because this job drives
+  # the shared interaction path against the Developer app. It gates no
+  # metric; the cost on xcode-27 is accepted for that coverage.
+  # The app under test is the Developer artifact from build-developer-macos;
+  # this job never builds it (#162).
   interaction:
     name: interaction (smoke)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: build-developer-macos
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -532,17 +634,24 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: ./.github/actions/benchmark-setup
         id: setup
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/benchmark/Build/Products
       - name: run the interaction suite
         run: |
           set -euo pipefail
-          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          rm -rf "artifacts/benchmark/$RESULT"
           mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project apps/apple/ReadLater.xcodeproj \
             -scheme ReadLater-InteractionPerformance \
+            -configuration Developer \
             -destination "$DESTINATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            -only-testing:ReadLaterInteractionPerformanceTests \
             CODE_SIGNING_ALLOWED=NO
       - uses: actions/upload-artifact@v7
         if: always()
