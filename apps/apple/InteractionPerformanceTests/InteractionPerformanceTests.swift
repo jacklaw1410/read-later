@@ -14,12 +14,15 @@ import XCTest
 /// returning, and the signpost interval — not the wait — is the sample.
 ///
 /// XCTest records one metric set per test method, so each kind is its
-/// own test method with its own launch: one `measure(metrics:)` block
-/// per kind, manual start/stop, and warm-ups plus precondition resets
-/// before `startMeasuring()` — setup intervals never enter the measured
-/// kind's sample set. The guarded destination is macOS; the same class
-/// runs on a device destination as a separate, manual run (see the
-/// latency extension in `LatencyDeviceTests.swift`).
+/// own test method — but the app launch is shared: `setUp` launches
+/// once for the whole class and every method reuses that process
+/// (relaunching only if a latency leg terminated it). One
+/// `measure(metrics:)` block per kind, manual start/stop, and warm-ups
+/// plus precondition resets before `startMeasuring()` — setup intervals
+/// never enter the measured kind's sample set. The guarded destination
+/// is macOS; the same class runs on a device destination as a separate,
+/// manual run (see the latency extension in
+/// `LatencyDeviceTests.swift`).
 final class InteractionPerformanceTests: XCTestCase {
     private static let subsystem = "app.readlater"
     private static let category = "interaction"
@@ -61,44 +64,86 @@ final class InteractionPerformanceTests: XCTestCase {
     private var speedUpNext = true
     private var scrubForwardNext = true
 
+    /// The one shared launch for the whole class. The latency legs
+    /// terminate the app by bundle id in their own runs, so reuse is
+    /// state-checked on every setUp and relaunched when dead.
+    private static var sharedApp: XCUIApplication?
+    private static var sharedDirectory: URL?
+    private static var sharedStore: URL?
+    private static var sharedHitPoint = CGVector(dx: 0.1, dy: 0.25)
+    private static var sharedMissPoint = CGVector(dx: 0.1, dy: 0.75)
+    private static var calibrated = false
+
     override func setUpWithError() throws {
         guard Self.harnessMethods.contains(where: { name.contains($0) }) else { return }
         warmups = max(0, Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 2))
         measured = max(1, Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 10))
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
-        store = directory.appendingPathComponent("store", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        // A run left over from the previous method makes launch() fail
-        // with "Failed to terminate"; clear it first, as the device
-        // latency legs do.
-        XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
-        app = AppLauncher.launch(extraArguments: [
-            "--debug.article=reader-presentation-fixture",
-            "--debug.voice=scripted",
-            "--debug.voice-pace=\(pace)",
-            "--debug.telemetryDir=\(directory.path)",
-            "--debug.storeDir=\(store.path)",
-        ])
-        openFixture(app)
+        if let sharedApp = Self.sharedApp, sharedApp.state == .runningForeground {
+            app = sharedApp
+            directory = Self.sharedDirectory
+            store = Self.sharedStore
+            hitPoint = Self.sharedHitPoint
+            missPoint = Self.sharedMissPoint
+            // A previous method may have left a card open or playback
+            // running (it asserts its own end state, but a failure can
+            // strand either). Reset to the paused, card-closed state
+            // every method's preconditions assume.
+            closeCardIfOpen(app)
+            ensurePaused(app)
+        } else {
+            Self.sharedApp = nil
+            Self.calibrated = false
+            directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
+            store = directory.appendingPathComponent("store", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            // A run left over from an earlier suite makes launch() fail
+            // with "Failed to terminate"; clear it first, as the device
+            // latency legs do.
+            XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
+            app = AppLauncher.launch(extraArguments: [
+                "--debug.article=reader-presentation-fixture",
+                "--debug.voice=scripted",
+                "--debug.voice-pace=\(pace)",
+                "--debug.telemetryDir=\(directory.path)",
+                "--debug.storeDir=\(store.path)",
+            ])
+            Self.sharedApp = app
+            Self.sharedDirectory = directory
+            Self.sharedStore = store
+            openFixture(app)
+        }
+
         // Calibration runs before any manualStart: excluded from every
-        // sample set by construction.
-        if Self.lookupMethods.contains(where: { name.contains($0) }) {
+        // sample set by construction. Once per shared launch.
+        if Self.lookupMethods.contains(where: { name.contains($0) }), !Self.calibrated {
             calibrateLookupPoints(app)
+            Self.sharedHitPoint = hitPoint
+            Self.sharedMissPoint = missPoint
+            Self.calibrated = true
         }
     }
 
     override func tearDownWithError() throws {
-        if let app {
-            app.terminate()
-        }
-        if let directory {
-            try? FileManager.default.removeItem(at: directory)
-        }
+        // The shared launch outlives instance tearDown by design; class
+        // tearDown terminates it once for the suite.
         app = nil
         directory = nil
         store = nil
+    }
+
+    override class func tearDown() {
+        Self.sharedApp?.terminate()
+        if let directory = Self.sharedDirectory {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        Self.sharedApp = nil
+        Self.sharedDirectory = nil
+        Self.sharedStore = nil
+        Self.calibrated = false
+        super.tearDown()
     }
 
     // MARK: - Measured kinds
@@ -465,8 +510,13 @@ final class InteractionPerformanceTests: XCTestCase {
     /// Taps the word and returns the telemetry baseline captured before
     /// the tap that landed. A synthesized click can vanish under load
     /// (the window was still activating); a tap that never reached the
-    /// reader emits no lookup.start and no interval, so one re-tap —
-    /// gated on no start having landed — cannot double a sample.
+    /// reader emits no lookup.start, no card and no interval, so one
+    /// re-tap — gated on neither having landed — cannot double a
+    /// sample. Known residual flake: a tap that reaches the reader but
+    /// lands off-word also emits nothing and is re-tapped once at the
+    /// same point, which cannot fix a wrong point; calibration's
+    /// candidate points and the measured acts' telemetry asserts are
+    /// what catch that case.
     @discardableResult
     private func tapWordUntilLookup(_ app: XCUIApplication, at point: CGVector) -> Int {
         var baseline = telemetryEvents().count
@@ -475,7 +525,7 @@ final class InteractionPerformanceTests: XCTestCase {
             events.dropFirst(min(baseline, events.count))
                 .contains { $0.event == TelemetryName.lookupStart }
         }
-        if landed { return baseline }
+        if landed || eitherCard(app).exists { return baseline }
         baseline = telemetryEvents().count
         tapWord(app, at: point)
         return baseline

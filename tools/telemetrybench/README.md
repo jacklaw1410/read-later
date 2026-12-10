@@ -5,7 +5,7 @@ baseline, and verifies an artefact that came from a privileged workflow. This is
 the only code that reads a baseline or decides pass/fail.
 
 ```text
-telemetrybench run     --app <ReadLater.app> --mode launch|interactions [--text <file>]
+telemetrybench run     --app <ReadLater.app> --mode launch
                        [--samples N] [--warmups N] --telemetry <dir> [--timeout S]
 telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]

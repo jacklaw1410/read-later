@@ -205,11 +205,11 @@ A journey can override one field of the preset:
 
 `--debug.snapshot` starts the harness; the rows above override a preset field.
 
-The interaction runner also passes `--debug.interactions` (4 to 10000),
-`--debug.warmups` (0 to 1000, default 3), `--debug.telemetryDir`, and
-`--debug.storeDir`. The snapshot harness reads `--debug.snapshot` (§7). The
-interaction count must exceed the warmup count: the
-driver runs the warmups, then measures the rest. A store directory override
+The interaction harness (`InteractionPerformanceTests`) also passes
+`--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
+counts ride in the runner environment (`READ_LATER_BENCH_WARMUPS`,
+`READ_LATER_BENCH_ITERATIONS`), not in launch flags. The snapshot harness
+reads `--debug.snapshot` (§7). A store directory override
 points the resume store and the debug reset at the same directory. Reset deletes
 only `store.sqlite`, `store.sqlite-wal`, and `store.sqlite-shm`, never the
 directory itself.
@@ -223,8 +223,9 @@ ignored with a warning, never a crash.
 custom config's compilation condition to local SwiftPM package targets. The
 launch parser therefore lives in the app target (`Sources/App/LaunchOptions.swift`).
 Parser unit coverage is integration-only. `E2ETests/LaunchSurfaceTests.swift`
-launches the interaction driver with a temporary store and asserts both the
-`benchmark.done` warmup count and the store file under `--debug.storeDir`.
+launches with a temporary `--debug.storeDir`, opens the seeded article from
+that store, and asserts the seeded `store.sqlite` landed there (and that the
+reset cleared a stale entry without deleting sibling files).
 Stage and launch performance gates stay on Production Release.
 
 ## 7. The snapshot harness

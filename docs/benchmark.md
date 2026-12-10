@@ -71,7 +71,12 @@ not use the Debug launch exit hook. The baseline record states
   `measure(metrics:)` block with manual start/stop, and calibration plus
   warm-ups run before `manualStart`, outside every sample set.
 - Metric: `lookup.present` (lookup start through card paint) is the gated
-  row. The other eight kinds are exported and reported until stable. The
+  row. The other eight kinds are exported and reported until stable.
+  `lookup.hit` and `lookup.miss` are handling-only intervals (telemetry
+  plus card-state assignment around the resolution): the interval name
+  is the outcome, which is known only when the provider returns, so no
+  signpost can span tap → resolve under those names. The tap-to-paint
+  resolve duration is `lookup.present`. The
   manifest is `benchmarks/native/interaction-rows.json`; the suite runs
   in the same native gate as stage and launch, on the Developer
   configuration. Stage and launch stay on Production Release.

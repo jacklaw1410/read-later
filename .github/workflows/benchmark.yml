@@ -77,6 +77,11 @@ jobs:
             result: ReadLaterInteractionPerformance.xcresult
             bootstrap: InteractionBootstrap.xcresult
             configuration: Developer
+            # The gate runs the suite twice when bootstrapping (measure,
+            # then again against the rendered baseline), so it measures
+            # with fewer iterations; the main record job keeps the
+            # harness default. Stage and launch ignore this env var.
+            bench-iterations: "6"
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
@@ -86,6 +91,7 @@ jobs:
       RESULT: ${{ matrix.result }}
       BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
       CONFIGURATION: ${{ matrix.configuration }}
+      READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
