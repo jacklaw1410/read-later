@@ -1,0 +1,20 @@
+{
+  "images" : [
+    {
+      "filename" : "AppIcon-1024-ios.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    },
+    {
+      "filename" : "AppIcon-1024-macos.png",
+      "idiom" : "universal",
+      "platform" : "macos",
+      "size" : "1024x1024"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
