@@ -8,8 +8,8 @@
     },
     {
       "filename" : "AppIcon-1024-macos.png",
-      "idiom" : "universal",
-      "platform" : "macos",
+      "idiom" : "mac",
+      "scale" : "1x",
       "size" : "1024x1024"
     }
   ],

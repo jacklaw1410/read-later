@@ -296,6 +296,7 @@ jobs:
         run: |
           app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
           test -n "$app"
+          find "$app" -name 'AppIcon*' -print
           test -f "$app/Contents/Resources/AppIcon.icns"
       - name: zip the products for upload
         working-directory: apps/apple
