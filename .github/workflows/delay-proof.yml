@@ -6,7 +6,8 @@ name: delay-proof
 # Never land on main.
 
 on:
-  workflow_dispatch:
+  push:
+    branches: ["proof-*"]
 
 permissions:
   contents: read
