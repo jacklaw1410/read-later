@@ -7,7 +7,7 @@ token cannot do them.
 
 The workflow is retired from pull request and main-push triggers. It runs only
 by manual `workflow_dispatch` for diagnostics; the pull-request performance
-gate is the native XCTest workflow in `benchmark.yml`. Deletion of this workflow
+gate is the native XCTest workflow in `apple.yml`. Deletion of this workflow
 and its acceptance path remains with the retirement ticket, #130.
 
 The native benchmark gate is documented in
