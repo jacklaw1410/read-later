@@ -182,9 +182,9 @@ jobs:
             destination: "platform=macOS"
     env:
       SUITE: core
-      # EntryTests has 2 methods and LaunchSurfaceTests has 1. Keep this in step
-      # with the `for cls in EntryTests LaunchSurfaceTests` selection below.
-      MIN_TESTS: "3"
+      # EntryTests has 2 methods, LaunchSurfaceTests has 1, and LookupTests has
+      # 1. Keep this in step with the `for cls in ...` selection below.
+      MIN_TESTS: "4"
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -277,7 +277,7 @@ jobs:
           # so the count guard reports a short suite instead of a bad
           # identifier. The guard, not this list, decides pass or fail.
           ONLY=()
-          for cls in EntryTests LaunchSurfaceTests; do
+          for cls in EntryTests LaunchSurfaceTests LookupTests; do
             if [ -f "E2ETests/$cls.swift" ]; then
               ONLY+=("-only-testing:ReadLaterE2ETests/$cls")
             fi
