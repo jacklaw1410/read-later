@@ -23,7 +23,7 @@ import XCTest
 final class InteractionPerformanceTests: XCTestCase {
     private static let subsystem = "app.readlater"
     private static let category = "interaction"
-    private let pace = 1000
+    private let pace = 2000
 
     /// The presentation fixture's linked block: one word per line, so the
     /// tap point for a hit (`susurrus`, line one) and a miss (`zxqv`,
@@ -179,14 +179,11 @@ final class InteractionPerformanceTests: XCTestCase {
         // The one lookup kind that needs a live voice at open, so the
         // close has a resumed speech state to observe.
         for _ in 0 ..< warmups {
-            ensurePlaying(app)
-            openCard(app, point: hitPoint)
+            openCardWhilePlaying(app, point: hitPoint)
             resumeAct(app)
         }
         measureKind("lookup.resume") {
-            ensurePaused(app)
-            ensurePlaying(app)
-            openCard(app, point: hitPoint)
+            openCardWhilePlaying(app, point: hitPoint)
         } act: { resumeAct(app) }
         assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
     }
@@ -399,6 +396,21 @@ final class InteractionPerformanceTests: XCTestCase {
         XCTAssertTrue(
             eitherCard(app).waitForNonExistence(timeout: Waits.state),
             "the previous lookup card did not close during setup"
+        )
+    }
+
+    /// Opens the card with a live voice, minimizing playing time before
+    /// the tap: scroll while paused, start playback, tap at once. The
+    /// scripted voice advances a word per pace tick, and burning the
+    /// article before the tap would leave nothing to resume.
+    private func openCardWhilePlaying(_ app: XCUIApplication, point: CGVector) {
+        ensurePaused(app)
+        scrollLinkedBlockIntoView(app)
+        ensurePlaying(app)
+        tapWord(app, at: point)
+        XCTAssertTrue(
+            eitherCard(app).waitForExistence(timeout: Waits.state),
+            "the precondition card did not open"
         )
     }
 
