@@ -333,7 +333,8 @@ final class InteractionPerformanceTests: XCTestCase {
             }
             scrollLinkedBlockIntoView(app)
         }
-        XCTFail("no candidate point landed the \(expected == .hit ? "hit" : "miss"} word \(word)")
+        let kindName = expected == .hit ? "hit" : "miss"
+        XCTFail("no candidate point landed the \(kindName) word \(word)")
         return CGVector(dx: candidateXs[0], dy: y)
     }
 

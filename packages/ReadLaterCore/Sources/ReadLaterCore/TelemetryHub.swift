@@ -80,26 +80,26 @@ final class SignpostEmitter: @unchecked Sendable {
 
     func beginInteraction(_ name: String) {
         guard Self.interactionNames.contains(name) else { return }
-        _ = lock.withLock {
+        lock.withLock {
             #if canImport(os)
             if let dangling = interactionActive[name] {
                 endNamedInteraction(name, dangling)
             }
             interactionActive[name] = beginNamedInteraction(name)
             #else
-            interactionActiveNames.insert(name)
+            _ = interactionActiveNames.insert(name)
             #endif
         }
     }
 
     func endInteraction(_ name: String) {
-        _ = lock.withLock {
+        lock.withLock {
             #if canImport(os)
             if let state = interactionActive.removeValue(forKey: name) {
                 endNamedInteraction(name, state)
             }
             #else
-            interactionActiveNames.remove(name)
+            _ = interactionActiveNames.remove(name)
             #endif
         }
     }
