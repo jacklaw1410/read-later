@@ -126,7 +126,7 @@ class StagePerformanceHarness: XCTestCase {
     }
 
     /// One measured journey per fixture: extract, plan, sha256, save and seed
-    /// in order, from page HTML to a seeded reader. Each segment emits one
+    /// in sequence on one fixture. Each segment emits one
     /// matched signpost interval per iteration, measured as its own
     /// `XCTOSSignpostMetric` under the launch signpost subsystem and category.
     func measureJourney(fixture label: String) throws {
@@ -147,6 +147,9 @@ class StagePerformanceHarness: XCTestCase {
             warmupFailures.isEmpty,
             "journey warmup failed on \(label): \(warmupFailures.joined(separator: "; "))"
         )
+        guard warmupFailures.isEmpty else {
+            return
+        }
 
         let metrics: [XCTMetric] = Self.journeySegments.map { segment in
             XCTOSSignpostMetric(
