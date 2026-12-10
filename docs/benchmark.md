@@ -119,10 +119,15 @@ playback, same diagnostic treatment) with the legacy judge's rules from
 its decoded events, and publishes them before its deferred telemetry
 deletion: as a kept XCTest attachment and in raw form beside the
 telemetry. The interaction job's summary step recovers them from the
-result bundle, writes the `over / n` rows into the step summary beside
-the runner label, image, OS and toolchain, and keeps
-`frame-counters.json`, `telemetry.jsonl` and `metrics.json` in the
-`benchmark-interaction` artifact. Example, dispatch run
+result bundle via the attachments `manifest.json` (selected by the main
+interaction test's identity, not by content: the dispatch-only hitch
+probe attaches its own telemetry, and a content-grep once shipped the
+probe file under the telemetry name), writes the `over / n` rows into
+the step summary beside the runner label, image, OS and toolchain, and
+keeps `frame-counters.json`, `interaction-telemetry.jsonl` (the main
+run's telemetry, under that explicit name so it cannot be confused with
+a probe file) and `metrics.json` in the `benchmark-interaction`
+artifact. Example, dispatch run
 [48662911173](https://github.com/jacklaw1410/read-later/actions/runs/48662911173)
 on `xcode-27` (image `20261123.0387`, Xcode 27.2): tap `7 / 40`, scrub
 `4 / 20`, speed `7 / 20`, playback `49 / 20` (3 warm-ups excluded, 20
@@ -135,17 +140,21 @@ the window count is too small and the run-to-run spread too wide for a
 relative limit to decide a pass. The #81 spike evidence on `macos-15` is
 consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
 16.7–27.1 ms across five launches). The counts are now recorded on the
-`xcode-27` runner (above) and move run to run there too (tap `6 / 40` to
-`12 / 40` across the #174 runs); no limit is considered on that evidence.
+`xcode-27` runner (above) and move run to run there too (tap `7 / 40` on
+dispatch run 48662911173, tap `16 / 40` on the final PR-head run
+[48665039411](https://github.com/jacklaw1410/read-later/actions/runs/48665039411),
+scrub `4 / 20` and `1 / 20` on those runs); no limit is considered on
+that evidence.
 
-`XCTHitchMetric` **emits on the pinned runner but did not respond to a
-deliberate hitch** (#174 probe, dispatch run
+`XCTHitchMetric` **emits on the pinned runner but did not respond, as
+wired in this probe, to a deliberate hitch** (#174 probe, dispatch run
 [48662911173](https://github.com/jacklaw1410/read-later/actions/runs/48662911173),
 `xcode-27` / Xcode 27.2). The probe is two dispatch-only measured tests
 in the interaction suite (`testXCTHitchMetricNoHitch`,
 `testXCTHitchMetricHitch`, gated by the
 `/tmp/readlater-hitch-probe-enabled` marker the workflow touches on
-dispatch; pull requests skip them). Each measures
+dispatch and removes in its summary step; pull requests skip
+them). Each measures
 `XCTHitchMetric(application:)` (macOS 26+) over two launches of the
 scripted interaction driver; the hitch variant creates the
 `--debug.hitchTrigger` file once `reader.entered` lands, and the app
@@ -155,10 +164,12 @@ exported series are `com.apple.dt.XCTMetric_Hitch-reader.number`,
 both variants (`measurements=[0,0]`). The hitch variant asserts from
 telemetry that `debug.hitch` fired inside the measured window
 (after `reader.entered`, seconds before `benchmark.done`), so the zero
-is not a timing miss. Conclusion: the metric is present but unresponsive
-to a deliberate 250 ms main-thread block on this runner, so no gate is
-evaluated or built on it and no substitute gate is invented. The frame
-counters stay diagnostics, as resolved here.
+is not a timing miss. Conclusion, scoped to this probe as wired: the
+metric is present but unresponsive to a deliberate 250 ms main-thread
+block on this runner, so no gate is evaluated or built on it and no
+substitute gate is invented. This is not a universal claim about
+`XCTHitchMetric` under other wiring. The frame counters stay
+diagnostics, as resolved here.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:

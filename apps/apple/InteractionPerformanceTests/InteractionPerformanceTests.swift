@@ -195,9 +195,12 @@ final class InteractionPerformanceTests: XCTestCase {
 
     /// One over-budget frame is one adjacent gap above the 60 Hz budget. The
     /// ordered list is authoritative; old windows without it fall back to
-    /// their worst gap and contribute at most one.
+    /// their worst gap and contribute at most one. An empty `gapsMs` counts
+    /// zero (matching the Rust judge, which parses the empty string to no
+    /// over-budget gaps rather than falling back); current windows always
+    /// carry at least one gap, so this only matters for foreign telemetry.
     private static func overBudgetFrames(_ window: TelemetryEvent) -> Int {
-        if let gaps = window.fields["gapsMs"], !gaps.isEmpty {
+        if let gaps = window.fields["gapsMs"] {
             return gaps.split(separator: ",")
                 .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
                 .filter { $0 > frameBudgetMs }

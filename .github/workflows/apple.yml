@@ -1204,7 +1204,7 @@ jobs:
       # here before it deletes its own telemetry directory (#174). The
       # counters are diagnostics: warn-only, never a gate.
       READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/telemetry.jsonl
+      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
       # The XCTHitchMetric probe (#174) runs on dispatch only, so a pull
       # request never pays for the deliberate hitches.
       READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
@@ -1212,7 +1212,7 @@ jobs:
       # xcodebuild forwards TESTRUNNER_-prefixed ones. The test reads both
       # spellings, so set both.
       TESTRUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      TESTRUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/telemetry.jsonl
+      TESTRUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
       TESTRUNNER_READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v7
@@ -1271,37 +1271,43 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p artifacts/benchmark
-          # The test copies frame-counters.json to the env path; the kept
-          # XCTest attachment in the result bundle is the fallback channel.
-          if [ ! -s artifacts/benchmark/frame-counters.json ] && [ -d "artifacts/benchmark/$RESULT" ]; then
+          # The test copies frame-counters.json and interaction-telemetry.jsonl
+          # to the env paths; the kept XCTest attachments in the result
+          # bundle are the fallback channel. Recovery is manifest-guided by
+          # test identity (round-1 B1): the hitch-probe tests attach their
+          # own telemetry, and content-grepping exported files picks a probe
+          # file whose recomputed counts do not match the published counts.
+          # manifest.json maps each testIdentifier to its attachments'
+          # exportedFileName and suggestedHumanReadableName; only the main
+          # interaction test's own attachments are recovered, and the main
+          # telemetry ships under the explicit interaction-telemetry.jsonl
+          # name so a reader cannot recompute from a probe file by mistake.
+          if [ -d "artifacts/benchmark/$RESULT" ]; then
             xcrun xcresulttool export attachments \
               --path "artifacts/benchmark/$RESULT" \
               --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
-            # Exported attachments are named by UUID, not by attachment
-            # name; pick the one whose payload is a counter report.
-            found=""
-            for candidate in artifacts/benchmark/attachments/*.json; do
-              [ -f "$candidate" ] || continue
-              if jq -e '.counters["tap.framesOverBudget"] != null' "$candidate" >/dev/null 2>&1; then
-                found="$candidate"
-                break
+            manifest=artifacts/benchmark/attachments/manifest.json
+            pick_main_attachment() {
+              jq -r --arg prefix "$1" '
+                .[]
+                | select(.testIdentifier | test("testDeveloperInteractionDriverCompletes"))
+                | .attachments[]
+                | select(.suggestedHumanReadableName | startswith($prefix))
+                | .exportedFileName
+              ' "$manifest" 2>/dev/null | head -1
+            }
+            if [ ! -s artifacts/benchmark/frame-counters.json ] && [ -f "$manifest" ]; then
+              found="$(pick_main_attachment 'frame-counters_')"
+              if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/frame-counters.json || true
               fi
-            done
-            if [ -n "$found" ]; then
-              cp "$found" artifacts/benchmark/frame-counters.json || true
             fi
-          fi
-          # Raw telemetry also rides as a kept attachment (exported under a
-          # UUID name); recover it by content into the artifact.
-          if [ ! -s artifacts/benchmark/telemetry.jsonl ] && [ -d artifacts/benchmark/attachments ]; then
-            for candidate in artifacts/benchmark/attachments/*; do
-              [ -f "$candidate" ] || continue
-              case "$candidate" in *manifest.json) continue ;; esac
-              if grep -q 'frame.tap_window' "$candidate" 2>/dev/null; then
-                cp "$candidate" artifacts/benchmark/telemetry.jsonl || true
-                break
+            if [ ! -s artifacts/benchmark/interaction-telemetry.jsonl ] && [ -f "$manifest" ]; then
+              found="$(pick_main_attachment 'telemetry_')"
+              if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
               fi
-            done
+            fi
           fi
           if [ -d "artifacts/benchmark/$RESULT" ]; then
             xcrun xcresulttool get test-results metrics \
@@ -1361,6 +1367,11 @@ jobs:
           if [ ! -s artifacts/benchmark/frame-counters.json ]; then
             echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
           fi
+          # The run step touched this marker for the dispatch-only hitch
+          # probe; remove it now that both probe tests have run. The
+          # runner is ephemeral, so a leftover would be harmless, but a
+          # rerun of this job on the same machine must not inherit it.
+          rm -f /tmp/readlater-hitch-probe-enabled
       - uses: actions/upload-artifact@v7
         if: always()
         with:
