@@ -84,7 +84,9 @@ final class InteractionPerformanceTests: XCTestCase {
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
         attachment.name = "frame-counters.json"
         attachment.lifetime = .keepAlways
-        addAttachment(attachment)
+        XCTContext.runActivity(named: "frame counters") { activity in
+            activity.addAttachment(attachment)
+        }
         if let out = Self.environment("READ_LATER_BENCH_FRAME_COUNTERS_OUT") {
             let url = URL(fileURLWithPath: out)
             try? FileManager.default.createDirectory(
