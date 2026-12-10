@@ -229,18 +229,18 @@ jobs:
         uses: actions/cache@v6
         with:
           path: apps/apple/build/e2e/CompilationCache.noindex
-          key: xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          key: xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+            xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-
       - name: cache Developer build intermediates
         uses: actions/cache@v6
         with:
           path: |
             apps/apple/build/e2e/Build/Intermediates.noindex
             apps/apple/build/e2e/SourcePackages
-          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+            xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
       - name: build for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
@@ -333,9 +333,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: apps/apple/build/e2e/CompilationCache.noindex
-          key: xcode-cas-developer-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          key: xcode-cas-developer-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            xcode-cas-developer-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+            xcode-cas-developer-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-
       - name: build for testing, Developer (iOS simulator)
         working-directory: apps/apple
         run: |
