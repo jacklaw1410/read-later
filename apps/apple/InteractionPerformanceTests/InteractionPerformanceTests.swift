@@ -23,7 +23,7 @@ import XCTest
 final class InteractionPerformanceTests: XCTestCase {
     private static let subsystem = "app.readlater"
     private static let category = "interaction"
-    private let pace = 200
+    private let pace = 1000
 
     /// The presentation fixture's linked block: one word per line, so the
     /// tap point for a hit (`susurrus`, line one) and a miss (`zxqv`,
@@ -137,13 +137,13 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     func testLookupPresentPerformance() {
+        // No live voice needed: the tap opens the card from the paused
+        // state, so playback never advances during this method.
         for _ in 0 ..< warmups {
-            ensurePlaying(app)
             driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
         }
         measureKind("lookup.present") {
             closeCardIfOpen(app)
-            ensurePlaying(app)
             scrollLinkedBlockIntoView(app)
         } act: { presentAct(app) }
         assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
@@ -151,12 +151,10 @@ final class InteractionPerformanceTests: XCTestCase {
 
     func testLookupHitPerformance() {
         for _ in 0 ..< warmups {
-            ensurePlaying(app)
             driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
         }
         measureKind("lookup.hit") {
             closeCardIfOpen(app)
-            ensurePlaying(app)
             scrollLinkedBlockIntoView(app)
         } act: { lookupHitAct(app) }
         assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
@@ -164,24 +162,25 @@ final class InteractionPerformanceTests: XCTestCase {
 
     func testLookupMissPerformance() {
         for _ in 0 ..< warmups {
-            ensurePlaying(app)
             driveLookup(app, point: missPoint, word: missWord, expected: .miss)
         }
         measureKind("lookup.miss") {
             closeCardIfOpen(app)
-            ensurePlaying(app)
             scrollLinkedBlockIntoView(app)
         } act: { lookupMissAct(app) }
         assertLookupTelemetry(word: missWord, event: TelemetryName.lookupMiss)
     }
 
     func testLookupResumePerformance() {
+        // The one lookup kind that needs a live voice at open, so the
+        // close has a resumed speech state to observe.
         for _ in 0 ..< warmups {
             ensurePlaying(app)
             openCard(app, point: hitPoint)
             resumeAct(app)
         }
         measureKind("lookup.resume") {
+            ensurePaused(app)
             ensurePlaying(app)
             openCard(app, point: hitPoint)
         } act: { resumeAct(app) }
@@ -190,12 +189,10 @@ final class InteractionPerformanceTests: XCTestCase {
 
     func testCardClosePerformance() {
         for _ in 0 ..< warmups {
-            ensurePlaying(app)
             openCard(app, point: hitPoint)
             cardCloseAct(app)
         }
         measureKind("card.close") {
-            ensurePlaying(app)
             openCard(app, point: hitPoint)
         } act: { cardCloseAct(app) }
         assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
@@ -297,17 +294,19 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private func lookupHitAct(_ app: XCUIApplication) {
+        let baseline = telemetryEvents().count
         tapWord(app, at: hitPoint)
         XCTAssertTrue(
-            waitForLookupOutcome(app, word: hitWord, expected: .hit),
+            waitForLookupOutcome(app, word: hitWord, expected: .hit, baseline: baseline),
             "the hit word did not resolve as a hit"
         )
     }
 
     private func lookupMissAct(_ app: XCUIApplication) {
+        let baseline = telemetryEvents().count
         tapWord(app, at: missPoint)
         XCTAssertTrue(
-            waitForLookupOutcome(app, word: missWord, expected: .miss),
+            waitForLookupOutcome(app, word: missWord, expected: .miss, baseline: baseline),
             "the miss word did not resolve as a miss"
         )
     }
@@ -331,9 +330,10 @@ final class InteractionPerformanceTests: XCTestCase {
         _ app: XCUIApplication, point: CGVector, word: String, expected: LookupKind
     ) {
         scrollLinkedBlockIntoView(app)
+        let baseline = telemetryEvents().count
         tapWord(app, at: point)
         XCTAssertTrue(
-            waitForLookupOutcome(app, word: word, expected: expected),
+            waitForLookupOutcome(app, word: word, expected: expected, baseline: baseline),
             "the lookup did not resolve as expected"
         )
         dismissCard(app)
@@ -349,16 +349,35 @@ final class InteractionPerformanceTests: XCTestCase {
         let play = playButton(app)
         if play.label == "Pause" { return }
         XCTAssertEqual(play.label, "Play", "the reader is not in a playable state")
-        JourneySteps.tap(app, play)
-        waitForReaderLabel("Pause", on: app, "playback did not start during setup")
+        tapUntilLabel("Pause", on: play, app: app, "playback did not start during setup")
     }
 
     private func ensurePaused(_ app: XCUIApplication) {
         let play = playButton(app)
         if play.label == "Play" { return }
         XCTAssertEqual(play.label, "Pause", "the reader is not playing")
-        JourneySteps.tap(app, play)
-        waitForReaderLabel("Play", on: app, "playback did not pause during setup")
+        tapUntilLabel("Play", on: play, app: app, "playback did not pause during setup")
+    }
+
+    /// Setup-only tap with one retry: a first click on an activating
+    /// macOS window can be swallowed, and a precondition is allowed to
+    /// tap twice (its intervals sit outside every measured window).
+    private func tapUntilLabel(
+        _ expected: String, on play: XCUIElement, app: XCUIApplication, _ message: String
+    ) {
+        for _ in 0 ..< 2 {
+            JourneySteps.tap(app, play)
+            if pollReaderLabel(expected, on: play, timeout: 3) { return }
+        }
+        XCTAssertTrue(pollReaderLabel(expected, on: play, timeout: Waits.state), message)
+    }
+
+    private func pollReaderLabel(
+        _ expected: String, on element: XCUIElement, timeout: TimeInterval
+    ) -> Bool {
+        let predicate = NSPredicate(format: "label == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
     /// A measured lookup act leaves its card open at stopMeasuring; the
@@ -405,8 +424,9 @@ final class InteractionPerformanceTests: XCTestCase {
         for dx in candidateXs {
             let point = CGVector(dx: dx, dy: y)
             scrollLinkedBlockIntoView(app)
+            let baseline = telemetryEvents().count
             tapWord(app, at: point)
-            if waitForLookupOutcome(app, word: word, expected: expected, timeout: 5) {
+            if waitForLookupOutcome(app, word: word, expected: expected, timeout: 5, baseline: baseline) {
                 if eitherCard(app).exists {
                     dismissCard(app)
                     _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
@@ -444,14 +464,18 @@ final class InteractionPerformanceTests: XCTestCase {
     /// miss; the card element is never the judge.
     @discardableResult
     private func waitForLookupOutcome(
-        _ app: XCUIApplication, word: String, expected: LookupKind, timeout: TimeInterval = Waits.state
+        _ app: XCUIApplication, word: String, expected: LookupKind,
+        timeout: TimeInterval = Waits.state, baseline: Int
     ) -> Bool {
         let eventName = expected == .hit ? TelemetryName.lookupHit : TelemetryName.lookupMiss
+        // Only events after the pre-tap baseline count: a stale start
+        // from an earlier tap must never satisfy this tap's wait.
         let landed = pollTelemetry(timeout: timeout) { events in
-            guard let start = events.lastIndex(where: {
+            let fresh = events.dropFirst(min(baseline, events.count))
+            guard let start = fresh.firstIndex(where: {
                 $0.event == TelemetryName.lookupStart && $0.fields["word"] == word
             }) else { return false }
-            return events.dropFirst(start + 1).contains { $0.event == eventName }
+            return fresh.dropFirst(start + 1).contains { $0.event == eventName }
         }
         // Calibration probes wrong points on purpose: a miss here is a
         // failed probe, not a test failure. Measured acts pass the full

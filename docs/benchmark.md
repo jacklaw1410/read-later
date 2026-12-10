@@ -84,7 +84,7 @@ measured iterations reuse that one point. The test then asserts at
 least one hit start and one miss start landed.
 
 `READ_LATER_BENCH_WARMUPS` (default 2) and `READ_LATER_BENCH_ITERATIONS`
-(default 10) set the counts; the scripted voice pace is 200. A focused
+(default 10) set the counts; the scripted voice pace is 1000 (the tick rate only; handler intervals are unaffected). A focused
 `LaunchOptions` unit test parses a non-default pace of 120 so dropping
 that key fails separately from the end-to-end run.
 
