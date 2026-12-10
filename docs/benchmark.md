@@ -55,7 +55,9 @@ not use the Debug launch exit hook. The baseline record states
 
 - Target: `ReadLaterInteractionPerformanceTests` in `apps/apple`.
 - Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
-- Test: `InteractionPerformanceTests/testInteractionPerformance`.
+- Test: `InteractionPerformanceTests/testPlayPerformance` and its eight siblings,
+  one test method per interaction kind (XCTest records one metric set per
+  method, so each kind launches once in `setUp`).
 - Fixture: the reader presentation fixture
   (`--debug.article=reader-presentation-fixture`), seeded into an isolated
   store. Its linked block carries one deterministic hit word (`susurrus`)
@@ -65,8 +67,7 @@ not use the Debug launch exit hook. The baseline record states
   emits `os_signpost` intervals on `app.readlater` / `interaction` for
   `play`, `pause`, `scrub`, `speed`, `lookup.hit`, `lookup.miss`,
   `lookup.present`, `lookup.resume` and `card.close`, each wrapping only
-  product work from handler entry to the observed state change. One
-  launch runs the whole suite; each kind gets one
+  product work from handler entry to the observed state change. Each kind gets one
   `measure(metrics:)` block with manual start/stop, and calibration plus
   warm-ups run before `manualStart`, outside every sample set.
 - Metric: `lookup.present` (lookup start through card paint) is the gated
@@ -83,7 +84,7 @@ measured iterations reuse that one point. The test then asserts at
 least one hit start and one miss start landed.
 
 `READ_LATER_BENCH_WARMUPS` (default 2) and `READ_LATER_BENCH_ITERATIONS`
-(default 10) set the counts; the scripted voice pace is 80. A focused
+(default 10) set the counts; the scripted voice pace is 200. A focused
 `LaunchOptions` unit test parses a non-default pace of 120 so dropping
 that key fails separately from the end-to-end run.
 

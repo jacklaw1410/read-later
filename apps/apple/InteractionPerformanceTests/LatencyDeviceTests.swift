@@ -12,8 +12,7 @@ import XCTest
 /// They are a separate run of the same test class on a device
 /// destination, gated on `TEST_RUNNER_LATENCY_DEVICE_RUN=1` with the
 /// article text in `TEST_RUNNER_LATENCY_TEXT_B64`; on any other run they
-/// skip. The macOS measurement harness (`testInteractionPerformance`)
-/// needs none of this state.
+/// skip. The macOS measurement harness methods need none of this state.
 ///
 /// The launch keeps the store (`--debug.reset=none`) and uses the system
 /// voice (`--debug.voice=system`).
