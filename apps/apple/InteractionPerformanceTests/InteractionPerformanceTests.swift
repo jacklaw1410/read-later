@@ -130,8 +130,7 @@ final class InteractionPerformanceTests: XCTestCase {
         act: () -> Void
     ) {
         let options = XCTMeasureOptions()
-        options.manualStart = true
-        options.manualStop = true
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
         options.iterationCount = measured
         measure(metrics: [Self.metric(name)], options: options) {
             precondition()
