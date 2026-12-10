@@ -1,0 +1,28 @@
+name: Select Xcode 27.2
+description: Select Xcode 27.2 and expose sanitized Xcode/Swift versions for cache keys.
+
+outputs:
+  xcode:
+    description: Sanitized full Xcode version output, for cache keys.
+    value: ${{ steps.versions.outputs.xcode }}
+  swift:
+    description: Sanitized Swift version line, for cache keys.
+    value: ${{ steps.versions.outputs.swift }}
+
+runs:
+  using: composite
+  steps:
+    - name: select Xcode 27.2
+      shell: bash
+      run: |
+        sudo xcode-select -s /Applications/Xcode_27.2.app
+        xcodebuild -version
+        version="$(xcodebuild -version)"
+        grep -qx 'Xcode 27.2' <<< "$version"
+        grep -qx 'Build version 27B52' <<< "$version"
+    - name: version outputs
+      id: versions
+      shell: bash
+      run: |
+        echo "xcode=$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
+        echo "swift=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
