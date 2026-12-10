@@ -260,6 +260,8 @@ final class ReaderSession {
         // Interaction interval: release handler entry to the committed
         // state below (voice restarted or word latched, wash moved).
         telemetry.beginInteraction("scrub")
+        // DELAY-PROOF (throwaway, never land): 1s inside the scrub interval.
+        Thread.sleep(forTimeInterval: 1.0)
         let index = wordIndex(for: fraction)
         playbackState.isFinished = false
         let resume = resumeAfterScrub
