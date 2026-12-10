@@ -1208,6 +1208,12 @@ jobs:
       # The XCTHitchMetric probe (#174) runs on dispatch only, so a pull
       # request never pays for the deliberate hitches.
       READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+      # Plain env vars do not reliably reach the UI-test runner process;
+      # xcodebuild forwards TESTRUNNER_-prefixed ones. The test reads both
+      # spellings, so set both.
+      TESTRUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      TESTRUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/telemetry.jsonl
+      TESTRUNNER_READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1265,7 +1271,16 @@ jobs:
             xcrun xcresulttool export attachments \
               --path "artifacts/benchmark/$RESULT" \
               --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
-            found="$(find artifacts/benchmark/attachments -name 'frame-counters.json' -print -quit 2>/dev/null || true)"
+            # Exported attachments are named by UUID, not by attachment
+            # name; pick the one whose payload is a counter report.
+            found=""
+            for candidate in artifacts/benchmark/attachments/*.json; do
+              [ -f "$candidate" ] || continue
+              if jq -e '.counters["tap.framesOverBudget"] != null' "$candidate" >/dev/null 2>&1; then
+                found="$candidate"
+                break
+              fi
+            done
             if [ -n "$found" ]; then
               cp "$found" artifacts/benchmark/frame-counters.json || true
             fi

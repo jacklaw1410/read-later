@@ -362,9 +362,16 @@ final class InteractionPerformanceTests: XCTestCase {
         ProcessInfo.processInfo.environment[name].flatMap(Int.init) ?? fallback
     }
 
+    /// Plain env vars do not reliably reach the UI-test runner from
+    /// `xcodebuild`; the workflow also sets `TESTRUNNER_`-prefixed copies,
+    /// which xcodebuild forwards (prefixed or stripped, by version). Read
+    /// both spellings so either convention lands.
     private static func environment(_ name: String) -> String? {
-        let value = ProcessInfo.processInfo.environment[name]
-        return value?.isEmpty == false ? value : nil
+        for key in [name, "TESTRUNNER_" + name] {
+            let value = ProcessInfo.processInfo.environment[key]
+            if value?.isEmpty == false { return value }
+        }
+        return nil
     }
 
     private static func decode(_ text: String) -> [TelemetryEvent] {
