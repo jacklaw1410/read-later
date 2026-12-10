@@ -173,6 +173,8 @@ final class ReaderSession {
         // change in `speechStateChanged` (`.speaking` ends play, `.paused`
         // ends pause).
         telemetry.beginInteraction(speech.state == .speaking ? "pause" : "play")
+        // DELAY-PROOF (throwaway, never land): 1s inside the play interval.
+        if speech.state != .speaking { Thread.sleep(forTimeInterval: 1.0) }
         // Logged at handler entry, before any state change, for M1 and M2.
         // The word is the wash at tap time, for M9.
         telemetry.record(speech.state == .speaking ? TelemetryName.tapPause : TelemetryName.tapPlay,
