@@ -15,10 +15,13 @@
 //!                  [--markdown <file>]
 //! benchmark aggregate --records <a.json,b.json,c.json> --out <json>
 //! benchmark classify --current <json> --baseline <json> --out <json>
+//! benchmark baseline --records <a.json,b.json> --current <json>
+//!                  --out-baseline <json> --out-classification <json>
 //! benchmark history --record <json> --history <json> --out <json>
 //! ```
 
 mod args;
+mod baseline;
 mod gate;
 mod generate;
 mod history;
@@ -63,6 +66,8 @@ usage:
                    [--markdown <file>]
   benchmark aggregate --records <a.json,b.json,c.json> --out <json>
   benchmark classify --current <json> --baseline <json> --out <json>
+  benchmark baseline --records <a.json,b.json> --current <json>
+                   --out-baseline <json> --out-classification <json>
   benchmark history --record <json> [--history <json>] [--latest <json>]
                     --out <json>
   benchmark generate --manifest <json> --out <swift> [--check]";
@@ -79,6 +84,7 @@ fn main() -> ExitCode {
         "report" => command_report(rest),
         "aggregate" => command_aggregate(rest),
         "classify" => command_classify(rest),
+        "baseline" => command_baseline(rest),
         "history" => command_history(rest),
         "generate" => command_generate(rest),
         "-h" | "--help" | "help" => {
@@ -176,6 +182,7 @@ fn command_export(raw: &[String]) -> Result<(), String> {
             )?,
         }),
         baseline_records: None,
+        median_baseline: None,
     };
     write_json(Path::new(args.required("out")?), &record)?;
     println!(
@@ -316,6 +323,36 @@ fn command_classify(raw: &[String]) -> Result<(), String> {
     for finding in &classification.findings {
         println!("- {}: {}", finding.test, finding.detail);
     }
+    Ok(())
+}
+
+fn command_baseline(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(
+        &["records", "current", "out-baseline", "out-classification"],
+        &[],
+    )?;
+    let paths: Vec<&str> = args
+        .required("records")?
+        .split(',')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .collect();
+    if paths.is_empty() {
+        return Err("baseline needs at least one --records path".to_string());
+    }
+    let mut records = Vec::with_capacity(paths.len());
+    for path in paths {
+        records.push(read_json::<Record>(Path::new(path))?);
+    }
+    let current: Record = read_json(Path::new(args.required("current")?))?;
+    let output = baseline::build(&records, &current)?;
+    write_json(Path::new(args.required("out-baseline")?), &output.record)?;
+    write_json(
+        Path::new(args.required("out-classification")?),
+        &output.classification,
+    )?;
+    print!("{}", baseline::report(&output));
     Ok(())
 }
 

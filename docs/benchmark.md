@@ -35,6 +35,21 @@ the report. It is never rendered into the baseline.
 it is not measured as a test. `library`, `record` and `read` are not summed
 with it, and `invariant` stays its own gated row.
 
+`JourneyPerformanceTests` adds one journey test per fixture on the same
+Release target. Each journey runs the segment arms in sequence on one
+fixture — extract, plan, sha256, save and seed — after one untimed warmup
+journey, at 50 measured iterations for every fixture. Each segment emits one
+matched signpost interval per iteration under `app.readlater` / `ttfw`,
+measured with its own `XCTOSSignpostMetric`. A segment that fails fails the
+journey test. The journey rows are not in the stage manifest yet, so the
+existing gate and the derived `total` are unchanged.
+
+#153 acceptance is only partly met. The ticket sequence (extract, plan,
+invariant, save, record, read, library), the clock-measured journey total,
+and the manifest/exporter/report criteria remain open; the journey tests
+cover the entry-stage subset only (extract, plan, sha256, save, seed;
+derived total). Deferred items are tracked in #173.
+
 Stage p95 is not gated. The report carries the mean, standard deviation, sample
 count, baseline, delta and limit for every row.
 
@@ -134,12 +149,12 @@ Per-field provenance:
 
 | Field | Value | Source |
 |---|---|---|
-| Runner label | `xcode-27` | `runs-on:` in `.github/workflows/benchmark.yml` |
+| Runner label | `xcode-27` | `runs-on:` in `.github/workflows/apple.yml` |
 | Runner image | `20261123.0387.2` | Record `runner.image` (suffix after `xcode-27-`); workflow `ImageVersion`; the `PREFIX` key |
 | Runner OS | `macos27` | Record `runner.os` (exported from `ImageOS`); the interaction job also records `sw_vers -productVersion` |
 | Xcode | 27.2, build 27B52 | Record `runner.xcode` for "27.2"; the workflow asserts both `Xcode 27.2` and `Build version 27B52` from `xcodebuild -version` |
 | Architecture | `arm64` | Record `runner.architecture` (exported from `uname -m`) |
-| Destination | `platform=macOS,arch=arm64` | `DESTINATION` env in `benchmark.yml` |
+| Destination | `platform=macOS,arch=arm64` | `DESTINATION` env in `apple.yml` |
 
 The image rotates, so each run's own record `runner` block (image, OS,
 Xcode, architecture) is the authority for that run; the interaction job also
@@ -209,8 +224,10 @@ Two main runs on different SHAs are in different concurrency groups and can
 overlap; the later writer can drop the other entry. A run cancelled after the
 record PUT and before the history PUT leaves a record that the index does not
 name. Re-running the failed job heals its own entry, but nothing lists
-`records/main/` to find an orphan. #152 must reconcile the window by listing the
-record prefix and not by trusting the index alone.
+`records/main/` to find an orphan. The window must be reconciled by listing the
+record prefix and not by trusting the index alone: the `baseline` command
+(#152) filters and sorts whatever files it is given, and the prefix listing
+download lands with the workflow wiring (#154).
 
 `regime_version` hashes declared harness values, not the Swift implementation. A
 harness code change that does not update the manifest's `harness` block is not
@@ -289,6 +306,68 @@ one of:
 - **pass** — no gated row exceeds either limit.
 - **inconclusive** — no gated row was available to classify.
 
+## Median/MAD baseline (`benchmark baseline`, #152)
+
+One command takes the downloaded `main` records plus the current run and owns
+every statistical decision, so the workflow only downloads, calls, and reports:
+
+```bash
+benchmark baseline --records <a.json,b.json> --current <json> \
+  --out-baseline <json> --out-classification <json>
+```
+
+It filters the records to the current run's `regime_version`, keeps at most
+the most recent 20 runs newest first, and writes two files:
+
+- A portable baseline record. Each gated row carries the baseline center —
+  the median of the window's run medians — where the record's mean field
+  rides, so the existing `render` command consumes it unchanged. The record's
+  `median_baseline` block states the window count, the regime, and per row
+  the center, within-run scale, between-run scale, multiplier, effect floor,
+  threshold, and recorded p95. Its XCTest limits are effectively unbounded:
+  XCTest loads the baseline but cannot fail on a metric comparison.
+- A classification with the verdict, delta, threshold, per-fixture moves,
+  and provenance (window record keys, newest first).
+
+Statistics, per gated row and for the gated aggregate:
+
+- Center of one run: median of its samples. Baseline center: median of the
+  window's run medians. The mean is never the center statistic.
+- Within-run scale `s_w = 1.4826 * MAD` of all samples around their own run
+  median. Between-run scale `s_b = 1.4826 * MAD` of the run medians.
+- Small-sample multiplier `k(N) = 3 * sqrt(1 + 2 / (N - 1))`.
+- Effect floor `max(0.05 * center, 5 ms)`.
+- Threshold `max(k(N) * s_b, effect_floor)`.
+- p95 (median of the window's per-run p95 values) is recorded, never gated.
+
+The gated aggregate is the geometric mean of the four fixture journey
+medians when the current record carries four journey totals (`total` or
+`journey` rows, one per non-aggregate fixture); otherwise it is the
+geometric mean of the gated row medians, which keeps the command usable on
+the stage and launch suites. Each run contributes one aggregate value, made
+from its fixture medians, not from raw samples.
+
+Verdicts:
+
+- **inconclusive** — fewer than 10 regime-matching runs in the window, or no
+  baseline for the gated series.
+- **variance** (one retry) — the current run's within-run scale exceeds
+  1.5x the baseline within-run scale, or a move above the threshold is
+  driven by one fixture (the report names it).
+- **regression** — a broad move above the threshold.
+- **pass** — the move is inside the threshold, including a move inside the
+  effect floor when `s_b` is tiny.
+
+A missing, malformed, wrong-schema, or wrong-suite record is a hard error,
+not a silent skip. The printed report states the window count, regime, both
+scales, multiplier, floor, threshold, and delta.
+
+The fixed 25% gate above stays in force until the journey aggregate is
+wired into the workflow (#154). The downloads are the caller's job: the
+workflow must list the `records/main/` prefix and pass the files; the
+command itself filters by regime and sorts newest first, so it does not
+trust index order.
+
 ## Prove the gate
 
 Stage:
@@ -320,6 +399,8 @@ benchmark report --current <json> [--baseline <json>] --outcome <value> \
   [--classification <json>] [--retry-classification <json>] --markdown <file>
 benchmark aggregate --records <a.json,b.json,c.json> --out <json>
 benchmark classify --current <json> --baseline <json> --out <json>
+benchmark baseline --records <a.json,b.json> --current <json> \
+  --out-baseline <json> --out-classification <json>
 benchmark history --record <json> [--history <json>] [--latest <json>] \
   --out <json>
 benchmark generate --manifest <json> --out <swift> [--check]
@@ -354,4 +435,4 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
   `launch` signpost interval.
-- `.github/workflows/benchmark.yml`
+- `.github/workflows/apple.yml`

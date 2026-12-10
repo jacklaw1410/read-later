@@ -35,6 +35,73 @@ pub struct Record {
     /// record written before aggregation existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_records: Option<usize>,
+    /// Robust median/MAD statistics over a window of `main` runs. Present
+    /// only on a baseline record written by the `baseline` command; a measured
+    /// run never carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub median_baseline: Option<MedianBaseline>,
+}
+
+/// Window statistics for one gated row, in the units the row was measured in
+/// (seconds for the clock metric). `center` is the median of the window's run
+/// medians. The mean is never the center statistic.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct RowBaseline {
+    pub test: String,
+    pub metric: String,
+    pub arm: String,
+    pub fixture: String,
+    /// Runs in the window that measured this row.
+    pub window_count: usize,
+    pub center: f64,
+    /// `1.4826 * MAD` of all samples around their own run median.
+    pub within_scale: f64,
+    /// `1.4826 * MAD` of the run medians around `center`.
+    pub between_scale: f64,
+    /// `3 * sqrt(1 + 2 / (N - 1))`. `None` below two runs, where the formula
+    /// has no value and the verdict is inconclusive anyway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiplier: Option<f64>,
+    /// `max(0.05 * center, 5 ms)`.
+    pub effect_floor: f64,
+    /// `max(multiplier * between_scale, effect_floor)`.
+    pub threshold: f64,
+    /// Median of the window's per-run p95 values. Recorded, never gated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95: Option<f64>,
+}
+
+/// Window statistics for the gated aggregate: the geometric mean of the
+/// fixture journey medians of each run in the window.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct AggregateBaseline {
+    /// Fixtures whose journey totals form the aggregate, sorted.
+    pub fixtures: Vec<String>,
+    pub window_count: usize,
+    pub center: f64,
+    pub within_scale: f64,
+    pub between_scale: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiplier: Option<f64>,
+    pub effect_floor: f64,
+    pub threshold: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95: Option<f64>,
+}
+
+/// The robust baseline over a window of clean `main` runs. One command owns
+/// every statistic here, so the workflow only downloads, calls, and reports.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct MedianBaseline {
+    pub window_count: usize,
+    /// Regime the window was filtered to. `None` when the current record
+    /// carries no regime, so no record could match it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regime_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<RowBaseline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<AggregateBaseline>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

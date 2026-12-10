@@ -153,7 +153,7 @@ Fingerprints:
 `macos-15` runners and the app suite once. It is retired from pull request and
 main-push triggers and runs only by manual `workflow_dispatch` for diagnostics;
 the pull-request performance gate is the native XCTest workflow in
-`benchmark.yml`. Deletion of this workflow and its acceptance path remains with
+`apple.yml`. Deletion of this workflow and its acceptance path remains with
 the retirement ticket, #130. Each job uploads its raw telemetry and
 a `runner.json`, and never compares on its own. A short Ubuntu job keeps the
 stage attempt with the lower geometric mean of the gated arm p50s, checks that
