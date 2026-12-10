@@ -650,6 +650,10 @@ jobs:
           rm -rf apps/apple/build/benchmark/Build/Products
           mkdir -p apps/apple/build/benchmark/Build
           ditto -x -k "apps/apple/build/developer-download/developer-macos-products.zip" "apps/apple/build/benchmark/Build"
+      - name: assert the Developer products landed
+        run: |
+          test -d "apps/apple/build/benchmark/Build/Products/Developer/ReadLater.app"
+          ls apps/apple/build/benchmark/Build/Products/*.xctestrun
       - name: run the interaction suite
         run: |
           set -euo pipefail

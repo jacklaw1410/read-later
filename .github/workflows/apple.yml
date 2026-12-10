@@ -579,6 +579,11 @@ jobs:
           rm -rf build/e2e/Build/Products
           mkdir -p build/e2e/Build
           ditto -x -k "build/developer-download/developer-ios-simulator-products.zip" "build/e2e/Build"
+      - name: assert the Developer products landed
+        working-directory: apps/apple
+        run: |
+          test -d "build/e2e/Build/Products/Developer-iphonesimulator/ReadLater.app"
+          ls build/e2e/Build/Products/*.xctestrun
       - name: preboot iPhone 17 simulator
         timeout-minutes: 5
         working-directory: apps/apple
