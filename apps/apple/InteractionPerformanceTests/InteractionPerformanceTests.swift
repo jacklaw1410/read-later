@@ -242,6 +242,15 @@ final class InteractionPerformanceTests: XCTestCase {
         }
     }
 
+    /// One measured launch of the scripted interaction driver. The first
+    /// probe attempt measured an idle entry screen (no driver, so the
+    /// reader never opened) and both variants exported zero hitches; the
+    /// driver keeps frames flowing and opens the reader, which is the
+    /// surface a hitch metric has to answer on. The hitch variant creates
+    /// the trigger file once `reader.entered` lands for this launch, so
+    /// the deliberate 250 ms main-thread block falls inside playback.
+    /// Two iterations per variant keep the dispatch cost bounded while
+    /// still recording two values per series.
     @available(macOS 26.0, *)
     private func hitchProbeAvailable(hitch: Bool) throws {
         let fixture = try Self.fixtureText()
@@ -256,6 +265,8 @@ final class InteractionPerformanceTests: XCTestCase {
             "--debug.seedTextB64=\(Data(fixture.utf8).base64EncodedString())",
             "--debug.voice=scripted",
             "--debug.voice-pace=\(pace)",
+            "--debug.interactions=4",
+            "--debug.warmups=1",
             "--debug.telemetryDir=\(directory.path)",
             "--debug.storeDir=\(store.path)",
             "--debug.hitchTrigger=\(trigger.path)",
@@ -263,30 +274,83 @@ final class InteractionPerformanceTests: XCTestCase {
         ]
         defer {
             app.terminate()
+            attachTelemetry(in: directory)
             try? FileManager.default.removeItem(at: directory)
         }
-        app.launch()
-        XCTAssertTrue(
-            app.wait(for: .runningForeground, timeout: 30),
-            "the Developer app did not reach the foreground"
-        )
-        let reader = app.descendants(matching: .any)[AccessibilityID.readerTitle]
-        XCTAssertTrue(
-            reader.waitForExistence(timeout: 20),
-            "the seeded article did not open in the reader"
-        )
 
         let options = XCTMeasureOptions()
-        options.iterationCount = 3
+        options.iterationCount = 2
         measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+            app.terminate()
+            let eventsSoFar = self.telemetryEvents(in: directory)
+            let entered = eventsSoFar.filter { $0.event == TelemetryName.readerEntered }.count
+            let done = eventsSoFar.filter { $0.event == TelemetryName.benchmarkDone }.count
+            app.launch()
+            _ = app.wait(for: .runningForeground, timeout: 30)
+            // Wait for this launch's reader entry, then hitch (or not)
+            // while the driver is playing frames.
+            _ = self.waitForTelemetryEvent(
+                in: directory, name: TelemetryName.readerEntered,
+                count: entered + 1, timeout: 60)
             if hitch {
                 FileManager.default.createFile(atPath: trigger.path, contents: Data())
             }
-            // Hold the window open past the app-side poll and the 250 ms
-            // block, so the hitch lands inside the measured interval.
-            Thread.sleep(forTimeInterval: 1.0)
+            _ = self.waitForTelemetryEvent(
+                in: directory, name: TelemetryName.benchmarkDone,
+                count: done + 1, timeout: 180)
             try? FileManager.default.removeItem(at: trigger)
+            app.terminate()
         }
+        let events = telemetryEvents(in: directory)
+        let failed = events.filter { $0.event == TelemetryName.benchmarkFailed }
+        XCTAssertTrue(
+            failed.isEmpty,
+            "the probe driver failed: \(failed.first?.fields["reason"] ?? "unknown")"
+        )
+        XCTAssertTrue(
+            events.contains { $0.event == TelemetryName.benchmarkDone },
+            "the probe driver did not complete"
+        )
+        if hitch {
+            XCTAssertTrue(
+                events.contains { $0.event == "debug.hitch" },
+                "the app never consumed the hitch trigger; a zero hitch value proves nothing"
+            )
+        }
+    }
+
+    private func attachTelemetry(in directory: URL) {
+        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        guard let data = try? Data(contentsOf: url) else { return }
+        let raw = XCTAttachment(data: data, uniformTypeIdentifier: "public.jsonl")
+        raw.name = "hitch-probe-telemetry.jsonl"
+        raw.lifetime = .keepAlways
+        XCTContext.runActivity(named: "hitch probe telemetry") { activity in
+            activity.add(raw)
+        }
+    }
+
+    private func telemetryEvents(in directory: URL) -> [TelemetryEvent] {
+        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8)
+        else { return [] }
+        return Self.decode(text)
+    }
+
+    /// Polls the telemetry file until `name` has been recorded at least
+    /// `count` times. Returns false on timeout; the caller decides what
+    /// that means (inside a measure block it only bounds the window).
+    private func waitForTelemetryEvent(
+        in directory: URL, name: String, count: Int, timeout: TimeInterval
+    ) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let seen = telemetryEvents(in: directory).filter { $0.event == name }.count
+            if seen >= count { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return false
     }
 
     private func assertRun(

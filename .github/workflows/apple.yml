@@ -1348,7 +1348,7 @@ jobs:
                   | .testIdentifier as $id
                   | (.testRuns[]? | .metrics[]?
                      | select(((.identifier? // "") + (.displayName? // "")) | test("itch"; "i"))
-                     | "\($id): \(.identifier // .displayName // "?") = \(.)")
+                     | "\($id) \(.identifier // .displayName // "?"): measurements=\((.measurements // []) | map(tostring) | join(","))")
                 ][]
               ' artifacts/benchmark/metrics.json 2>/dev/null \
                 | sed 's/^/- /' || echo "- No hitch metric values exported."
