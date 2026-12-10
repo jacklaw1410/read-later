@@ -176,6 +176,12 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: install xcodegen
         run: command -v xcodegen >/dev/null || brew install xcodegen
+      - name: stub Developer.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          fi
       - name: build the Developer app
         working-directory: apps/apple
         run: |

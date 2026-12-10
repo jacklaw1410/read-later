@@ -9,6 +9,13 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: stub Developer.xcconfig for xcodegen
+      shell: bash
+      working-directory: apps/apple
+      run: |
+        if [ ! -f Config/Developer.xcconfig ]; then
+          cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+        fi
     - name: install xcodegen
       shell: bash
       run: brew install xcodegen

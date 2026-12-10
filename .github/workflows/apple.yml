@@ -195,6 +195,22 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
+      - name: stub Developer.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          # The team id lives in a gitignored file. CI never signs a device
+          # build, so the example placeholder satisfies the generator.
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          fi
+      - name: stub Developer.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          # The team id lives in a gitignored file. CI never signs a device
+          # build, so the example placeholder satisfies the generator.
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          fi
       - name: install xcodegen
         run: brew install xcodegen
       - name: generate project
@@ -391,6 +407,14 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
+      - name: stub Developer.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          # The team id lives in a gitignored file. CI never signs a device
+          # build, so the example placeholder satisfies the generator.
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          fi
       - name: install xcodegen
         run: brew install xcodegen
       - name: generate project
