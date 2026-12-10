@@ -75,7 +75,9 @@ not use the Debug launch exit hook. The baseline record states
 - Driver: play, pause, scrub, lookup hit, lookup miss and card close, with
   configurable warm-up and measured iterations.
 - Metric: none gated yet. The run records telemetry intent rows so later
-  tickets can attach signpost metrics.
+  tickets can attach signpost metrics. Tap/scrub frame counters are
+  published as diagnostics, and an `XCTHitchMetric` probe runs on dispatch
+  only; see "Frame counters and `XCTHitchMetric` (#126)" below.
 
 The runner launches the Developer app with `--debug.` arguments. The app seeds
 the fixture into the resume store, opens the newest saved place, selects the
@@ -111,36 +113,52 @@ still described the tap counter as gating at
 `max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
 to match the enforced behavior.
 
-The counters are **not surfaced in the native PR report**. The `over / n`
-rendering exists only in the retired legacy judge
-(`benchmark-telemetry.yml`, dispatch-only, `macos-15`); the native
-`xcode-27` interaction run publishes no counter anywhere (the interaction
-test deletes its telemetry directory, and the report carries no frame
-rows). Surfacing the counts from the pinned runner is follow-up work in
-#174, so #126 stays open until that lands.
+The counters **are now surfaced from the native pinned run** (#174). The
+interaction test computes the tap and scrub counts (plus speed and
+playback, same diagnostic treatment) with the legacy judge's rules from
+its decoded events, and publishes them before its deferred telemetry
+deletion: as a kept XCTest attachment and in raw form beside the
+telemetry. The interaction job's summary step recovers them from the
+result bundle, writes the `over / n` rows into the step summary beside
+the runner label, image, OS and toolchain, and keeps
+`frame-counters.json`, `telemetry.jsonl` and `metrics.json` in the
+`benchmark-interaction` artifact. Example, dispatch run
+[48662911173](https://github.com/jacklaw1410/read-later/actions/runs/48662911173)
+on `xcode-27` (image `20261123.0387`, Xcode 27.2): tap `7 / 40`, scrub
+`4 / 20`, speed `7 / 20`, playback `49 / 20` (3 warm-ups excluded, 20
+measured iterations). The counts move run to run; they stay diagnostics
+and never fail a run.
 
 The recorded rationale for not gating them is in the judge itself: the
 counter-row comment in `tools/telemetrybench/src/compare.rs` states that
 the window count is too small and the run-to-run spread too wide for a
 relative limit to decide a pass. The #81 spike evidence on `macos-15` is
 consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
-16.7–27.1 ms across five launches). That spread has not been re-measured on
-the `xcode-27` runner, which is part of what #174 must establish before any
-limit is considered.
+16.7–27.1 ms across five launches). The counts are now recorded on the
+`xcode-27` runner (above) and move run to run there too (tap `6 / 40` to
+`12 / 40` across the #174 runs); no limit is considered on that evidence.
 
-`XCTHitchMetric` is **not yet evaluated** on the pinned runner — no
-conclusion about its availability is drawn here. Apple documents
-`XCTHitchMetric` for macOS 26.0 and later, initialized with an
-`XCUIApplication` (the deprecated `XCTHitchMetricBeta` was the earlier,
-narrower form), and those preconditions are already met on every PR: the
-pinned runner is macOS 27 with Xcode 27.2, and the interaction suite
-launches an `XCUIApplication`. What is missing is a probe: the suite
-passes no `XCTMetric` to a `measure` block and exports no hitch metric, so
-nothing yet shows whether the metric emits on this runner or responds to a
-deliberate hitch. Running that probe, and recording the result, is #174.
-Until it runs, no frame gate and no substitute gate is applied on the
-pinned runner; only a failed or absent probe would justify an
-"unavailable" conclusion.
+`XCTHitchMetric` **emits on the pinned runner but did not respond to a
+deliberate hitch** (#174 probe, dispatch run
+[48662911173](https://github.com/jacklaw1410/read-later/actions/runs/48662911173),
+`xcode-27` / Xcode 27.2). The probe is two dispatch-only measured tests
+in the interaction suite (`testXCTHitchMetricNoHitch`,
+`testXCTHitchMetricHitch`, gated by the
+`/tmp/readlater-hitch-probe-enabled` marker the workflow touches on
+dispatch; pull requests skip them). Each measures
+`XCTHitchMetric(application:)` (macOS 26+) over two launches of the
+scripted interaction driver; the hitch variant creates the
+`--debug.hitchTrigger` file once `reader.entered` lands, and the app
+answers by blocking its main thread for `--debug.hitchMs=250`. The
+exported series are `com.apple.dt.XCTMetric_Hitch-reader.number`,
+`.total.duration` and `.time.ratio`, and every measurement was `0` in
+both variants (`measurements=[0,0]`). The hitch variant asserts from
+telemetry that `debug.hitch` fired inside the measured window
+(after `reader.entered`, seconds before `benchmark.done`), so the zero
+is not a timing miss. Conclusion: the metric is present but unresponsive
+to a deliberate 250 ms main-thread block on this runner, so no gate is
+evaluated or built on it and no substitute gate is invented. The frame
+counters stay diagnostics, as resolved here.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:
