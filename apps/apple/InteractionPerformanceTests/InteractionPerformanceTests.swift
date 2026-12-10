@@ -287,7 +287,7 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private func presentAct(_ app: XCUIApplication) {
-        tapWord(app, at: hitPoint)
+        _ = tapWordUntilLookup(app, at: hitPoint)
         XCTAssertTrue(
             hitCard(app).waitForExistence(timeout: Waits.state),
             "the hit card did not appear"
@@ -295,8 +295,7 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private func lookupHitAct(_ app: XCUIApplication) {
-        let baseline = telemetryEvents().count
-        tapWord(app, at: hitPoint)
+        let baseline = tapWordUntilLookup(app, at: hitPoint)
         XCTAssertTrue(
             waitForLookupOutcome(app, word: hitWord, expected: .hit, baseline: baseline),
             "the hit word did not resolve as a hit"
@@ -304,8 +303,7 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private func lookupMissAct(_ app: XCUIApplication) {
-        let baseline = telemetryEvents().count
-        tapWord(app, at: missPoint)
+        let baseline = tapWordUntilLookup(app, at: missPoint)
         XCTAssertTrue(
             waitForLookupOutcome(app, word: missWord, expected: .miss, baseline: baseline),
             "the miss word did not resolve as a miss"
@@ -337,8 +335,7 @@ final class InteractionPerformanceTests: XCTestCase {
         _ app: XCUIApplication, point: CGVector, word: String, expected: LookupKind
     ) {
         scrollLinkedBlockIntoView(app)
-        let baseline = telemetryEvents().count
-        tapWord(app, at: point)
+        let baseline = tapWordUntilLookup(app, at: point)
         XCTAssertTrue(
             waitForLookupOutcome(app, word: word, expected: expected, baseline: baseline),
             "the lookup did not resolve as expected"
@@ -407,7 +404,7 @@ final class InteractionPerformanceTests: XCTestCase {
         ensurePaused(app)
         scrollLinkedBlockIntoView(app)
         ensurePlaying(app)
-        tapWord(app, at: point)
+        _ = tapWordUntilLookup(app, at: point)
         XCTAssertTrue(
             eitherCard(app).waitForExistence(timeout: Waits.state),
             "the precondition card did not open"
@@ -416,7 +413,7 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private func openCard(_ app: XCUIApplication, point: CGVector) {
         scrollLinkedBlockIntoView(app)
-        tapWord(app, at: point)
+        _ = tapWordUntilLookup(app, at: point)
         XCTAssertTrue(
             eitherCard(app).waitForExistence(timeout: Waits.state),
             "the precondition card did not open"
@@ -446,8 +443,7 @@ final class InteractionPerformanceTests: XCTestCase {
         for dx in candidateXs {
             let point = CGVector(dx: dx, dy: y)
             scrollLinkedBlockIntoView(app)
-            let baseline = telemetryEvents().count
-            tapWord(app, at: point)
+            let baseline = tapWordUntilLookup(app, at: point)
             if waitForLookupOutcome(app, word: word, expected: expected, timeout: 5, baseline: baseline) {
                 if eitherCard(app).exists {
                     dismissCard(app)
@@ -464,6 +460,25 @@ final class InteractionPerformanceTests: XCTestCase {
         let kindName = expected == .hit ? "hit" : "miss"
         XCTFail("no candidate point landed the \(kindName) word \(word)")
         return CGVector(dx: candidateXs[0], dy: y)
+    }
+
+    /// Taps the word and returns the telemetry baseline captured before
+    /// the tap that landed. A synthesized click can vanish under load
+    /// (the window was still activating); a tap that never reached the
+    /// reader emits no lookup.start and no interval, so one re-tap —
+    /// gated on no start having landed — cannot double a sample.
+    @discardableResult
+    private func tapWordUntilLookup(_ app: XCUIApplication, at point: CGVector) -> Int {
+        var baseline = telemetryEvents().count
+        tapWord(app, at: point)
+        let landed = pollTelemetry(timeout: 2.5) { events in
+            events.dropFirst(min(baseline, events.count))
+                .contains { $0.event == TelemetryName.lookupStart }
+        }
+        if landed { return baseline }
+        baseline = telemetryEvents().count
+        tapWord(app, at: point)
+        return baseline
     }
 
     private func tapWord(_ app: XCUIApplication, at point: CGVector) {
