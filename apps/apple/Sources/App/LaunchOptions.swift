@@ -31,6 +31,8 @@ import ReadLaterUI
 ///     --debug.interactions=23
 ///     --debug.warmups=3
 ///     --debug.benchmarkExit=firstFrame
+///     --debug.hitchTrigger=/tmp/hitch-trigger
+///     --debug.hitchMs=250
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.
@@ -106,6 +108,13 @@ struct LaunchOptions: Equatable, Sendable {
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
     private(set) var benchmarkExit: BenchmarkExit?
+    /// File whose appearance blocks the main thread once per appearance, for
+    /// the `XCTHitchMetric` probe (#174). Nil = off. Debug and Developer only.
+    private(set) var hitchTriggerPath: String?
+    /// Main-thread block applied per hitch trigger, milliseconds. The probe
+    /// uses 250 ms, many frame budgets, so a responding hitch metric cannot
+    /// miss it. Only read when `hitchTriggerPath` is set.
+    private(set) var hitchMilliseconds = 250
     /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
@@ -258,6 +267,22 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["hitchTrigger"] {
+            if raw.isEmpty {
+                warnings.append("ignored hitchTrigger: the value is empty")
+            } else {
+                hitchTriggerPath = raw
+            }
+        }
+
+        if let raw = values["hitchMs"] {
+            if let milliseconds = Int(raw), (0 ... 5_000).contains(milliseconds) {
+                hitchMilliseconds = milliseconds
+            } else {
+                warnings.append("ignored hitchMs=\(raw): expected milliseconds 0...5000")
+            }
+        }
+
         for key in values.keys where !Self.knownKeys.contains(key) {
             warnings.append("ignored unknown flag \(Self.flagPrefix)\(key)")
         }
@@ -280,6 +305,7 @@ struct LaunchOptions: Equatable, Sendable {
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
         "interactions", "warmups", "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
+        "hitchTrigger", "hitchMs",
     ]
 
     private static func pace(from raw: String?) -> Int? {

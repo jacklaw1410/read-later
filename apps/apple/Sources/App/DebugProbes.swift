@@ -16,6 +16,10 @@ enum DebugProbes {
     private static let markerPrefix = "--debug.marker="
 
     static func start() {
+        if let trigger = DebugLaunch.options.hitchTriggerPath {
+            HitchTrigger.shared.watch(
+                path: trigger, milliseconds: DebugLaunch.options.hitchMilliseconds)
+        }
         let arguments = ProcessInfo.processInfo.arguments
         if let raw = arguments.first(where: { $0.hasPrefix(markerPrefix) }),
            let count = Int(raw.dropFirst(markerPrefix.count)), count > 0 {
@@ -26,6 +30,40 @@ enum DebugProbes {
             FrameCounter.shared.start()
         }
         #endif
+    }
+}
+
+/// Blocks the main thread once per appearance of a trigger file, for the
+/// `XCTHitchMetric` probe (#174). A background thread polls the path so the
+/// block can land inside a test-side measure block at a chosen moment; the
+/// file is deleted before the block, so one appearance is one hitch and the
+/// probe can re-arm by creating it again. The block itself is a main-thread
+/// sleep: the runloop stalls exactly as a long handler would.
+final class HitchTrigger {
+    static let shared = HitchTrigger()
+
+    private var watching = false
+
+    func watch(path: String, milliseconds: Int) {
+        guard !watching else { return }
+        watching = true
+        let url = URL(fileURLWithPath: path)
+        Thread.detachNewThread {
+            while true {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    DispatchQueue.main.async {
+                        try? FileManager.default.removeItem(at: url)
+                        TelemetryHub.shared.record("debug.hitch", fields: [
+                            "ms": String(milliseconds),
+                        ])
+                        if milliseconds > 0 {
+                            Thread.sleep(forTimeInterval: TimeInterval(milliseconds) / 1_000)
+                        }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
     }
 }
 

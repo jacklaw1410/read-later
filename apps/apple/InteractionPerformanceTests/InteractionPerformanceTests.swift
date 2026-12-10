@@ -61,6 +61,209 @@ final class InteractionPerformanceTests: XCTestCase {
             FileManager.default.fileExists(atPath: store.appendingPathComponent("store.sqlite").path),
             "the run did not use the requested store directory"
         )
+        // Frame counters are diagnostics (#126, #174): publish them before
+        // the defer deletes the telemetry directory. Warn-only: a failure
+        // here never fails the run.
+        publishFrameCounters(events, warmups: warmups, measured: measured, in: directory)
+    }
+
+    /// Tap/scrub (and speed/playback) frames-over-budget counts, computed
+    /// with the legacy judge's rules (`tools/telemetrybench` `frame_counters`:
+    /// measured play/pause rows paired with the tap window preceding each,
+    /// warm-ups skipped for the other windows, gaps over the 60 Hz budget).
+    /// Written before the telemetry directory is deleted, as a kept XCTest
+    /// attachment and, when the workflow names an output path, as a file the
+    /// interaction job publishes into its summary and artifact.
+    private func publishFrameCounters(
+        _ events: [TelemetryEvent], warmups: Int, measured: Int, in directory: URL
+    ) {
+        let report = Self.frameCounterReport(events, warmups: warmups, measured: measured)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(report) else { return }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "frame-counters.json"
+        attachment.lifetime = .keepAlways
+        addAttachment(attachment)
+        if let out = Self.environment("READ_LATER_BENCH_FRAME_COUNTERS_OUT") {
+            let url = URL(fileURLWithPath: out)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url)
+        }
+        if let out = Self.environment("READ_LATER_BENCH_TELEMETRY_OUT") {
+            let source = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+            let url = URL(fileURLWithPath: out)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(at: source, to: url)
+        }
+    }
+
+    private struct FrameCounterReport: Codable {
+        struct Counter: Codable {
+            var over: Int
+            var n: Int
+        }
+
+        var budgetMs: Double
+        var warmups: Int
+        var measured: Int
+        var counters: [String: Counter]
+    }
+
+    private static let frameBudgetMs = 16.68
+
+    private static func frameCounterReport(
+        _ events: [TelemetryEvent], warmups: Int, measured: Int
+    ) -> FrameCounterReport {
+        var counters: [String: FrameCounterReport.Counter] = [:]
+        func count(_ key: String, _ windows: [TelemetryEvent]) {
+            guard !windows.isEmpty else { return }
+            counters[key] = FrameCounterReport.Counter(
+                over: windows.map(overBudgetFrames).reduce(0, +),
+                n: windows.count
+            )
+        }
+        count("tap.framesOverBudget", measuredTapEvents(events))
+        count(
+            "scrub.framesOverBudget",
+            measuredEvents(events, TelemetryName.frameScrubWindow, skip: warmups)
+        )
+        count(
+            "speed.framesOverBudget",
+            measuredEvents(events, "frame.speed_window", skip: warmups)
+        )
+        count(
+            "playback.framesOverBudget",
+            measuredEvents(events, "frame.playback_window", skip: warmups)
+        )
+        return FrameCounterReport(
+            budgetMs: frameBudgetMs, warmups: warmups, measured: measured, counters: counters)
+    }
+
+    /// Measured windows of one frame event, warm-ups excluded.
+    private static func measuredEvents(
+        _ events: [TelemetryEvent], _ name: String, skip: Int
+    ) -> [TelemetryEvent] {
+        Array(events.filter { $0.event == name }.dropFirst(skip))
+    }
+
+    /// Pair each measured play/pause row with the tap window that precedes
+    /// it (within half a second, none reused), as the legacy judge does.
+    private static func measuredTapEvents(_ events: [TelemetryEvent]) -> [TelemetryEvent] {
+        let taps = events.filter { $0.event == TelemetryName.frameTapWindow }
+            .sorted { $0.t < $1.t }
+        var used = [Bool](repeating: false, count: taps.count)
+        let rows = events.filter {
+            $0.event == TelemetryName.benchmarkInteraction
+                && $0.fields["warmup"] != "1"
+                && ($0.fields["kind"] == "play" || $0.fields["kind"] == "pause")
+        }.sorted { $0.t < $1.t }
+        var lastRow = -Double.infinity
+        var out: [TelemetryEvent] = []
+        for row in rows {
+            var best: Int?
+            for (index, tap) in taps.enumerated() {
+                if used[index] || tap.t <= lastRow || tap.t > row.t || row.t - tap.t > 0.5 {
+                    continue
+                }
+                if best == nil || tap.t > taps[best!].t { best = index }
+            }
+            if let best {
+                used[best] = true
+                out.append(taps[best])
+            }
+            lastRow = row.t
+        }
+        return out
+    }
+
+    /// One over-budget frame is one adjacent gap above the 60 Hz budget. The
+    /// ordered list is authoritative; old windows without it fall back to
+    /// their worst gap and contribute at most one.
+    private static func overBudgetFrames(_ window: TelemetryEvent) -> Int {
+        if let gaps = window.fields["gapsMs"], !gaps.isEmpty {
+            return gaps.split(separator: ",")
+                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { $0 > frameBudgetMs }
+                .count
+        }
+        guard let longest = window.fields["longestGapMs"].flatMap(Double.init) else { return 0 }
+        return longest > frameBudgetMs ? 1 : 0
+    }
+
+    // MARK: - XCTHitchMetric probe (#174)
+
+    /// Dispatch-only probe: does `XCTHitchMetric(application:)` emit on the
+    /// pinned runner, and does it respond to a deliberate main-thread hitch?
+    /// The workflow sets `READ_LATER_BENCH_HITCH_PROBE=1` on dispatch only;
+    /// pull requests skip without launching the app. Two tests keep the
+    /// no-hitch and hitch values separable in the exported xcresult metrics.
+    func testXCTHitchMetricNoHitch() throws {
+        try hitchProbe(hitch: false)
+    }
+
+    func testXCTHitchMetricHitch() throws {
+        try hitchProbe(hitch: true)
+    }
+
+    private func hitchProbe(hitch: Bool) throws {
+        guard Self.environment("READ_LATER_BENCH_HITCH_PROBE") == "1" else {
+            throw XCTSkip("hitch probe is dispatch-only (READ_LATER_BENCH_HITCH_PROBE)")
+        }
+        if #available(macOS 26.0, *) {
+            try hitchProbeAvailable(hitch: hitch)
+        } else {
+            throw XCTSkip("XCTHitchMetric needs macOS 26 or later")
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private func hitchProbeAvailable(hitch: Bool) throws {
+        let fixture = try Self.fixtureText()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("readlater-hitch-\(UUID().uuidString)", isDirectory: true)
+        let store = directory.appendingPathComponent("store", isDirectory: true)
+        let trigger = directory.appendingPathComponent("hitch-trigger")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--debug.seedTextB64=\(Data(fixture.utf8).base64EncodedString())",
+            "--debug.voice=scripted",
+            "--debug.voice-pace=\(pace)",
+            "--debug.telemetryDir=\(directory.path)",
+            "--debug.storeDir=\(store.path)",
+            "--debug.hitchTrigger=\(trigger.path)",
+            "--debug.hitchMs=250",
+        ]
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        app.launch()
+        XCTAssertTrue(
+            app.wait(for: .runningForeground, timeout: 30),
+            "the Developer app did not reach the foreground"
+        )
+        let reader = app.descendants(matching: .any)[AccessibilityID.readerTitle]
+        XCTAssertTrue(
+            reader.waitForExistence(timeout: 20),
+            "the seeded article did not open in the reader"
+        )
+
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+            if hitch {
+                FileManager.default.createFile(atPath: trigger.path, contents: Data())
+            }
+            // Hold the window open past the app-side poll and the 250 ms
+            // block, so the hitch lands inside the measured interval.
+            Thread.sleep(forTimeInterval: 1.0)
+            try? FileManager.default.removeItem(at: trigger)
+        }
     }
 
     private func assertRun(
@@ -155,6 +358,11 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
         ProcessInfo.processInfo.environment[name].flatMap(Int.init) ?? fallback
+    }
+
+    private static func environment(_ name: String) -> String? {
+        let value = ProcessInfo.processInfo.environment[name]
+        return value?.isEmpty == false ? value : nil
     }
 
     private static func decode(_ text: String) -> [TelemetryEvent] {
