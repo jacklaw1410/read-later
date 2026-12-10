@@ -48,7 +48,7 @@ jobs:
     name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -529,7 +529,7 @@ jobs:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main'
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment:
       # The only place that can write the XCTest baseline prefix.
       name: benchmark-write

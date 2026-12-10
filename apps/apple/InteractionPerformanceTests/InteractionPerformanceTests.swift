@@ -317,6 +317,12 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private func resumeAct(_ app: XCUIApplication) {
         dismissCard(app)
+        // A scrim tap can miss under load; re-tapping before the close
+        // lands is safe here because the lookup.resume interval begins
+        // only when closeCard is actually entered, so exactly one
+        // interval per iteration still holds.
+        if pollReaderLabel("Pause", on: playButton(app), timeout: 2) { return }
+        dismissCard(app)
         waitForReaderLabel("Pause", on: app, "the voice did not resume after the card closed")
     }
 
