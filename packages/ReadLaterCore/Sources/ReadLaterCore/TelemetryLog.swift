@@ -105,10 +105,10 @@ public enum TelemetryName {
     /// `reader.entered`, so it marks paint and cannot precede the intent mark.
     /// Reader open time is report-only, not gated.
     public static let readerFirstFrame = "reader.first_frame"
-    /// Scripted interaction driver, Debug only: one row per intent, plus the
-    /// run's start and end marks.
-    public static let benchmarkInteraction = "benchmark.interaction"
-    public static let benchmarkDone = "benchmark.done"
+    // The in-app interaction driver that wrote `benchmark.interaction`
+    // and `benchmark.done` rows is retired (#160); historical logs keep
+    // those event strings, and parsers match them as literals. Only
+    // `benchmark.failed` (the launch-exit timeout) is still emitted.
     public static let benchmarkFailed = "benchmark.failed"
 }
 
