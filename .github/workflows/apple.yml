@@ -182,9 +182,10 @@ jobs:
             destination: "platform=macOS"
     env:
       SUITE: core
-      # EntryTests has 2 methods, LaunchSurfaceTests has 1, and LookupTests has
-      # 1. Keep this in step with the `for cls in ...` selection below.
-      MIN_TESTS: "4"
+      # class:method count for the whole core suite. Every entry counts, even
+      # when its source file is missing, so a dropped class or method fails the
+      # guard instead of shrinking the expected total.
+      E2E_CLASS_METHODS: "EntryTests:2 LaunchSurfaceTests:1 LookupTests:1 SnapshotCaptureTests:1"
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -277,7 +278,8 @@ jobs:
           # so the count guard reports a short suite instead of a bad
           # identifier. The guard, not this list, decides pass or fail.
           ONLY=()
-          for cls in EntryTests LaunchSurfaceTests LookupTests; do
+          for entry in $E2E_CLASS_METHODS; do
+            cls=${entry%%:*}
             if [ -f "E2ETests/$cls.swift" ]; then
               ONLY+=("-only-testing:ReadLaterE2ETests/$cls")
             fi
@@ -324,8 +326,13 @@ jobs:
             echo "::error::$FAILED of $TOTAL tests failed: $SCENARIO"
             exit 1
           fi
-          if [ "$TOTAL" -lt "$MIN_TESTS" ]; then
-            echo "::error::only $TOTAL tests ran; $MIN_TESTS required"
+          EXPECTED=0
+          for entry in $E2E_CLASS_METHODS; do
+            count=${entry##*:}
+            EXPECTED=$((EXPECTED + count))
+          done
+          if [ "$TOTAL" -lt "$EXPECTED" ]; then
+            echo "::error::only $TOTAL tests ran; $EXPECTED expected from selected classes"
             exit 1
           fi
           if [ "$SKIPPED" -gt 0 ]; then

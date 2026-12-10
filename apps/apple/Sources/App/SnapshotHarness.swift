@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && (DEBUG || DEVELOPER)
 import AppKit
 import Foundation
 import ReadLaterCore
@@ -8,13 +8,13 @@ import SwiftUI
 /// Writes PNGs of the running window so the surface can be inspected without a
 /// screen-recording permission.
 ///
-/// Runs only when the app is launched with `--snapshot`. It drives the same
-/// session the reader drives, so what it captures is the real rendering,
-/// including the platform text views the wash lives in.
+/// Runs only when the app is launched with `--debug.snapshot=<dir>`. It drives
+/// the same session the reader drives, so what it captures is the real
+/// rendering, including the platform text views the wash lives in.
 @MainActor
 enum SnapshotHarness {
     static var isEnabled: Bool {
-        ProcessInfo.processInfo.arguments.contains("--snapshot")
+        DebugLaunch.options.snapshotDirectory != nil
     }
 
     static func run(app: AppModel, registry: PackRegistry, telemetry: TelemetryHub) async {
@@ -219,10 +219,8 @@ enum SnapshotHarness {
     }
 
     private static func outputDirectory() -> URL {
-        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--snapshot"),
-           ProcessInfo.processInfo.arguments.count > index + 1
-        {
-            return URL(fileURLWithPath: ProcessInfo.processInfo.arguments[index + 1])
+        if let raw = DebugLaunch.options.snapshotDirectory {
+            return URL(fileURLWithPath: raw)
         }
         return FileManager.default.temporaryDirectory.appendingPathComponent("readlater-snapshots")
     }
@@ -267,7 +265,7 @@ enum SnapshotHarness {
 }
 #endif
 
-#if os(macOS)
+#if os(macOS) && (DEBUG || DEVELOPER)
 import AppKit
 
 extension NSRect {

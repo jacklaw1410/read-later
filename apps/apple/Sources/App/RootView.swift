@@ -159,12 +159,12 @@ struct RootView: View {
         }
         #endif
         #if os(macOS)
+        #if DEBUG || DEVELOPER
         .task {
             if SnapshotHarness.isEnabled {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
             }
         }
-        #if DEBUG || DEVELOPER
         .task {
             await DebugBenchmark.runIfRequested(app: model, telemetry: telemetry)
         }

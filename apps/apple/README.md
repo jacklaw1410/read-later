@@ -172,15 +172,21 @@ next `xcodegen generate`.
 
 ## Snapshot harness
 
+Build the Developer app, then launch it:
+
 ```bash
 cd apps/apple
-open -n ./build/Build/Products/Debug/ReadLater.app --args --snapshot /tmp/rlsnap
+xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
+  -destination 'platform=macOS' \
+  -derivedDataPath build -configuration Developer build
+open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
 ```
 
-PNGs land in `/tmp/rlsnap`. Running the binary directly produces no
-captures. Use `open -n`. Known limitation: word-boundary callbacks do not
-arrive in a `--snapshot` launch, so the harness advances the wash itself
-at 429 ms a word (Debug and Developer only). See the root README §7.
+PNGs land in `/tmp/rlsnap`. This is the canonical Developer invocation from
+root README §7. Running the binary directly produces no captures. Use `open -n`.
+Known limitation: word-boundary callbacks do not arrive in a `--debug.snapshot`
+launch, so the harness advances the wash itself at 429 ms a word (Debug and
+Developer only). See the root README §7.
 
 ## Diagnostics export
 

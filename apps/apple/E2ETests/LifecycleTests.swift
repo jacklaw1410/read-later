@@ -18,7 +18,7 @@ import XCTest
 ///
 /// Honesty note: the second test keeps the `--debug.preset=e2e` scripted
 /// voice. `AVSpeechSynthesizer` delivers no word-boundary callbacks in a
-/// simulator/`--snapshot` launch (see README §7), so a real-synthesizer
+/// simulator/`--debug.snapshot` launch (see README §7), so a real-synthesizer
 /// timing assertion is not reliable here. The test asserts only Play/Pause
 /// label transitions, which is voice-agnostic, and keeps its
 /// `test_realVoiceStateOnly` name as the placeholder the nightly run fills
