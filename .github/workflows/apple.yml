@@ -8,6 +8,8 @@ on:
       - "contracts/**"
       - "fixtures/**"
       - "tools/**"
+      - "benchmarks/**"
+      - ".github/actions/**"
       - ".github/workflows/apple.yml"
   push:
     branches: [main]
@@ -19,6 +21,8 @@ on:
       - "contracts/**"
       - "fixtures/**"
       - "tools/**"
+      - "benchmarks/**"
+      - ".github/actions/**"
       - ".github/workflows/apple.yml"
   # One nightly run, 18:00 UTC. It runs the full suite on the iOS simulator.
   schedule:
@@ -1199,8 +1203,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Build the pull-request head, not GitHub's merge commit, so the
-          # measured binary is the one under review.
+          # Checkout is only the landing dir for the producer artifact
+          # (built from the PR merge commit); nothing compiles here.
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # Slim consumer (#162 merge): no xcodegen, no benchmark tool build,
@@ -1247,7 +1251,7 @@ jobs:
 
   record:
     name: record (${{ matrix.suite }})
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
     timeout-minutes: 30
     environment:
