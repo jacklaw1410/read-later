@@ -292,4 +292,4 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
   `launch` signpost interval.
-- `.github/workflows/benchmark.yml`
+- `.github/workflows/apple.yml`
