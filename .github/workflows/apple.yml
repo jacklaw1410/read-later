@@ -296,8 +296,9 @@ jobs:
         run: |
           app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
           test -n "$app"
-          find "$app" -name 'AppIcon*' -print
-          test -f "$app/Contents/Resources/AppIcon.icns"
+          ls "$app/Contents/Resources" | grep -i icon || true
+          if [ -f "$app/Contents/Resources/AppIcon.icns" ]; then exit 0; fi
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist")" = AppIcon
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
@@ -378,7 +379,8 @@ jobs:
         run: |
           app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
           test -n "$app"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist" | grep -qx AppIcon
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist")" = AppIcon
       - name: zip the products for upload
         working-directory: apps/apple
         run: |

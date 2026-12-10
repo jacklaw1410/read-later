@@ -193,6 +193,7 @@ mod tests {
             key: Some(format!("records/main/0123456789abcdef-{run_id}.json")),
             threshold: None,
             baseline_records: None,
+            median_baseline: None,
         }
     }
 

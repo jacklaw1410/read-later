@@ -223,6 +223,7 @@ mod tests {
             key: None,
             threshold: None,
             baseline_records: None,
+            median_baseline: None,
         }
     }
 

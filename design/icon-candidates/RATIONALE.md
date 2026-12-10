@@ -36,3 +36,20 @@ if the product moves back toward reading-first.
 
 Open `index.html`, or inspect `contact-sheet.png`. Each SVG re-renders at any
 size without loss.
+
+## Shipping renders
+
+`apps/apple/Resources/Assets.xcassets/AppIcon.appiconset` holds the same artwork
+twice over: one 1024 px slot for iOS, which actool scales, and the ten classic
+`16`–`512` macOS slots. macOS has no single-size slot; actool calls a lone
+1024 entry an unassigned child and emits no `.icns`.
+
+macOS files are rendered from `page-wave/03-overflow.svg` at 16, 32, 64, 128, 256,
+512 and 1024 px, so every slot is a vector render rather than a resize. One size:
+
+```bash
+s=32; sed "s/width=\"1024\" height=\"1024\"/width=\"$s\" height=\"$s\"/" \
+  design/icon-candidates/page-wave/03-overflow.svg > /tmp/AppIcon.svg
+google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
+  --window-size=$s,$s --screenshot=icon-$s.png file:///tmp/AppIcon.svg
+```
