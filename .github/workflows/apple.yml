@@ -1244,6 +1244,12 @@ jobs:
       - name: run the interaction suite
         run: |
           set -euo pipefail
+          # Env vars do not reliably reach the UI-test runner process, so
+          # the dispatch-only hitch probe is gated by this marker file on
+          # the shared host instead (see InteractionPerformanceTests).
+          if [ "$READ_LATER_BENCH_HITCH_PROBE" = "1" ]; then
+            : > /tmp/readlater-hitch-probe-enabled
+          fi
           rm -rf "artifacts/benchmark/$RESULT"
           mkdir -p apps/apple/build artifacts/benchmark
           xcodebuild test-without-building \
@@ -1284,6 +1290,18 @@ jobs:
             if [ -n "$found" ]; then
               cp "$found" artifacts/benchmark/frame-counters.json || true
             fi
+          fi
+          # Raw telemetry also rides as a kept attachment (exported under a
+          # UUID name); recover it by content into the artifact.
+          if [ ! -s artifacts/benchmark/telemetry.jsonl ] && [ -d artifacts/benchmark/attachments ]; then
+            for candidate in artifacts/benchmark/attachments/*; do
+              [ -f "$candidate" ] || continue
+              case "$candidate" in *manifest.json) continue ;; esac
+              if grep -q 'frame.tap_window' "$candidate" 2>/dev/null; then
+                cp "$candidate" artifacts/benchmark/telemetry.jsonl || true
+                break
+              fi
+            done
           fi
           if [ -d "artifacts/benchmark/$RESULT" ]; then
             xcrun xcresulttool get test-results metrics \

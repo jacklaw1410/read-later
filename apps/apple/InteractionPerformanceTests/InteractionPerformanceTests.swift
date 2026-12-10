@@ -93,12 +93,24 @@ final class InteractionPerformanceTests: XCTestCase {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url)
         }
+        // Raw telemetry rides the same attachment channel (the env copy
+        // below is a best-effort second path; env vars do not reliably
+        // reach this runner process, see `environment`).
+        let telemetryURL = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        if let telemetry = try? Data(contentsOf: telemetryURL) {
+            let raw = XCTAttachment(
+                data: telemetry, uniformTypeIdentifier: "public.jsonl")
+            raw.name = "telemetry.jsonl"
+            raw.lifetime = .keepAlways
+            XCTContext.runActivity(named: "telemetry") { activity in
+                activity.add(raw)
+            }
+        }
         if let out = Self.environment("READ_LATER_BENCH_TELEMETRY_OUT") {
-            let source = directory.appendingPathComponent(TelemetryLog.defaultFileName)
             let url = URL(fileURLWithPath: out)
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.copyItem(at: source, to: url)
+            try? FileManager.default.copyItem(at: telemetryURL, to: url)
         }
     }
 
@@ -210,9 +222,18 @@ final class InteractionPerformanceTests: XCTestCase {
         try hitchProbe(hitch: true)
     }
 
+    /// The workflow touches this on dispatch. Env vars do not reliably
+    /// reach the UI-test runner process (proven on the pinned runner:
+    /// the frame-counter env copy never arrived), so the marker file on
+    /// the shared host is the gate that provably lands. Locally, touch
+    /// the same path to run the probe by hand.
+    private static let hitchProbeMarkerPath = "/tmp/readlater-hitch-probe-enabled"
+
     private func hitchProbe(hitch: Bool) throws {
-        guard Self.environment("READ_LATER_BENCH_HITCH_PROBE") == "1" else {
-            throw XCTSkip("hitch probe is dispatch-only (READ_LATER_BENCH_HITCH_PROBE)")
+        let enabled = Self.environment("READ_LATER_BENCH_HITCH_PROBE") == "1"
+            || FileManager.default.fileExists(atPath: Self.hitchProbeMarkerPath)
+        guard enabled else {
+            throw XCTSkip("hitch probe is dispatch-only (marker \(Self.hitchProbeMarkerPath))")
         }
         if #available(macOS 26.0, *) {
             try hitchProbeAvailable(hitch: hitch)
