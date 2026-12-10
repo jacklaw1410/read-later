@@ -764,6 +764,12 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
-        ProcessInfo.processInfo.environment[name].flatMap(Int.init) ?? fallback
+        // UI-test runners forward only TEST_RUNNER_-prefixed variables
+        // (stripped) into the test process; check that spelling first so
+        // CI can set counts that actually arrive.
+        let env = ProcessInfo.processInfo.environment
+        return env["TEST_RUNNER_\(name)"].flatMap(Int.init)
+            ?? env[name].flatMap(Int.init)
+            ?? fallback
     }
 }
