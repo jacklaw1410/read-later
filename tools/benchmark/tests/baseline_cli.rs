@@ -219,7 +219,7 @@ fn every_verdict_is_reachable_from_the_cli() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|fixture| fixture["over_threshold"] == true)
+        .filter(|fixture| fixture["drives_aggregate"] == true)
         .map(|fixture| fixture["fixture"].as_str().unwrap())
         .collect();
     assert_eq!(moved, [FIXTURES[0]], "the moved fixture is named");
@@ -229,6 +229,88 @@ fn every_verdict_is_reachable_from_the_cli() {
 
     let (_, _, classification) = fixture.run("small", 9, [0.200; 4], 0.002);
     assert_eq!(verdict(&classification), "inconclusive");
+}
+
+fn truncated(text: &str, keep_rows: usize) -> String {
+    let mut value: serde_json::Value = serde_json::from_str(text).unwrap();
+    value["rows"] = serde_json::json!(
+        value["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .take(keep_rows)
+            .collect::<Vec<_>>()
+    );
+    value.to_string()
+}
+
+#[test]
+fn incomplete_inputs_fail_the_command() {
+    let fixture = Fixture::new("incomplete");
+    let window_paths = |name: &str, mutate: &dyn Fn(&str) -> String| {
+        let mut paths = Vec::new();
+        for index in 0..12u64 {
+            let offset = ((index % 5) as f64 - 2.0) * 0.001;
+            let text = record(1000 + index, index + 1, REGIME, &[0.100 + offset; 4], 0.002);
+            let text = if index == 3 { mutate(&text) } else { text };
+            let path = fixture.write(&format!("{name}-w{index}.json"), &text);
+            paths.push(path.to_string_lossy().into_owned());
+        }
+        paths.join(",")
+    };
+    let run = |records: &str, current: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_benchmark"))
+            .arg("baseline")
+            .arg("--records")
+            .arg(records)
+            .arg("--current")
+            .arg(current)
+            .arg("--out-baseline")
+            .arg(fixture.dir.join("b.json"))
+            .arg("--out-classification")
+            .arg(fixture.dir.join("c.json"))
+            .output()
+            .unwrap()
+    };
+
+    // A current record with only three journey fixtures.
+    let clean = window_paths("clean", &|text| text.to_string());
+    let current3 = fixture.write(
+        "current-3.json",
+        &truncated(&record(9999, 59, REGIME, &[0.100; 4], 0.002), 3),
+    );
+    let output = run(&clean, &current3);
+    assert!(!output.status.success(), "3-fixture current must fail");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("exactly 4"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // A window record missing gated rows.
+    let partial = window_paths("partial", &|text| truncated(text, 2));
+    let current = fixture.write(
+        "current-ok.json",
+        &record(9999, 59, REGIME, &[0.100; 4], 0.002),
+    );
+    let output = run(&partial, &current);
+    assert!(
+        !output.status.success(),
+        "incomplete window record must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("missing gated row"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // An empty current record is a missing measurement, not inconclusive.
+    let empty = fixture.write(
+        "current-empty.json",
+        &truncated(&record(9999, 59, REGIME, &[0.100; 4], 0.002), 0),
+    );
+    let output = run(&clean, &empty);
+    assert!(!output.status.success(), "empty current must fail");
 }
 
 #[test]
