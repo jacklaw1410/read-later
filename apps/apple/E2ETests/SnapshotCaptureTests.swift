@@ -1,10 +1,10 @@
 #if os(macOS)
 import XCTest
 
-/// Proves the Developer binary accepts the shared `--debug.snapshot` flag and
-/// writes the documented PNG set. The interaction scheme builds the app with
-/// the Developer configuration, so this is the Developer surface, not Debug.
-final class SnapshotHarnessSmokeTests: XCTestCase {
+/// Proves the Debug binary accepts the shared `--debug.snapshot` flag and
+/// writes the documented PNG set. The e2e-core job builds and launches Debug,
+/// so this executes acceptance criterion 5 instead of inferring it.
+final class SnapshotCaptureTests: XCTestCase {
     private let expectedCaptures = [
         "01-entry.png", "01b-library.png", "01c-settings.png", "02-entry-progress.png",
         "03-reader.png", "04-playing.png", "05-playing-scrolled.png", "06-hold.png",
@@ -13,7 +13,7 @@ final class SnapshotHarnessSmokeTests: XCTestCase {
     ]
     private let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
-    func testDeveloperLaunchWritesTheDocumentedPngSet() throws {
+    func test_debugLaunchWritesTheDocumentedPngSet() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-snapshots-\(UUID().uuidString)", isDirectory: true)
         let directory = root.appendingPathComponent("captures", isDirectory: true)
@@ -42,7 +42,7 @@ final class SnapshotHarnessSmokeTests: XCTestCase {
 
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: finalCapture.path),
-            "the Developer snapshot harness wrote no final capture"
+            "the Debug snapshot harness wrote no final capture"
         )
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
         XCTAssertTrue(
@@ -65,6 +65,7 @@ final class SnapshotHarnessSmokeTests: XCTestCase {
             XCTAssertGreaterThan(width, 0, "\(name) has no width")
             XCTAssertGreaterThan(height, 0, "\(name) has no height")
         }
+        app.terminate()
     }
 }
 #endif
