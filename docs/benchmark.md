@@ -86,47 +86,60 @@ metric. Stage and launch stay on Production Release.
 
 #### Frame counters and `XCTHitchMetric` (#126)
 
-Resolution: on the pinned runner the tap and scrub frame counters stay as
-diagnostics, and the hard tap frames-over-budget gate is removed from the
-enforced path. The old telemetry judge already judged both counters
-reference-only (a row can warn, never fail, and never change the exit code);
-the `tools/telemetrybench` README still described the tap counter as gating
-at `max(baseline.over * 1.5, baseline.over + 3)`. That description is
-corrected to match the enforced behavior. Both counters remain visible in
-the report as `over / n` rows.
+Resolution: the hard tap frames-over-budget gate is removed from the
+enforced path, and the tap and scrub frame counters are diagnostics, not
+gates. The speed and playback counters carry the same diagnostic treatment
+in the legacy judge; this resolution is scoped to tap and scrub. The legacy
+judge already judged the counters reference-only (a row can warn, never
+fail, and never change the exit code); the `tools/telemetrybench` README
+still described the tap counter as gating at
+`max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
+to match the enforced behavior.
 
-The counters are not gated on the pinned runner because the measurement
-cannot carry a relative limit there: 20 measured windows per run are too few,
-and their run-to-run spread on a hosted runner is wide, so a relative limit
-would decide pass or fail on display-link scheduling noise rather than on app
-work. Frame gaps there record when the hosted runner produced frames, not
-only what the app did inside the window.
+The counters are **not surfaced in the native PR report**. The `over / n`
+rendering exists only in the retired legacy judge
+(`benchmark-telemetry.yml`, dispatch-only, `macos-15`); the native
+`xcode-27` interaction run publishes no counter anywhere (the interaction
+test deletes its telemetry directory, and the report carries no frame
+rows). Surfacing the counts from the pinned runner is follow-up work in
+#174, so #126 stays open until that lands.
 
-`XCTHitchMetric` is evaluated only where the OS and runner support it, and
-no substitute gate is invented where it is not measured. Apple documents
-`XCTHitchMetric` for macOS 26.0 and later, initialized with an `XCUIApplication`
-(the deprecated `XCTHitchMetricBeta` was the earlier, narrower form). The
-pinned runner below meets that OS floor on paper. Presence in the SDK is not
-runner support, though: the interaction suite passes no `XCTMetric` to a
-`measure` block and exports no hitch metric from its result bundle, and no
-pinned-runner run has shown `XCTHitchMetric` emitting a value or responding
-to a deliberate hitch. It is therefore unavailable as evidence on the pinned
-runner at this resolution, and promoting the frame counters (or any other
-derived threshold) in its place would invent a gate the measurement does not
-support. Revisit only with a measured interaction on the pinned runner that
-proves the metric responds to a deliberate hitch.
+The recorded rationale for not gating them is in the judge itself: the
+counter-row comment in `tools/telemetrybench/src/compare.rs` states that
+the window count is too small and the run-to-run spread too wide for a
+relative limit to decide a pass. The #81 spike evidence on `macos-15` is
+consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
+16.7–27.1 ms across five launches). That spread has not been re-measured on
+the `xcode-27` runner, which is part of what #174 must establish before any
+limit is considered.
 
-The pinned runner for this resolution, recorded from the stage `latest.json`
-record written 2026-12-10 and from the workflow pin:
+`XCTHitchMetric` is **not yet evaluated** on the pinned runner — no
+conclusion about its availability is drawn here. Apple documents
+`XCTHitchMetric` for macOS 26.0 and later, initialized with an
+`XCUIApplication` (the deprecated `XCTHitchMetricBeta` was the earlier,
+narrower form), and those preconditions are already met on every PR: the
+pinned runner is macOS 27 with Xcode 27.2, and the interaction suite
+launches an `XCUIApplication`. What is missing is a probe: the suite
+passes no `XCTMetric` to a `measure` block and exports no hitch metric, so
+nothing yet shows whether the metric emits on this runner or responds to a
+deliberate hitch. Running that probe, and recording the result, is #174.
+Until it runs, no frame gate and no substitute gate is applied on the
+pinned runner; only a failed or absent probe would justify an
+"unavailable" conclusion.
 
-| Field | Value |
-|---|---|
-| Runner label | `xcode-27` |
-| Runner image | `20261123.0387.2` (`ImageVersion`) |
-| Runner OS | `macos27` (`ImageOS`, also the record's `runner.os`) |
-| Xcode | 27.2, build 27B52 |
-| Architecture | `arm64` |
-| Destination | `platform=macOS,arch=arm64` |
+The pinned runner for this resolution. The R2 stage `latest.json` record
+written 2026-12-10 carries this `runner` block verbatim:
+`{"image": "xcode-27-20261123.0387.2", "xcode": "Xcode 27.2", "os": "macos27", "architecture": "arm64"}`.
+Per-field provenance:
+
+| Field | Value | Source |
+|---|---|---|
+| Runner label | `xcode-27` | `runs-on:` in `.github/workflows/benchmark.yml` |
+| Runner image | `20261123.0387.2` | Record `runner.image` (suffix after `xcode-27-`); workflow `ImageVersion`; the `PREFIX` key |
+| Runner OS | `macos27` | Record `runner.os` (exported from `ImageOS`); the interaction job also records `sw_vers -productVersion` |
+| Xcode | 27.2, build 27B52 | Record `runner.xcode` for "27.2"; the workflow asserts both `Xcode 27.2` and `Build version 27B52` from `xcodebuild -version` |
+| Architecture | `arm64` | Record `runner.architecture` (exported from `uname -m`) |
+| Destination | `platform=macOS,arch=arm64` | `DESTINATION` env in `benchmark.yml` |
 
 The image rotates, so each run's own record `runner` block (image, OS,
 Xcode, architecture) is the authority for that run; the interaction job also
