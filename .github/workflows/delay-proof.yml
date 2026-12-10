@@ -1,0 +1,74 @@
+name: delay-proof
+
+# THROWAWAY scratch workflow for #172 B1 deliberate-delay proofs.
+# Runs the interaction suite once on this branch's code and exports a
+# benchmark record (current.json) for comparison against a clean record.
+# Never land on main.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delay-proof-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: delay-proof (${{ github.ref_name }})
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DESTINATION: platform=macOS,arch=arm64
+      RESULT: ProofInteraction.xcresult
+      READ_LATER_BENCH_ITERATIONS: "6"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/benchmark-setup
+        id: setup
+      - name: run the interaction suite
+        run: |
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-InteractionPerformance \
+            -destination "$DESTINATION" \
+            -configuration Developer \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: export the measurement
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+            echo "::error::no result bundle"
+            exit 1
+          fi
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/metrics.json
+          tools/benchmark/target/debug/benchmark export \
+            --metrics artifacts/benchmark/metrics.json \
+            --manifest benchmarks/native/interaction-rows.json \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "${{ github.sha }}" \
+            --run-id "${{ github.run_id }}" \
+            --max-percent-regression 25 \
+            --max-regression-seconds "0.01" \
+            --max-relative-standard-deviation 25 \
+            --out artifacts/benchmark/current.json
+          jq -r '.rows[] | [.arm, .samples.mean] | @tsv' artifacts/benchmark/current.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: proof-${{ github.ref_name }}
+          path: artifacts/benchmark
+          if-no-files-found: ignore
