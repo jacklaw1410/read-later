@@ -12,7 +12,7 @@ name: benchmark-telemetry
 #
 # The workflow is retired from the pull request and main-push paths. It stays
 # manually runnable for diagnostics until #130 deletes it with its acceptance
-# path. The native XCTest gate in `benchmark.yml` is the PR performance gate.
+# path. The native XCTest gate in `apple.yml` is the PR performance gate.
 
 on:
   # Diagnostics only. #130 retires this workflow and its acceptance path.

@@ -8,6 +8,8 @@ on:
       - "contracts/**"
       - "fixtures/**"
       - "tools/**"
+      - "benchmarks/**"
+      - ".github/actions/**"
       - ".github/workflows/apple.yml"
   push:
     branches: [main]
@@ -19,16 +21,46 @@ on:
       - "contracts/**"
       - "fixtures/**"
       - "tools/**"
+      - "benchmarks/**"
+      - ".github/actions/**"
       - ".github/workflows/apple.yml"
   # One nightly run, 18:00 UTC. It runs the full suite on the iOS simulator.
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
 
-# A newer push on the same branch supersedes the older run.
+# One concurrency group for the merged apple + benchmark workflow, keyed
+# by the head SHA a run measures. A newer push supersedes the older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: apple-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # Native benchmark gate settings, merged from the former benchmark.yml.
+  # The `record` job is the only job that can write the baseline prefix;
+  # it reads its R2 credentials from its own environment, never here.
+  BUCKET: read-later-dev
+  PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
+  # Xcode 27.2 on the 20261123.0387.2 image is a new toolchain, so its
+  # baselines live under their own prefix keyed to the image and build.
+  # The gate bootstraps report-only until main records the first baseline;
+  # 16.4 records under v2 stay readable but are legacy.
+  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
+  MAX_PERCENT_REGRESSION: "25"
+  MAX_REGRESSION_SECONDS: "0.01"
+  MAX_RELATIVE_STANDARD_DEVIATION: "25"
+  # The rendered baseline exists only so XCTest loads a baseline and reports
+  # metrics. These limits are effectively unbounded, so XCTest cannot fail on a
+  # metric comparison: 1e9 percent regression, 1e9 seconds, and 1e9 percent
+  # relative standard deviation. The Rust gate owns the 25 percent comparison
+  # and variance classification. The bootstrap rerun uses the same limits.
+  MAX_PERCENT_REGRESSION_BOOTSTRAP: "1000000000"
+  MAX_REGRESSION_SECONDS_BOOTSTRAP: "1000000000"
+  MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP: "1000000000"
 
 jobs:
   lint:
@@ -164,14 +196,206 @@ jobs:
   # matched no Swift Testing names, so it only repeated the `unit` build.
   # `unit` runs the invariant tests in every package already.
 
+  # One Developer (Release-optimized, DEVELOPER) build per platform, built
+  # once and handed to the test jobs as a run-scoped artifact (#162). The
+  # artifact carries the products folder only: the app, the UI-test bundle
+  # inside it (macOS) or beside it (iOS simulator), and the .xctestrun that
+  # points at them. Consumers extract it back into the same derivedData
+  # path the build used, so the absolute paths in the .xctestrun still
+  # resolve on the same runner layout, then run test-without-building.
+  # Cache keys carry the `developer` marker: they never restore a
+  # Production (`release`) or Debug entry, and Production jobs never
+  # restore these.
+  build-developer-macos:
+    name: build-developer (macos)
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+        id: xcode
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: cache compilation cache
+        uses: actions/cache@v6
+        with:
+          path: apps/apple/build/e2e/CompilationCache.noindex
+          key: xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-
+      - name: cache Developer build intermediates
+        uses: actions/cache@v6
+        with:
+          path: |
+            apps/apple/build/e2e/Build/Intermediates.noindex
+            apps/apple/build/e2e/SourcePackages
+          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
+      - name: build for testing, Developer (macOS)
+        working-directory: apps/apple
+        run: |
+          start=$(date +%s)
+          write_summary() {
+            end=$(date +%s)
+            {
+              echo "### build-developer (macos)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing (Developer, macOS) | $((end - start)) |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj -scheme ReadLater \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterE2ETests \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: build interaction bundle for testing, Developer (macOS)
+        working-directory: apps/apple
+        run: |
+          # Same derivedData as the E2E build above, so one artifact feeds
+          # both e2e-core and interaction. The app is shared; only the
+          # interaction test bundle and its runner are new work here.
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj \
+            -scheme ReadLater-InteractionPerformance \
+            -configuration Developer \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterInteractionPerformanceTests \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      # ditto, not a plain zip: it preserves permissions, symlinks and
+      # extended attributes, which artifact extraction alone loses on
+      # macOS (the test runner then fails to launch). The consumer
+      # unzips with ditto for the same reason.
+      - name: zip the products for upload
+        working-directory: apps/apple
+        run: |
+          du -sh build/e2e/Build/Products/*
+          du -sh build/e2e/Build/Products
+          rm -rf artifact-staging
+          mkdir -p artifact-staging
+          ditto "build/e2e/Build/Products" "artifact-staging/Products"
+          ditto "ReadLater.xcodeproj" "artifact-staging/ReadLater.xcodeproj"
+          ditto -c -k --keepParent "artifact-staging" "developer-macos-products.zip"
+          du -sh developer-macos-products.zip
+      - name: upload the Developer products
+        uses: actions/upload-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/developer-macos-products.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  build-developer-ios:
+    name: build-developer (ios simulator)
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+        id: xcode
+      - name: stub Device.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: cache compilation cache
+        uses: actions/cache@v6
+        with:
+          path: apps/apple/build/e2e/CompilationCache.noindex
+          key: xcode-cas-developer-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          restore-keys: |
+            xcode-cas-developer-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-
+      - name: build for testing, Developer (iOS simulator)
+        working-directory: apps/apple
+        run: |
+          start=$(date +%s)
+          write_summary() {
+            end=$(date +%s)
+            {
+              echo "### build-developer (ios simulator)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing (Developer, iOS simulator) | $((end - start)) |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj -scheme ReadLater \
+            -configuration Developer \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterE2ETests \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: zip the products for upload
+        working-directory: apps/apple
+        run: |
+          du -sh build/e2e/Build/Products/*
+          du -sh build/e2e/Build/Products
+          rm -rf artifact-staging
+          mkdir -p artifact-staging
+          ditto "build/e2e/Build/Products" "artifact-staging/Products"
+          ditto "ReadLater.xcodeproj" "artifact-staging/ReadLater.xcodeproj"
+          ditto -c -k --keepParent "artifact-staging" "developer-ios-simulator-products.zip"
+          du -sh developer-ios-simulator-products.zip
+      - name: upload the Developer products
+        uses: actions/upload-artifact@v7
+        with:
+          name: developer-ios-simulator-${{ github.run_id }}
+          path: apps/apple/developer-ios-simulator-products.zip
+          if-no-files-found: error
+          retention-days: 1
+
   # Core holds the three journeys that prove the product loop. It runs on a pull
   # request and on a push to main. A failure is a failure: no retries.
+  # The app under test is the Developer artifact from build-developer-macos;
+  # this job never builds it (#162).
   e2e-core:
     name: e2e-core (${{ matrix.platform }})
     if: >-
       github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
+    needs: build-developer-macos
     runs-on: xcode-27
     timeout-minutes: 20
     strategy:
@@ -188,71 +412,29 @@ jobs:
       E2E_CLASS_METHODS: "EntryTests:2 LaunchSurfaceTests:1 LookupTests:1 SnapshotCaptureTests:1"
     steps:
       - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Developer.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs a device
-          # build, so the example placeholder satisfies the generator.
-          if [ ! -f Config/Developer.xcconfig ]; then
-            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
-          fi
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
-      - name: xcode version
-        id: xcode
-        run: |
-          version="$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: swift version
-        id: swift
-        run: |
-          version="$(swift --version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: cache compilation cache
-        uses: actions/cache@v6
+      - uses: ./.github/actions/select-xcode272
+      # Slim consumer: no xcodegen install, no project generation, no
+      # build caches. The producer ships the generated project in the
+      # artifact; this job selects Xcode, unzips, asserts, and tests.
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
         with:
-          path: apps/apple/build/e2e/CompilationCache.noindex
-          key: xcode-cas-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-cas-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
-      - name: cache Developer build intermediates
-        uses: actions/cache@v6
-        with:
-          path: |
-            apps/apple/build/e2e/Build/Intermediates.noindex
-            apps/apple/build/e2e/SourcePackages
-          # The `-e2e` marker keeps cache entries saved for the old
-          # build/macos path from matching this moved path.
-          key: xcode-developer-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-debug-macos-e2e-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      - name: unsigned macOS build
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
         working-directory: apps/apple
         run: |
-          # The hosted runner is arm64. Build its active slice, not a
-          # universal app that also carries an x86_64 slice nobody runs.
-          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'platform=macOS' -configuration Developer \
-            -derivedDataPath build/e2e \
-            build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          rm -rf build/developer-unzip build/e2e/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/e2e/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
       - name: assert the deployment target
         working-directory: apps/apple
         run: |
-          # No deployment-target override is passed to the build above, so
-          # this reads project.yml's options.deploymentTarget.macOS.
+          # No deployment-target override is passed to the Developer build,
+          # so this reads project.yml's options.deploymentTarget.macOS on
+          # the downloaded artifact.
           PLIST="build/e2e/Build/Products/Developer/ReadLater.app/Contents/Info.plist"
           MIN="$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
           if [ "$MIN" != "14.0" ]; then
@@ -260,18 +442,6 @@ jobs:
             exit 1
           fi
           echo "app minimum system version: $MIN"
-      - name: build for testing
-        working-directory: apps/apple
-        run: |
-          xcodebuild build-for-testing \
-            -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' -configuration Developer \
-            -derivedDataPath build/e2e \
-            -only-testing:ReadLaterE2ETests \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: run core journeys
         working-directory: apps/apple
         run: |
@@ -290,7 +460,8 @@ jobs:
           mkdir -p artifacts
           xcodebuild test-without-building \
             -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' -configuration Developer \
+            -configuration Developer \
+            -destination '${{ matrix.destination }}' \
             -derivedDataPath build/e2e \
             -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
             "${ONLY[@]}" \
@@ -370,9 +541,10 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: build-developer-ios
     runs-on: xcode-27
     # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
-    # The nightly now owns iOS Developer coverage, so a cancelled run hides a
+    # The nightly now owns iOS Debug coverage, so a cancelled run hides a
     # compile break; keep an hour of headroom.
     timeout-minutes: 60
     strategy:
@@ -384,74 +556,45 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
-      # cannot run on a stock simulator, plus the iOS 27 paste journey
-      # quarantined pending #133. The device latency legs moved to the
-      # interaction harness (#160), so they no longer skip here.
+      # 45 E2E methods minus 15 reviewed skips: the device and fixture
+      # journeys that cannot run on a stock simulator or release runner, plus
+      # the iOS 27 paste journey quarantined pending #133.
       MIN_PASSED: "30"
-      EXPECTED_SKIPS: "4"
+      EXPECTED_SKIPS: "15"
     steps:
       - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Developer.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs a device
-          # build, so the example placeholder satisfies the generator.
-          if [ ! -f Config/Developer.xcconfig ]; then
-            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
-          fi
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
-      - name: xcode version
-        id: xcode
-        run: |
-          version="$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: swift version
-        id: swift
-        run: |
-          version="$(swift --version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: cache compilation cache
-        uses: actions/cache@v6
+      - uses: ./.github/actions/select-xcode272
+      # Slim consumer: no xcodegen install, no project generation, no
+      # build caches. The producer ships the generated project in the
+      # artifact; this job selects Xcode, unzips, asserts, and tests.
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
         with:
-          path: apps/apple/build/e2e/CompilationCache.noindex
-          key: xcode-cas-e2e-full-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-cas-e2e-full-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+          name: developer-ios-simulator-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/e2e/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/e2e/Build
+          ditto -x -k "build/developer-download/developer-ios-simulator-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+      - name: assert the Developer products landed
+        working-directory: apps/apple
+        run: |
+          test -d "build/e2e/Build/Products/Developer-iphonesimulator/ReadLater.app"
+          ls build/e2e/Build/Products/*.xctestrun
       - name: preboot iPhone 17 simulator
         timeout-minutes: 5
         working-directory: apps/apple
         run: |
-          # Boot before the build so the device is ready when the tests start.
-          # A boot failure is non-fatal: test-without-building waits for the
-          # destination, and the recorder step below still starts after the
-          # build.
+          # Boot before the test run so the device is ready when the tests
+          # start. A boot failure is non-fatal: test-without-building waits
+          # for the destination, and the recorder step below still starts
+          # after the download.
           xcrun simctl boot "iPhone 17" || true
           xcrun simctl bootstatus "iPhone 17" -b || true
-      - name: build for testing
-        working-directory: apps/apple
-        run: |
-          xcodebuild build-for-testing \
-            -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' -configuration Developer \
-            -derivedDataPath build/e2e \
-            -only-testing:ReadLaterE2ETests \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: start simulator video
         working-directory: apps/apple
         run: |
@@ -477,7 +620,8 @@ jobs:
           mkdir -p artifacts
           xcodebuild test-without-building \
             -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' -configuration Developer \
+            -configuration Developer \
+            -destination '${{ matrix.destination }}' \
             -derivedDataPath build/e2e \
             -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
             -only-testing:ReadLaterE2ETests \
@@ -575,6 +719,733 @@ jobs:
   # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
   # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
   # the build still proves the debug surface is compiled out.
+  # Native benchmark gate, merged from the former benchmark.yml. The gate
+  # jobs are report-only on pull requests; `record` publishes baselines on
+  # main only, from its benchmark-write environment.
+  gate:
+    name: gate (${{ matrix.suite }})
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: stage
+            scheme: ReadLater-Performance
+            target: ReadLaterPerformanceTests
+            manifest: benchmarks/native/stage-rows.json
+            result: ReadLaterPerformance.xcresult
+            bootstrap: StageBootstrap.xcresult
+          - suite: launch
+            scheme: ReadLater-LaunchPerformance
+            target: ReadLaterLaunchPerformanceTests
+            manifest: benchmarks/native/launch-rows.json
+            result: ReadLaterLaunchPerformance.xcresult
+            bootstrap: LaunchBootstrap.xcresult
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SUITE: ${{ matrix.suite }}
+      SCHEME: ${{ matrix.scheme }}
+      TARGET: ${{ matrix.target }}
+      MANIFEST: ${{ matrix.manifest }}
+      RESULT: ${{ matrix.result }}
+      BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
+      DESTINATION: platform=macOS,arch=arm64
+    steps:
+      - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
+      - uses: ./.github/actions/benchmark-setup
+        id: setup
+      - name: pull the main baseline from R2
+        id: baseline
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/benchmark
+          present=false
+          saw_reference=false
+          record_list=artifacts/benchmark/history-records.txt
+          : > "$record_list"
+          history=artifacts/benchmark/history.json
+          code="$(curl -sSL -o "$history" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+          case "$code" in
+            200)
+              saw_reference=true
+              if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
+                echo "::error::malformed baseline history"
+                exit 1
+              fi
+              if ! jq -e '([.records[]? | select(type == "object") | select(((.key | type) != "string") or ((.key // "") == ""))] | length) == 0' \
+                "$history" >/dev/null; then
+                echo "::error::baseline history entry has no key"
+                exit 1
+              fi
+              jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
+                | head -n 3 > "$record_list"
+              ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the baseline history: HTTP $code"
+              exit 1
+              ;;
+          esac
+          latest=artifacts/benchmark/latest.json
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          case "$latest_code" in
+            200) saw_reference=true ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the baseline pointer: HTTP $latest_code"
+              exit 1
+              ;;
+          esac
+          if [ ! -s "$record_list" ] && [ "$latest_code" = "200" ]; then
+            jq -r '.key // empty' "$latest" > "$record_list"
+          fi
+          baselines=""
+          count=0
+          valid=0
+          while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            count=$((count + 1))
+            target="artifacts/benchmark/main-$count.json"
+            code="$(curl -sSL -o "$target" -w '%{http_code}' \
+              "$PUBLIC/$PREFIX/$SUITE/$key" || true)"
+            if [ "$code" != "200" ]; then
+              echo "::error::cannot read main record $key: HTTP $code"
+              exit 1
+            fi
+            if ! jq -e --arg suite "$SUITE" \
+              '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
+              "$target" >/dev/null; then
+              echo "::error::malformed main record $key"
+              exit 1
+            fi
+            baselines="${baselines:+$baselines,}$target"
+            valid=$((valid + 1))
+          done < "$record_list"
+          if [ -z "$baselines" ] && [ "$latest_code" = "200" ]; then
+            if jq -e --arg suite "$SUITE" \
+              '.schema == 2 and .suite == $suite and ([.rows[] | select(.gated)] | length > 0)' \
+              "$latest" >/dev/null; then
+              baselines="$latest"
+              valid=1
+            else
+              echo "::error::malformed baseline pointer"
+              exit 1
+            fi
+          fi
+          if [ -z "$baselines" ]; then
+            if [ "$saw_reference" = "true" ]; then
+              echo "::error::cannot read the baseline: malformed record"
+              exit 1
+            fi
+            echo "::notice::no $SUITE baseline yet; this run bootstraps one"
+            rm -f "$history" "$latest" artifacts/benchmark/baseline.json
+          else
+            tools/benchmark/target/debug/benchmark aggregate \
+              --records "$baselines" \
+              --out artifacts/benchmark/baseline.json
+            present=true
+            echo "::notice::comparing against $valid main record(s)"
+            if [ "$valid" -lt 3 ]; then
+              echo "::warning::using $valid main record(s) for the median; expected 3"
+            fi
+          fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+      - name: render the XCTest baseline
+        if: steps.baseline.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          tools/benchmark/target/debug/benchmark render \
+            --record artifacts/benchmark/baseline.json \
+            --manifest "$MANIFEST" \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target "$TARGET" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+      - name: assert the rendered baseline is unbounded
+        if: steps.baseline.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r baseline; do
+            count=$((count + 1))
+            if ! plutil -convert json -o - "$baseline" | jq -e '
+              [.. | objects | select(has("maxPercentRegression"))]
+              | length > 0
+                and all(.[];
+                  .maxPercentRegression >= 1000000000 and
+                  .maxRegression >= 1000000000 and
+                  .maxPercentRelativeStandardDeviation >= 1000000000)
+            ' > /dev/null; then
+              echo "::error::the rendered baseline did not use the unbounded bootstrap limits: $baseline"
+              exit 1
+            fi
+          done < <(find apps/apple/ReadLater.xcodeproj/xcshareddata/xcbaselines \
+            -type f -name '*.plist' ! -name 'Info.plist')
+          if [ "$count" -eq 0 ]; then
+            echo "::error::the render produced no XCTest baseline plist"
+            exit 1
+          fi
+      - name: run the measured suite
+        id: gate
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: export the measurement
+        id: export
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+            echo "::warning::the performance test produced no result bundle"
+            exit 0
+          fi
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/metrics.json
+          tools/benchmark/target/debug/benchmark export \
+            --metrics artifacts/benchmark/metrics.json \
+            --manifest "$MANIFEST" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.run_id }}" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+            --out artifacts/benchmark/current.json
+      - name: classify the measurement
+        id: classify
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "retry=false" >> "$GITHUB_OUTPUT"
+          if [ ! -f artifacts/benchmark/current.json ] || [ ! -f artifacts/benchmark/baseline.json ]; then
+            echo "::notice::no current measurement or baseline to classify"
+            exit 0
+          fi
+          tools/benchmark/target/debug/benchmark classify \
+            --current artifacts/benchmark/current.json \
+            --baseline artifacts/benchmark/baseline.json \
+            --out artifacts/benchmark/classification-1.json
+          kind="$(jq -r '.kind' artifacts/benchmark/classification-1.json)"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.gate.outcome }}" = "success" ] && [ "$kind" = "variance" ]; then
+            echo "retry=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: retry the measured suite
+        id: retry-gate
+        if: steps.classify.outputs.retry == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: export the retry measurement
+        id: retry-export
+        if: always() && steps.classify.outputs.retry == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+            echo "::warning::the retry produced no result bundle"
+            exit 0
+          fi
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/metrics.json
+          tools/benchmark/target/debug/benchmark export \
+            --metrics artifacts/benchmark/metrics.json \
+            --manifest "$MANIFEST" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.run_id }}" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+            --out artifacts/benchmark/current.json
+      - name: classify the retry
+        id: retry-classify
+        if: always() && steps.classify.outputs.retry == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -f artifacts/benchmark/current.json ]; then
+            echo "kind=inconclusive" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tools/benchmark/target/debug/benchmark classify \
+            --current artifacts/benchmark/current.json \
+            --baseline artifacts/benchmark/baseline.json \
+            --out artifacts/benchmark/classification-2.json
+          echo "kind=$(jq -r '.kind' artifacts/benchmark/classification-2.json)" >> "$GITHUB_OUTPUT"
+      - name: prove the bootstrap baseline round-trip
+        id: bootstrap
+        if: always() && steps.baseline.outputs.present != 'true' && steps.gate.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          tools/benchmark/target/debug/benchmark render \
+            --record artifacts/benchmark/current.json \
+            --manifest "$MANIFEST" \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target "$TARGET" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+          rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
+          mkdir -p apps/apple/build/benchmark-bootstrap
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
+            -derivedDataPath apps/apple/build/benchmark-bootstrap \
+            -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: check the rendered baseline was used
+        id: check
+        if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
+        run: |
+          set -euo pipefail
+          bundle="$RESULT"
+          if [ "${{ steps.baseline.outputs.present }}" != "true" ]; then
+            bundle="$BOOTSTRAP_RESULT"
+          fi
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$bundle" \
+            --format json --compact > artifacts/benchmark/check-metrics.json
+          missing=0
+          count=0
+          while IFS=$'\t' read -r test metric; do
+            count=$((count + 1))
+            loaded="$(jq -r --arg test "$test" --arg metric "$metric" '
+              [ .. | objects
+                | select(.testIdentifier? != null)
+                | (.testIdentifier | sub("\\(\\)$"; "")) as $id
+                | ($test | sub("\\(\\)$"; "")) as $want
+                | select($id == $want or ($id | endswith("/" + $want)) or ($id | split(".") | last) == $want)
+                | .testRuns[]? | .metrics[]?
+                | select(.identifier? == $metric)
+                | .baselineAverage? // empty
+              ] | first // empty
+            ' artifacts/benchmark/check-metrics.json)"
+            if [ -z "$loaded" ] || [ "$loaded" = "0" ]; then
+              echo "::error::XCTest did not load a baseline for $test ($metric)"
+              missing=1
+            fi
+          done < <(jq -r '.rows[] | select(.gated) | [.test, .metric] | @tsv' artifacts/benchmark/current.json)
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "XCTest loaded baselines for $count gated rows"
+      - name: report
+        if: always()
+        run: |
+          set -uo pipefail
+          if [ ! -f artifacts/benchmark/current.json ]; then
+            echo "::warning::the benchmark produced no measurement"
+            exit 0
+          fi
+          outcome=failed
+          gate_outcome="${{ steps.gate.outcome }}"
+          classification=artifacts/benchmark/classification-1.json
+          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+            gate_outcome="${{ steps.retry-gate.outcome }}"
+            classification=artifacts/benchmark/classification-2.json
+          fi
+          if [ "$gate_outcome" = "success" ] &&
+             [ "${{ steps.check.outcome }}" = "success" ]; then
+            if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+              if [ -f "$classification" ] &&
+                 [ "$(jq -r '.kind // empty' "$classification")" = "pass" ]; then
+                outcome=passed
+              fi
+            elif [ "${{ steps.bootstrap.outcome }}" = "success" ]; then
+              outcome=passed
+            fi
+          fi
+          args=(--current artifacts/benchmark/current.json --outcome "$outcome" --markdown artifacts/benchmark/report.md)
+          if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+            args+=(--baseline artifacts/benchmark/baseline.json)
+          fi
+          if [ -f artifacts/benchmark/classification-1.json ]; then
+            args+=(--classification artifacts/benchmark/classification-1.json)
+          fi
+          if [ -f artifacts/benchmark/classification-2.json ]; then
+            args+=(--retry-classification artifacts/benchmark/classification-2.json)
+          fi
+          tools/benchmark/target/debug/benchmark report "${args[@]}"
+          cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: enforce the native gate
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f artifacts/benchmark/current.json ]; then
+            echo "::error::the performance test produced no measurement"
+            exit 1
+          fi
+          if [ "${{ steps.check.outcome }}" != "success" ]; then
+            echo "::error::the rendered baseline was not loaded"
+            exit 1
+          fi
+          if [ "${{ steps.baseline.outputs.present }}" != "true" ] &&
+             [ "${{ steps.bootstrap.outcome }}" != "success" ]; then
+            echo "::error::the bootstrap baseline round-trip failed"
+            exit 1
+          fi
+          gate_outcome="${{ steps.gate.outcome }}"
+          classification=artifacts/benchmark/classification-1.json
+          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+            gate_outcome="${{ steps.retry-gate.outcome }}"
+            classification=artifacts/benchmark/classification-2.json
+          fi
+          if [ "${{ steps.baseline.outputs.present }}" = "true" ]; then
+            if [ ! -f "$classification" ]; then
+              echo "::error::the performance comparison produced no classification"
+              exit 1
+            fi
+            kind="$(jq -r '.kind // empty' "$classification" 2>/dev/null || true)"
+            case "$kind" in
+              pass|regression|variance|inconclusive) ;;
+              *)
+                echo "::error::the performance comparison has an unexpected classification '$kind'"
+                exit 1
+                ;;
+            esac
+            # The rendered baseline is permissive, so a failed measured suite is
+            # a real test or infrastructure failure. Only these finding kinds
+            # describe the 25 percent comparison; anything else is structural.
+            structural="$(jq -r '
+              [.findings[]?.kind
+                | select(. != "mean-regression")
+                | select(. != "single-sample-outlier")
+                | select(. != "rsd")]
+              | unique | join(",")
+            ' "$classification" 2>/dev/null || true)"
+            if [ -n "$structural" ]; then
+              echo "::error::the performance comparison has a structural finding: $structural"
+              exit 1
+            fi
+            if [ "$gate_outcome" != "success" ]; then
+              echo "::error::the measured suite failed; the native gate cannot report on a failed measurement"
+              exit 1
+            fi
+            case "$kind" in
+              regression|variance)
+                echo "::warning::the native $SUITE benchmark gate failed ($kind); the gate is report-only"
+                ;;
+              pass) ;;
+              *)
+                echo "::error::the performance comparison has unexpected classification '$kind'"
+                exit 1
+                ;;
+            esac
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-${{ matrix.suite }}
+          path: artifacts/benchmark
+          if-no-files-found: ignore
+
+
+  interaction:
+    name: interaction (smoke)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: build-developer-macos
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DESTINATION: platform=macOS,arch=arm64
+      RESULT: ReadLaterInteractionPerformance.xcresult
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Checkout is only the landing dir for the producer artifact
+          # (built from the PR merge commit); nothing compiles here.
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Slim consumer (#162 merge): no xcodegen, no benchmark tool build,
+      # no caches. The producer ships the generated project in the
+      # artifact; this job only selects Xcode, unzips, asserts, and tests.
+      - uses: ./.github/actions/select-xcode272
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        run: |
+          rm -rf apps/apple/build/developer-unzip apps/apple/build/e2e/Build/Products apps/apple/ReadLater.xcodeproj
+          mkdir -p apps/apple/build/developer-unzip apps/apple/build/e2e/Build
+          ditto -x -k "apps/apple/build/developer-download/developer-macos-products.zip" "apps/apple/build/developer-unzip"
+          ditto "apps/apple/build/developer-unzip/artifact-staging/Products" "apps/apple/build/e2e/Build/Products"
+          ditto "apps/apple/build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "apps/apple/ReadLater.xcodeproj"
+      - name: assert the Developer products landed
+        run: |
+          test -d "apps/apple/build/e2e/Build/Products/Developer/ReadLater.app"
+          ls apps/apple/build/e2e/Build/Products/*.xctestrun
+      - name: run the interaction suite
+        run: |
+          set -euo pipefail
+          rm -rf "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme ReadLater-InteractionPerformance \
+            -configuration Developer \
+            -destination "$DESTINATION" \
+            -derivedDataPath apps/apple/build/e2e \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            -only-testing:ReadLaterInteractionPerformanceTests \
+            CODE_SIGNING_ALLOWED=NO
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-interaction
+          path: artifacts/benchmark
+          if-no-files-found: ignore
+
+
+  record:
+    name: record (${{ matrix.suite }})
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    environment:
+      # The only place that can write the XCTest baseline prefix.
+      name: benchmark-write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: stage
+            scheme: ReadLater-Performance
+            manifest: benchmarks/native/stage-rows.json
+            result: ReadLaterPerformance.xcresult
+          - suite: launch
+            scheme: ReadLater-LaunchPerformance
+            manifest: benchmarks/native/launch-rows.json
+            result: ReadLaterLaunchPerformance.xcresult
+    env:
+      HEAD_SHA: ${{ github.sha }}
+      SUITE: ${{ matrix.suite }}
+      SCHEME: ${{ matrix.scheme }}
+      MANIFEST: ${{ matrix.manifest }}
+      RESULT: ${{ matrix.result }}
+      DESTINATION: platform=macOS,arch=arm64
+    steps:
+      - uses: actions/checkout@v7
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          version="$(xcodebuild -version)"
+          grep -qx 'Xcode 27.2' <<< "$version"
+          grep -qx 'Build version 27B52' <<< "$version"
+      - uses: ./.github/actions/benchmark-setup
+        id: setup
+      - name: run the measurement
+        run: |
+          set -euo pipefail
+          echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
+          rm -rf apps/apple/build/benchmark artifacts/benchmark
+          mkdir -p apps/apple/build artifacts/benchmark
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration Release \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: export the measurement
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results metrics \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/metrics.json
+          tools/benchmark/target/debug/benchmark export \
+            --metrics artifacts/benchmark/metrics.json \
+            --manifest "$MANIFEST" \
+            --runner-image "xcode-27-${ImageVersion:-unknown}" \
+            --xcode "${{ steps.setup.outputs.xcode }}" \
+            --runner-os "${ImageOS:-macos}" \
+            --architecture "$(uname -m)" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.run_id }}" \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+            --out artifacts/benchmark/record.json
+      - name: report the recorded measurement
+        run: |
+          set -euo pipefail
+          tools/benchmark/target/debug/benchmark report \
+            --current artifacts/benchmark/record.json \
+            --outcome measured \
+            --markdown artifacts/benchmark/report.md
+          cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo
+            echo "### record ($SUITE)"
+            echo
+            echo "| Phase | Seconds |"
+            echo "|-------|--------:|"
+            echo "| measured suite | $(($(date +%s) - MEASURE_START)) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: publish the record
+        id: publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          key="$(jq -r '.key // empty' artifacts/benchmark/record.json)"
+          if [ -z "$key" ]; then
+            echo "::error::the record has no key"
+            exit 1
+          fi
+          key="$PREFIX/$SUITE/$key"
+          code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
+          case "$code" in
+            200)
+              # A rerun of one workflow run reuses that run's immutable record.
+              curl -fsSL "$PUBLIC/$key" -o artifacts/benchmark/record.json
+              if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$SUITE/"}" ]; then
+                echo "::error::$key holds a different record key"
+                exit 1
+              fi
+              echo "record already present at $key"
+              ;;
+            404)
+              npx --yes wrangler@4 r2 object put "$BUCKET/$key" \
+                --file artifacts/benchmark/record.json \
+                --content-type application/json \
+                --cache-control "public, max-age=31536000, immutable" \
+                --remote
+              ;;
+            *)
+              echo "::error::cannot check $key: HTTP $code"
+              exit 1
+              ;;
+          esac
+      - name: publish the history
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          history=artifacts/benchmark/history.json
+          next=artifacts/benchmark/history.next.json
+          rm -f "$history" "$next"
+          code="$(curl -sSL -o "$history" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+          history_args=(--record artifacts/benchmark/record.json --out "$next")
+          case "$code" in
+            200)
+              history_args+=(--history "$history")
+              ;;
+            404)
+              rm -f "$history"
+              ;;
+            *)
+              echo "::error::cannot read the history: HTTP $code"
+              exit 1
+              ;;
+          esac
+          latest=artifacts/benchmark/latest.json
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          case "$latest_code" in
+            200) history_args+=(--latest "$latest") ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the pointer: HTTP $latest_code"
+              exit 1
+              ;;
+          esac
+          tools/benchmark/target/debug/benchmark history "${history_args[@]}"
+          mv "$next" "$history"
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/history.json" \
+            --file "$history" \
+            --content-type application/json \
+            --cache-control "public, max-age=60" \
+            --remote
+      - name: publish the pointer last
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          latest=artifacts/benchmark/latest.json
+          code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          if [ "$code" = "200" ]; then
+            prev="$(jq -r '.recorded_at // empty' "$latest")"
+            next="$(jq -r '.recorded_at // empty' artifacts/benchmark/record.json)"
+            if [[ -n "$prev" && ( "$next" < "$prev" || "$next" == "$prev" ) ]]; then
+              echo "::notice::pointer is already at or past $next; skipping"
+              exit 0
+            fi
+          elif [ "$code" != "404" ]; then
+            echo "::error::cannot read the pointer: HTTP $code"
+            exit 1
+          fi
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/latest.json" \
+            --file artifacts/benchmark/record.json \
+            --content-type application/json \
+            --cache-control "public, max-age=60" \
+            --remote
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-record-${{ matrix.suite }}
+          path: artifacts/benchmark
+          if-no-files-found: ignore
+
   release-guard:
     name: release-guard
     runs-on: xcode-27
@@ -588,13 +1459,11 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Developer.xcconfig for xcodegen
+      - name: stub Device.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          # The team id lives in a gitignored file. CI never signs a device
-          # build, so the example placeholder satisfies the generator.
-          if [ ! -f Config/Developer.xcconfig ]; then
-            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          if [ ! -f Config/Device.xcconfig ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
