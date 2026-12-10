@@ -51,7 +51,7 @@ enum DebugBenchmark {
         }
     }
 
-    private static func finishLaunch(telemetry: TelemetryHub, reason: String?) async {
+    private static func finishLaunch(_ telemetry: TelemetryHub, reason: String?) async {
         if let reason {
             telemetry.record(TelemetryName.benchmarkFailed, fields: ["reason": reason])
         }
