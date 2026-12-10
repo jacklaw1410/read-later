@@ -253,16 +253,22 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-      - name: stage the products for upload
+      # ditto, not a plain zip: it preserves permissions, symlinks and
+      # extended attributes, which artifact extraction alone loses on
+      # macOS (the test runner then fails to launch). The consumer
+      # unzips with ditto for the same reason.
+      - name: zip the products for upload
         working-directory: apps/apple
         run: |
           du -sh build/e2e/Build/Products/*
           du -sh build/e2e/Build/Products
+          ditto -c -k --keepParent "build/e2e/Build/Products" "developer-macos-products.zip"
+          du -sh developer-macos-products.zip
       - name: upload the Developer products
         uses: actions/upload-artifact@v7
         with:
           name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/e2e/Build/Products
+          path: apps/apple/developer-macos-products.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -337,16 +343,18 @@ jobs:
             MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-      - name: stage the products for upload
+      - name: zip the products for upload
         working-directory: apps/apple
         run: |
           du -sh build/e2e/Build/Products/*
           du -sh build/e2e/Build/Products
+          ditto -c -k --keepParent "build/e2e/Build/Products" "developer-ios-simulator-products.zip"
+          du -sh developer-ios-simulator-products.zip
       - name: upload the Developer products
         uses: actions/upload-artifact@v7
         with:
           name: developer-ios-simulator-${{ github.run_id }}
-          path: apps/apple/build/e2e/Build/Products
+          path: apps/apple/developer-ios-simulator-products.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -401,7 +409,13 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/e2e/Build/Products
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/e2e/Build/Products
+          mkdir -p build/e2e/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/e2e/Build"
       - name: assert the deployment target
         working-directory: apps/apple
         run: |
@@ -558,7 +572,13 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: developer-ios-simulator-${{ github.run_id }}
-          path: apps/apple/build/e2e/Build/Products
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/e2e/Build/Products
+          mkdir -p build/e2e/Build
+          ditto -x -k "build/developer-download/developer-ios-simulator-products.zip" "build/e2e/Build"
       - name: preboot iPhone 17 simulator
         timeout-minutes: 5
         working-directory: apps/apple

@@ -599,15 +599,21 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-      - name: stage the products for upload
+      # ditto, not a plain zip: it preserves permissions, symlinks and
+      # extended attributes, which artifact extraction alone loses on
+      # macOS (the test runner then fails to launch). The consumer
+      # unzips with ditto for the same reason.
+      - name: zip the products for upload
         run: |
           du -sh apps/apple/build/benchmark/Build/Products/*
           du -sh apps/apple/build/benchmark/Build/Products
+          ditto -c -k --keepParent "apps/apple/build/benchmark/Build/Products" "developer-macos-products.zip"
+          du -sh developer-macos-products.zip
       - name: upload the Developer products
         uses: actions/upload-artifact@v7
         with:
           name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/benchmark/Build/Products
+          path: developer-macos-products.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -638,7 +644,12 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/benchmark/Build/Products
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        run: |
+          rm -rf apps/apple/build/benchmark/Build/Products
+          mkdir -p apps/apple/build/benchmark/Build
+          ditto -x -k "apps/apple/build/developer-download/developer-macos-products.zip" "apps/apple/build/benchmark/Build"
       - name: run the interaction suite
         run: |
           set -euo pipefail
