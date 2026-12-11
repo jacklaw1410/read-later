@@ -69,6 +69,9 @@ jobs:
             fi
           done
 
+          # The cache list can lag deletes; give it a moment before the
+          # total is measured, so a stale listing cannot fail the run.
+          sleep 10
           gh cache list --repo "$GITHUB_REPOSITORY" --limit 1000 \
             --json sizeInBytes > "$caches"
           total_after="$(jq '[.[].sizeInBytes] | add // 0' "$caches")"
