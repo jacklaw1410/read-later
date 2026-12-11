@@ -99,6 +99,68 @@ The smoke proves the fixture plan, scripted voice, warm-up and measured counts,
 telemetry directory, and store directory on the preserved regime. It gates no
 metric. Stage and launch stay on Production Release.
 
+#### Frame counters and `XCTHitchMetric` (#126)
+
+Resolution: the hard tap frames-over-budget gate is removed from the
+enforced path, and the tap and scrub frame counters are diagnostics, not
+gates. The speed and playback counters carry the same diagnostic treatment
+in the legacy judge; this resolution is scoped to tap and scrub. The legacy
+judge already judged the counters reference-only (a row can warn, never
+fail, and never change the exit code); the `tools/telemetrybench` README
+still described the tap counter as gating at
+`max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
+to match the enforced behavior.
+
+The counters are **not surfaced in the native PR report**. The `over / n`
+rendering exists only in the retired legacy judge
+(`benchmark-telemetry.yml`, dispatch-only, `macos-15`); the native
+`xcode-27` interaction run publishes no counter anywhere (the interaction
+test deletes its telemetry directory, and the report carries no frame
+rows). Surfacing the counts from the pinned runner is follow-up work in
+#174, so #126 stays open until that lands.
+
+The recorded rationale for not gating them is in the judge itself: the
+counter-row comment in `tools/telemetrybench/src/compare.rs` states that
+the window count is too small and the run-to-run spread too wide for a
+relative limit to decide a pass. The #81 spike evidence on `macos-15` is
+consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
+16.7–27.1 ms across five launches). That spread has not been re-measured on
+the `xcode-27` runner, which is part of what #174 must establish before any
+limit is considered.
+
+`XCTHitchMetric` is **not yet evaluated** on the pinned runner — no
+conclusion about its availability is drawn here. Apple documents
+`XCTHitchMetric` for macOS 26.0 and later, initialized with an
+`XCUIApplication` (the deprecated `XCTHitchMetricBeta` was the earlier,
+narrower form), and those preconditions are already met on every PR: the
+pinned runner is macOS 27 with Xcode 27.2, and the interaction suite
+launches an `XCUIApplication`. What is missing is a probe: the suite
+passes no `XCTMetric` to a `measure` block and exports no hitch metric, so
+nothing yet shows whether the metric emits on this runner or responds to a
+deliberate hitch. Running that probe, and recording the result, is #174.
+Until it runs, no frame gate and no substitute gate is applied on the
+pinned runner; only a failed or absent probe would justify an
+"unavailable" conclusion.
+
+The pinned runner for this resolution. The R2 stage `latest.json` record
+written 2026-12-10 carries this `runner` block verbatim:
+`{"image": "xcode-27-20261123.0387.2", "xcode": "Xcode 27.2", "os": "macos27", "architecture": "arm64"}`.
+Per-field provenance:
+
+| Field | Value | Source |
+|---|---|---|
+| Runner label | `xcode-27` | `runs-on:` in `.github/workflows/apple.yml` |
+| Runner image | `20261123.0387.2` | Record `runner.image` (suffix after `xcode-27-`); workflow `ImageVersion`; the `PREFIX` key |
+| Runner OS | `macos27` | Record `runner.os` (exported from `ImageOS`); the interaction job also records `sw_vers -productVersion` |
+| Xcode | 27.2, build 27B52 | Record `runner.xcode` for "27.2"; the workflow asserts both `Xcode 27.2` and `Build version 27B52` from `xcodebuild -version` |
+| Architecture | `arm64` | Record `runner.architecture` (exported from `uname -m`) |
+| Destination | `platform=macOS,arch=arm64` | `DESTINATION` env in `apple.yml` |
+
+The image rotates, so each run's own record `runner` block (image, OS,
+Xcode, architecture) is the authority for that run; the interaction job also
+writes the label, image, OS and toolchain into its step summary. A runner
+image change re-measures and re-baselines like any other regime change.
+
 ## Manifests
 
 The test identity, arm and fixture mapping lives in a reviewed manifest, not in

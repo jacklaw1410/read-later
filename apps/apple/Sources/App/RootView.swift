@@ -274,6 +274,7 @@ struct ReaderScreen: View {
                 session.userScrolled()
             },
             onWashVisibilityChanged: { washVisible = $0 },
+            onDismissOverlay: { session.lookup.dismissOverlay() },
             player: {
                 VStack(spacing: 0) {
                     HoldResumeControl(
