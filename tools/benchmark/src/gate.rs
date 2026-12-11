@@ -312,6 +312,7 @@ mod tests {
             key: None,
             threshold: Some(threshold()),
             baseline_records: None,
+            median_baseline: None,
         }
     }
 

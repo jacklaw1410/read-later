@@ -243,9 +243,18 @@ cannot fail the run. That includes every per-article stage row, `record`,
 and every p95 row. `read` has no row: it proves the probe drives the shipped
 path.
 
-The tap frames-over-budget counter is reference until the baseline carries one;
-then it gates at `max(baseline.over * 1.5, baseline.over + 3)`. The scrub
-counter stays reference. Markdown shows both as `over / n`.
+Both frames-over-budget counters are diagnostics, not gates (#126); the
+speed and playback counters share the same treatment. The tap counter's
+hard frames-over-budget gate is removed from the enforced path: its row
+never fails a run, whatever the baseline carries. When a baseline has the
+counter, the row still prints a reference line of
+`max(baseline.over * 1.5, baseline.over + 3)` and warns past it or past a 10%
+movement, but the status is at most `warn` and the exit code is unchanged. No
+substitute gate replaces it. The recorded rationale in `compare.rs` is that
+the window count is too small and the run-to-run spread too wide for a
+relative limit to decide a pass. This judge renders both counters as
+`over / n` in the retired manual telemetry workflow only; the native
+pinned-runner report surfaces no counters yet (follow-up #174).
 
 Comparison has three tiers:
 
