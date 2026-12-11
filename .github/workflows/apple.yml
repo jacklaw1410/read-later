@@ -1739,8 +1739,9 @@ jobs:
         run: |
           # Throwaway proof only: nothing is injected into any product or
           # shipped binary. A compiled fixture carrying every token, and
-          # copies of the macOS binary with one token appended each, must
-          # all be rejected by the same strings/grep check the guard runs.
+          # copies of the macOS binary with one token written over an
+          # existing string each, must all be rejected by the same
+          # strings/grep check the guard runs.
           INJECT_DIR="$RUNNER_TEMP/release-guard-injection"
           rm -rf "$INJECT_DIR"
           mkdir -p "$INJECT_DIR"
@@ -1761,8 +1762,12 @@ jobs:
           MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
           while IFS= read -r token; do
             [ -n "$token" ] || continue
-            cp "$MAC_BIN" "$INJECT_DIR/ReadLater.injected"
-            printf '\n%s\n' "$token" >> "$INJECT_DIR/ReadLater.injected"
+            # Write the token over an existing string inside a copy.
+            # Appending past the last Mach-O segment does not work: Apple
+            # strings stops at the segment bounds, so an appended token is
+            # invisible to the very check being proven. The copy is never
+            # executed, so overwriting neighbouring bytes is harmless.
+            python3 -c 'import sys; src, dst, token = sys.argv[1], sys.argv[2], sys.argv[3].encode(); data = bytearray(open(src, "rb").read()); at = data.find(b"store.sqlite"); assert at >= 0, "needle string not found"; data[at:at + len(token)] = token; open(dst, "wb").write(data)' "$MAC_BIN" "$INJECT_DIR/ReadLater.injected" "$token"
             if strings -a "$INJECT_DIR/ReadLater.injected" | grep -F -e "$token" >/dev/null; then
               echo "injected copy of the macOS binary: token detected: $token"
               detections=$((detections + 1))
@@ -1905,16 +1910,13 @@ jobs:
             launch "--debug.$key=$value" "--debug.$key=$value"
             assert_inert "--debug.$key=$value"
             if [ "$key" = "seedTextB64" ] || [ "$key" = "article" ]; then
-              store_files=""
-              [ -f "$STORE_DB" ] && store_files="$STORE_DB"
-              [ -f "$STORE_DB-wal" ] && store_files="$store_files $STORE_DB-wal"
-              if [ -n "$store_files" ]; then
-                # Word-splitting of $store_files is intended: at most two paths.
-                if grep -a -F -e "inert seed text" -e "Reader Presentation Fixture" $store_files >/dev/null 2>&1; then
+              for db in "$STORE_DB" "$STORE_DB-wal"; do
+                [ -f "$db" ] || continue
+                if grep -a -F -e "inert seed text" -e "Reader Presentation Fixture" "$db" >/dev/null 2>&1; then
                   echo "::error::$key seeded debug content into the Production store"
                   exit 1
                 fi
-              fi
+              done
             fi
             quit_app
           done
