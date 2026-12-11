@@ -258,7 +258,7 @@ jobs:
           timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (macos)"
@@ -337,7 +337,7 @@ jobs:
           timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (macos)"
@@ -432,7 +432,7 @@ jobs:
           timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (ios simulator)"
@@ -1083,7 +1083,7 @@ jobs:
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
             rc=${PIPESTATUS[0]}
             set -e
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo
@@ -1198,7 +1198,7 @@ jobs:
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
             rc=${PIPESTATUS[0]}
             set -e
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo
@@ -1286,7 +1286,7 @@ jobs:
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
           rc=${PIPESTATUS[0]}
           set -e
-          timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
           [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
           {
             echo
@@ -1549,7 +1549,7 @@ jobs:
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
             rc=${PIPESTATUS[0]}
             set -e
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo
@@ -1781,7 +1781,7 @@ jobs:
           timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
-            timing="$(awk '/[Bb]uild timing summary/{found=1} found' "$timing_file" 2>/dev/null || true)"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST )?BUILD (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             [ -n "$timing" ] || timing="$(tail -n 30 "$timing_file" 2>/dev/null || true)"
             {
               echo "### release-guard"
