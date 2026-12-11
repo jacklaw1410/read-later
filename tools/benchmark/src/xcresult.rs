@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 /// One metric selected from the result bundle. `identifier` is the value Xcode
@@ -13,7 +15,16 @@ pub struct Measurement {
 ///
 /// `metric` matches the exact metric identifier, a display name such as
 /// `launch`, or the last dotted component of a signpost metric identifier.
-pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Measurement, String> {
+/// Failed tests named by an xcresult summary (`get test-results summary`).
+/// The metrics document carries no pass/fail field, so a failed run's
+/// samples are indistinguishable there (#173 N3): the summary is the only
+/// place a failure is recorded, and the exporter must not ingest it.
+pub fn measurements_excluding(
+    json: &Value,
+    test_filter: &str,
+    metric: &str,
+    failed_tests: &BTreeSet<String>,
+) -> Result<Measurement, String> {
     let tests = json
         .as_array()
         .or_else(|| json.get("tests").and_then(Value::as_array))
@@ -22,9 +33,16 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Mea
     let matching: Vec<&Value> = tests
         .iter()
         .filter(|test| {
-            test.get("testIdentifier")
-                .and_then(Value::as_str)
-                .is_some_and(|identifier| test_matches(identifier, test_filter))
+            !failure_marker(test)
+                && test
+                    .get("testIdentifier")
+                    .and_then(Value::as_str)
+                    .is_some_and(|identifier| {
+                        test_matches(identifier, test_filter)
+                            && !failed_tests
+                                .iter()
+                                .any(|failed| test_matches(identifier, failed))
+                    })
         })
         .collect();
 
@@ -51,6 +69,9 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Mea
             .and_then(Value::as_array)
             .ok_or_else(|| "the matched test has no testRuns".to_string())?;
         for run in runs {
+            if failure_marker(run) {
+                continue;
+            }
             let Some(metrics) = run.get("metrics").and_then(Value::as_array) else {
                 continue;
             };
@@ -110,6 +131,58 @@ pub fn measurements(json: &Value, test_filter: &str, metric: &str) -> Result<Mea
     })
 }
 
+/// A result/status field naming a failure, when a document carries one.
+/// The metrics format sampled in CI carries none; this guards formats that
+/// do, and the summary path carries the load where they do not.
+fn failure_marker(value: &Value) -> bool {
+    if value.get("failed").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    ["result", "status", "state", "outcome", "testRunResult"]
+        .iter()
+        .filter_map(|key| value.get(*key).and_then(Value::as_str))
+        .any(|text| text.to_ascii_lowercase().contains("fail"))
+}
+
+/// Test identifiers a summary reports as failed: the top-level `failures`
+/// list, plus any nested failure record naming its test.
+pub fn failed_tests(summary: &Value) -> BTreeSet<String> {
+    let mut failed = BTreeSet::new();
+    if let Some(failures) = summary.get("failures").and_then(Value::as_array) {
+        for failure in failures {
+            if let Some(identifier) = failure.get("testIdentifier").and_then(Value::as_str) {
+                failed.insert(identifier.to_string());
+            }
+        }
+    }
+    collect_failures(summary, &mut failed);
+    failed
+}
+
+fn collect_failures(value: &Value, failed: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            let is_failure = map.contains_key("failureText")
+                || map.contains_key("failureMessage")
+                || map.contains_key("failure");
+            if is_failure
+                && let Some(identifier) = map.get("testIdentifier").and_then(Value::as_str)
+            {
+                failed.insert(identifier.to_string());
+            }
+            for child in map.values() {
+                collect_failures(child, failed);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_failures(item, failed);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn metric_matches(metric: &Value, selector: &str) -> bool {
     let identifier = metric.get("identifier").and_then(Value::as_str);
     if identifier == Some(selector) {
@@ -135,7 +208,16 @@ fn test_matches(identifier: &str, filter: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::measurements;
+    use super::measurements_excluding;
+    use std::collections::BTreeSet;
+
+    fn measurements(
+        json: &serde_json::Value,
+        test: &str,
+        metric: &str,
+    ) -> Result<super::Measurement, String> {
+        measurements_excluding(json, test, metric, &BTreeSet::new())
+    }
     use serde_json::json;
 
     #[test]
@@ -186,6 +268,59 @@ mod tests {
         .unwrap();
         assert_eq!(measurement.identifier, "com.apple.dt.XCTMetric_OSSignpost");
         assert_eq!(measurement.values, vec![0.5]);
+    }
+
+    #[test]
+    fn a_failed_test_named_by_the_summary_is_not_ingested() {
+        use super::{failed_tests, measurements_excluding};
+        let metrics = json!([{
+            "testIdentifier": "JourneyPerformanceTests/testJourney027Hn()",
+            "testRuns": [{"metrics": [{
+                "identifier": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+                "measurements": [0.02, 0.03]
+            }]}]
+        }]);
+        let summary = json!({
+            "result": "Failed",
+            "failures": [{
+                "testIdentifier": "JourneyPerformanceTests/testJourney027Hn()",
+                "failureText": "journey failed: extract produced no blocks"
+            }]
+        });
+        let failed = failed_tests(&summary);
+        assert_eq!(failed.len(), 1);
+        let error = measurements_excluding(
+            &metrics,
+            "JourneyPerformanceTests/testJourney027Hn()",
+            "com.apple.dt.XCTMetric_Clock.time.monotonic",
+            &failed,
+        )
+        .unwrap_err();
+        assert!(error.contains("no test matched"), "{error}");
+    }
+
+    #[test]
+    fn a_run_marked_failed_is_skipped() {
+        let json = json!([{
+            "testIdentifier": "StagePerformanceTests/testAggregateExtract()",
+            "testRuns": [
+                {"result": "Failed", "metrics": [{
+                    "identifier": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+                    "measurements": [9.9]
+                }]},
+                {"metrics": [{
+                    "identifier": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+                    "measurements": [0.04]
+                }]}
+            ]
+        }]);
+        let measurement = measurements(
+            &json,
+            "StagePerformanceTests/testAggregateExtract",
+            "com.apple.dt.XCTMetric_Clock.time.monotonic",
+        )
+        .unwrap();
+        assert_eq!(measurement.values, vec![0.04]);
     }
 
     #[test]

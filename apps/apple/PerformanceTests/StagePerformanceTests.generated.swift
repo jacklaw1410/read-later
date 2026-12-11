@@ -147,3 +147,18 @@ final class StagePerformanceTests: StagePerformanceHarness {
         try measure(.read, fixture: "005-great-work")
     }
 }
+
+final class JourneyPerformanceTests: JourneyPerformanceHarness {
+    func testJourney027Hn() throws {
+        try measureJourney(fixture: "027-hn")
+    }
+    func testJourney095Sciencedaily() throws {
+        try measureJourney(fixture: "095-sciencedaily")
+    }
+    func testJourney004Averages() throws {
+        try measureJourney(fixture: "004-averages")
+    }
+    func testJourney005GreatWork() throws {
+        try measureJourney(fixture: "005-great-work")
+    }
+}

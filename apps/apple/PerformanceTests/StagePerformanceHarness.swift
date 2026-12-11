@@ -21,10 +21,12 @@ class StagePerformanceHarness: XCTestCase {
     /// standard deviation without changing the operation being measured.
     private static let corpus = ["027-hn", "095-sciencedaily", "004-averages", "005-great-work"]
     /// Uniform measured iterations for every journey test, after one untimed
-    /// warmup journey. The journey total stays derived downstream as
-    /// extract + plan + sha256 + save + seed.
+    /// warmup journey. The journey total is measured with a clock metric over
+    /// the whole block; segments stay reference rows (#153/#173).
     private static let journeyIterations = 50
-    private static let journeySegments = ["extract", "plan", "sha256", "save", "seed"]
+    private static let journeySegments = [
+        "extract", "plan", "invariant", "save", "record", "read", "library",
+    ]
     private static let signposter = OSSignposter(subsystem: "app.readlater", category: "ttfw")
 
     enum Arm: String {
@@ -125,10 +127,11 @@ class StagePerformanceHarness: XCTestCase {
         }
     }
 
-    /// One measured journey per fixture: extract, plan, sha256, save and seed
-    /// in sequence on one fixture. Each segment emits one
-    /// matched signpost interval per iteration, measured as its own
-    /// `XCTOSSignpostMetric` under the launch signpost subsystem and category.
+    /// One measured journey per fixture: extract, plan, invariant, save,
+    /// record, read and library in sequence on one fixture (#153). Each
+    /// segment emits one matched signpost interval per iteration, measured as
+    /// its own `XCTOSSignpostMetric` under the launch signpost subsystem and
+    /// category, and the whole block is measured with a clock metric.
     func measureJourney(fixture label: String) throws {
         let fixtures = try makeFixtures()
         defer {
@@ -151,13 +154,14 @@ class StagePerformanceHarness: XCTestCase {
             return
         }
 
-        let metrics: [XCTMetric] = Self.journeySegments.map { segment in
+        var metrics: [XCTMetric] = [XCTClockMetric()]
+        metrics.append(contentsOf: Self.journeySegments.map { segment in
             XCTOSSignpostMetric(
                 subsystem: "app.readlater",
                 category: "ttfw",
                 name: segment
             )
-        }
+        })
         let options = XCTMeasureOptions()
         options.iterationCount = Self.journeyIterations
         measure(metrics: metrics, options: options) {
@@ -169,9 +173,15 @@ class StagePerformanceHarness: XCTestCase {
         }
     }
 
-    /// Runs the entry segments once, each inside one matched signpost
-    /// interval. The interval ends before any failed segment is reported, so
-    /// a throwing segment still leaves a matched begin/end pair per iteration.
+    /// Runs the full #153 sequence once, each segment inside one matched
+    /// signpost interval. The interval ends before any failed segment is
+    /// reported, so a throwing segment still leaves a matched begin/end pair
+    /// per iteration. A failed extract does not stop the iteration (#173 N1):
+    /// the remaining segments run on the fixture inputs prepared ahead of
+    /// measurement, every segment emits its interval, and the failure is
+    /// reported at the end. The page SHA-256 folds into plan, as production
+    /// ingest computes it for `sourceSHA256`; it is no longer its own noisy
+    /// sub-millisecond segment (#173 N4).
     private static func journey(fixture: Fixture) -> [String] {
         var failures: [String] = []
 
@@ -182,26 +192,36 @@ class StagePerformanceHarness: XCTestCase {
             httpStatus: 200
         )
         signposter.endInterval("extract", extractState)
-        guard let blocks = extracted?.blocks, !blocks.isEmpty else {
-            return ["extract produced no blocks"]
+        let blocks: [Block]
+        if let extractedBlocks = extracted?.blocks, !extractedBlocks.isEmpty {
+            blocks = extractedBlocks
+        } else {
+            failures.append("extract produced no blocks")
+            blocks = fixture.blocks
         }
 
         let planState = signposter.beginInterval("plan", id: signposter.makeSignpostID())
-        let sentences = SpokenPlanBuilder.build(
+        let sourceSHA256 = SHA256.hash(data: Data(fixture.html.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let plan = SpokenPlanBuilder.build(
             blocks: blocks,
             source: "benchmark",
-            sourceSHA256: ""
-        ).sentenceCount
+            sourceSHA256: sourceSHA256
+        )
         signposter.endInterval("plan", planState)
-        if sentences <= 0 {
+        if plan.sentenceCount <= 0 {
             failures.append("plan produced no sentences")
         }
 
-        let shaState = signposter.beginInterval("sha256", id: signposter.makeSignpostID())
-        let digestCount = Data(SHA256.hash(data: Data(fixture.html.utf8))).count
-        signposter.endInterval("sha256", shaState)
-        if digestCount != 32 {
-            failures.append("sha256 produced \(digestCount) bytes")
+        let invariantState = signposter.beginInterval(
+            "invariant",
+            id: signposter.makeSignpostID()
+        )
+        let violations = SpokenPlanInvariant.violations(in: plan.blocks).count
+        signposter.endInterval("invariant", invariantState)
+        if violations > 0 {
+            failures.append("invariant produced \(violations) violations")
         }
 
         let saveState = signposter.beginInterval("save", id: signposter.makeSignpostID())
@@ -211,14 +231,32 @@ class StagePerformanceHarness: XCTestCase {
             failures.append("save failed")
         }
 
-        let seedState = signposter.beginInterval("seed", id: signposter.makeSignpostID())
-        let words = ReaderSeed(
-            document: fixture.document,
-            savedWordIndex: nil
-        ).spoken.totalWords
-        signposter.endInterval("seed", seedState)
-        if words <= 0 {
-            failures.append("seed produced no words")
+        let recordState = signposter.beginInterval("record", id: signposter.makeSignpostID())
+        fixture.telemetry.record("stage.record", fields: ["arm": "record"])
+        signposter.endInterval("record", recordState)
+
+        let readState = signposter.beginInterval("read", id: signposter.makeSignpostID())
+        let readBlocks = ingress(fixture.page, telemetry: fixture.telemetry)?
+            .plan.blocks.count ?? -1
+        signposter.endInterval("read", readState)
+        if readBlocks <= 0 {
+            failures.append("read produced no document")
+        }
+
+        let libraryState = signposter.beginInterval("library", id: signposter.makeSignpostID())
+        let libraryWords: Int
+        if let stored = try? fixture.store.document(id: fixture.document.id),
+           (try? fixture.store.save(document: stored)) != nil {
+            libraryWords = ReaderSeed(
+                document: stored,
+                savedWordIndex: nil
+            ).spoken.totalWords
+        } else {
+            libraryWords = -1
+        }
+        signposter.endInterval("library", libraryState)
+        if libraryWords <= 0 {
+            failures.append("library produced no words")
         }
 
         return failures
@@ -331,3 +369,7 @@ class StagePerformanceHarness: XCTestCase {
         }
     }
 }
+
+/// Base for the generated journey tests, derived by the benchmark generator
+/// from the class name the same way `StagePerformanceHarness` is.
+class JourneyPerformanceHarness: StagePerformanceHarness {}

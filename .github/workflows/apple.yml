@@ -934,10 +934,26 @@ jobs:
             tools/benchmark/target/debug/benchmark aggregate \
               --records "$baselines" \
               --out artifacts/benchmark/baseline.json
-            present=true
-            echo "::notice::comparing against $valid main record(s)"
-            if [ "$valid" -lt 3 ]; then
-              echo "::warning::using $valid main record(s) for the median; expected 3"
+            # A manifest that gains gated rows (the journey totals, #173)
+            # has no baseline for them yet: rendering the partial record
+            # would hard-fail, so fall through to the bootstrap rerun,
+            # which renders from the current measurement instead.
+            missing_gated="$(jq -n \
+              --slurpfile baseline artifacts/benchmark/baseline.json \
+              --slurpfile manifest "$MANIFEST" '
+              [ $manifest[0].rows[] | select(.gated) | . as $row
+                | select([ $baseline[0].rows[] | select(.gated) | {test, arm, fixture} ]
+                    | index({test: $row.test, arm: $row.arm, fixture: $row.fixture}) | not)
+              ] | length')"
+            if [ "$missing_gated" != "0" ]; then
+              echo "::notice::baseline lacks $missing_gated gated row(s) from $MANIFEST; bootstrapping a new baseline"
+              rm -f artifacts/benchmark/baseline.json
+            else
+              present=true
+              echo "::notice::comparing against $valid main record(s)"
+              if [ "$valid" -lt 3 ]; then
+                echo "::warning::using $valid main record(s) for the median; expected 3"
+              fi
             fi
           fi
           echo "present=$present" >> "$GITHUB_OUTPUT"
@@ -1043,9 +1059,13 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
+          xcrun xcresulttool get test-results summary \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/summary.json
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
+            --summary artifacts/benchmark/summary.json \
             --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
@@ -1122,9 +1142,13 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
+          xcrun xcresulttool get test-results summary \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/summary.json
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
+            --summary artifacts/benchmark/summary.json \
             --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
@@ -1431,9 +1455,13 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
+          xcrun xcresulttool get test-results summary \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/summary.json
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
+            --summary artifacts/benchmark/summary.json \
             --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \

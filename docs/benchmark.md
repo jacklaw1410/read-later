@@ -424,6 +424,19 @@ geometric mean of the gated row medians, which keeps the command usable on
 the stage and launch suites. Each run contributes one aggregate value, made
 from its fixture medians, not from raw samples.
 
+The stage manifest carries those journey rows since #173: one gated
+clock-measured `total` row per fixture (`JourneyPerformanceTests`, arm
+`total`), plus one reference signpost row per #153 segment (extract, plan,
+invariant, save, record, read, library). The exporter maps both into the
+record, and the report lists the four totals as gated rows and every
+segment as a journey reference row; the derived total remains only for
+pre-journey records. Adding the rows flipped the stage manifest statistic
+from `median-of-means` to `median`, which deliberately changes the stage
+`regime_version`: pre-journey stage records never pool into the new window.
+The launch manifest is unchanged and keeps its regime. The export step
+also reads the xcresult summary and excludes tests it reports as failed,
+so a failed journey run's samples never enter a record (#173 N3).
+
 Verdicts:
 
 - **inconclusive** — fewer than 10 regime-matching runs in the window, or no
