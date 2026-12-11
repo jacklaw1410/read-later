@@ -28,8 +28,6 @@ import ReadLaterUI
 ///     --debug.telemetryDir=/tmp/telemetry
 ///     --debug.storeDir=/tmp/store
 ///     --debug.snapshot=/tmp/snapshots
-///     --debug.interactions=23
-///     --debug.warmups=3
 ///     --debug.benchmarkExit=firstFrame
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
@@ -87,12 +85,10 @@ struct LaunchOptions: Equatable, Sendable {
     /// playback. Nil = off. Exists for CLI SwiftUI traces, which interpose
     /// only at launch and cannot host a test runner's taps (M7).
     private(set) var autoPlayAfterMs: Int?
-    /// Number of scripted reader-interaction iterations to run after the
-    /// reader opens, warmups included. Nil = off. Debug and Developer driver.
-    private(set) var interactionIterations: Int?
-    /// Warmup iterations at the start of a scripted interaction run. Defaults
-    /// to 3; only read when `interactionIterations` is set.
-    private(set) var warmupIterations = 3
+    // Interaction measurement is driven and counted by the XCUITest
+    // harness (`InteractionPerformanceTests`), not by launch flags: the
+    // counts ride in the runner environment and warm-ups run before
+    // `manualStart`. There is no `--debug.interactions` anymore.
     /// Telemetry output directory for benchmark runs. Nil = the stock
     /// Application Support directory. Debug and Developer only.
     private(set) var telemetryDirectory: String?
@@ -210,22 +206,6 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
-        if let raw = values["interactions"] {
-            if let count = Int(raw), (4 ... 10_000).contains(count) {
-                interactionIterations = count
-            } else {
-                warnings.append("ignored interactions=\(raw): expected count 4...10000")
-            }
-        }
-
-        if let raw = values["warmups"] {
-            if let count = Int(raw), (0 ... 1_000).contains(count) {
-                warmupIterations = count
-            } else {
-                warnings.append("ignored warmups=\(raw): expected count 0...1000")
-            }
-        }
-
         if let raw = values["telemetryDir"] {
             if raw.isEmpty {
                 warnings.append("ignored telemetryDir: the value is empty")
@@ -279,7 +259,7 @@ struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "interactions", "warmups", "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
+        "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
     ]
 
     private static func pace(from raw: String?) -> Int? {

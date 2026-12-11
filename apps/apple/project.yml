@@ -10,18 +10,18 @@ options:
 configs:
   Debug: debug
   Release: release
-  # Release-optimized build for the `--debug.` launch surface. The interaction
-  # benchmark uses it; stage and launch performance gates stay on Production
-  # Release.
+  # Release-optimized build for the `--debug.` launch surface. E2E, the
+  # interaction measurement harness and signed phone builds use it; stage
+  # and launch performance gates stay on Production Release. Signing lives
+  # on this config: Xcode does not apply a command-line
+  # CODE_SIGNING_ALLOWED to a target that sets it, so the phone settings
+  # ride here instead of a separate config.
   Developer: release
-  # Phone builds need signing on, and Xcode does not apply a command-line
-  # CODE_SIGNING_ALLOWED to a target that sets it. One config is simpler.
-  Device: debug
 
 configFiles:
   # The team id is not a secret, but it belongs to one machine's account, so it
-  # stays out of the repo. Copy Device.xcconfig.example once.
-  Device: Config/Device.xcconfig
+  # stays out of the repo. Copy Developer.xcconfig.example once.
+  Developer: Config/Developer.xcconfig
 
 packages:
   ReadLaterCore:
@@ -66,12 +66,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
-      # A `Device` configuration exists for CI-style signed builds, but a
-      # custom config name makes local packages compile Release, which drops
-      # the DEBUG-gated launch surface. Phone installs use `-configuration
-      # Debug` with command-line signing instead, which keeps DEBUG everywhere.
-      #
-      # `Developer` also compiles packages Release, so `DEVELOPER` reaches the
+      # `Developer` compiles packages Release, so `DEVELOPER` reaches the
       # app target only. The app owns the launch parser; package targets do not
       # need the condition. See README "Debug launch surface".
       configs:
@@ -86,10 +81,9 @@ targets:
           CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
           CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
           CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
-        Device:
-          CODE_SIGNING_ALLOWED: YES
-          CODE_SIGN_STYLE: Automatic
-          CODE_SIGN_IDENTITY: Apple Development
+          CODE_SIGNING_ALLOWED[sdk=iphoneos*]: YES
+          CODE_SIGN_STYLE[sdk=iphoneos*]: Automatic
+          CODE_SIGN_IDENTITY[sdk=iphoneos*]: Apple Development
     postBuildScripts:
       - name: Stamp the git SHA into the bundle
         basedOnDependencyAnalysis: false
@@ -154,17 +148,21 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
-  # Developer interaction benchmark. The app seeds the fixture, runs the
-  # scripted voice and waits for each state; the UI-test target launches that
-  # run and checks the recorded intents. No XCTest metric is attached yet.
+  # Developer interaction harness. XCUITest drives every interaction and
+  # XCTest signpost metrics measure the app's intervals. The device
+  # latency legs are an extension of the same test class in this target:
+  # a separate run on a device destination, never part of the macOS
+  # guarded baseline.
   ReadLaterInteractionPerformanceTests:
     type: bundle.ui-testing
-    supportedDestinations: [macOS]
+    supportedDestinations: [iOS, macOS]
     bundleId: app.readlater.reader.interactionperftests
     sources:
       - path: InteractionPerformanceTests
+      # Shared launch and journey steps with the E2E suite: one driver.
+      - path: E2ETests/Support
       # The parser test compiles the same source the app uses, so a dropped
-      # `--debug.voice-pace` or `--debug.warmups` key fails in this bundle.
+      # `--debug.voice-pace` key fails in this bundle.
       - path: Sources/App/LaunchOptions.swift
     dependencies:
       - target: ReadLater
@@ -176,6 +174,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
         TEST_TARGET_NAME: ReadLater
+        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO

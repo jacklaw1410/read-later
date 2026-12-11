@@ -58,7 +58,7 @@ jobs:
         with:
           # SwiftPM build output is cached for wall clock; `swift test` still
           # rebuilds whatever the checkout changed. The app target is never
-          # cached and its Debug build runs every time.
+          # cached and its Developer build runs every time.
           path: |
             ~/.swiftpm
             ~/Library/Caches/org.swift.swiftpm
@@ -176,43 +176,34 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: install xcodegen
         run: command -v xcodegen >/dev/null || brew install xcodegen
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: build the Debug app
+      - name: build the Developer app
         working-directory: apps/apple
         run: |
           set -euo pipefail
           xcodegen generate
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'platform=macOS' -configuration Debug \
+            -destination 'platform=macOS' -configuration Developer \
             -derivedDataPath build/benchmark build \
             COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO
-          test -d build/benchmark/Build/Products/Debug/ReadLater.app
+          test -d build/benchmark/Build/Products/Developer/ReadLater.app
       - name: build the benchmark tool
         env:
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
-      - name: interaction driver, one launch
-        run: |
-          set -euo pipefail
-          APP="$PWD/apps/apple/build/benchmark/Build/Products/Debug/ReadLater.app"
-          tools/telemetrybench/target/debug/telemetrybench run \
-            --app "$APP" --mode interactions \
-            --text "$PWD/fixtures/bench/interaction.txt" \
-            --samples 20 --warmups 3 \
-            --telemetry "$PWD/artifacts/app" --timeout 600
       - name: launch samples, 12 launches
         run: |
           set -euo pipefail
-          APP="$PWD/apps/apple/build/benchmark/Build/Products/Debug/ReadLater.app"
+          APP="$PWD/apps/apple/build/benchmark/Build/Products/Developer/ReadLater.app"
           tools/telemetrybench/target/debug/telemetrybench run \
-            --app "$APP" --mode launch \
+            --app "$APP" \
             --samples 10 --warmups 2 \
             --telemetry "$PWD/artifacts/app" --timeout 30
       - uses: actions/upload-artifact@v7
@@ -341,7 +332,6 @@ jobs:
           set -euo pipefail
           "$JUDGE" result \
             --probe "$PWD/artifacts/stage/telemetry.jsonl" \
-            --interactions "$PWD/artifacts/app/interactions" \
             --launch "$PWD/artifacts/app" \
             --runner-image "$RUNNER_IMAGE" \
             --runner-label "$RUNNER_LABEL" \
@@ -352,7 +342,6 @@ jobs:
             --head-sha "$HEAD_SHA" \
             --corpus "$CORPUS" \
             --stage-samples 20 --stage-warmups 2 \
-            --interaction-samples 20 --interaction-warmups 3 \
             --launch-samples 10 --launch-warmups 2 \
             --repo-root "$PWD" \
             --out artifacts/bench/current.json

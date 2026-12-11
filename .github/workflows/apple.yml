@@ -218,11 +218,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
         id: xcode
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
@@ -270,6 +270,41 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      # The XCTest baseline embeds at build time (a baseline rendered
+      # after build-for-testing is not loaded by test-without-building —
+      # gate run 48703586749), so the producer renders the latest
+      # interaction baseline into the project before building the
+      # interaction bundle. The gate leg re-renders its aggregated
+      # baseline after unzip; the embedded copy is what loads. No
+      # baseline yet (pre-first-record) builds without one and the gate
+      # bootstrap round-trip builds from source instead.
+      - name: build the benchmark tool (baseline render)
+        run: cargo build --manifest-path tools/benchmark/Cargo.toml
+      - name: render the interaction baseline into the project
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/benchmark
+          code="$(curl -sSL -o artifacts/benchmark/latest.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/interaction/latest.json" || true)"
+          case "$code" in
+            200) ;;
+            404)
+              echo "::notice::no interaction baseline recorded yet; building without one"
+              exit 0
+              ;;
+            *)
+              echo "::error::cannot read the interaction baseline pointer: HTTP $code"
+              exit 1
+              ;;
+          esac
+          tools/benchmark/target/debug/benchmark render \
+            --record artifacts/benchmark/latest.json \
+            --manifest benchmarks/native/interaction-rows.json \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target ReadLaterInteractionPerformanceTests \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
       - name: build interaction bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
@@ -296,7 +331,7 @@ jobs:
         run: |
           app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
           test -n "$app"
-          ls "$app/Contents/Resources" | grep -i icon || true
+          find "$app/Contents/Resources" -maxdepth 1 -iname '*icon*' -print
           if [ -f "$app/Contents/Resources/AppIcon.icns" ]; then exit 0; fi
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist")" = AppIcon
       - name: zip the products for upload
@@ -330,11 +365,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
         id: xcode
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
@@ -571,11 +606,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 45 E2E methods minus 15 reviewed skips: the device and fixture
-      # journeys that cannot run on a stock simulator or release runner, plus
-      # the iOS 27 paste journey quarantined pending #133.
+      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # cannot run on a stock simulator, plus the iOS 27 paste journey
+      # quarantined pending #133. The device latency legs moved to the
+      # interaction harness (#160), so they no longer skip here.
       MIN_PASSED: "30"
-      EXPECTED_SKIPS: "15"
+      EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
@@ -741,7 +777,14 @@ jobs:
     name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
-    timeout-minutes: 30
+    # 60: the interaction suite bootstraps by measuring twice (see the
+    # bootstrap step), and its nine methods take ~20 min per run.
+    timeout-minutes: 60
+    # The interaction leg consumes the producer's Developer artifact
+    # (test-without-building) instead of rebuilding it up to 3x per gate
+    # run. Job-level needs means stage/launch legs also wait for the
+    # producer (~2 min); that serialization is accepted.
+    needs: build-developer-macos
     strategy:
       fail-fast: false
       matrix:
@@ -752,12 +795,27 @@ jobs:
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
             bootstrap: StageBootstrap.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             target: ReadLaterLaunchPerformanceTests
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
             bootstrap: LaunchBootstrap.xcresult
+            configuration: Release
+          # Interaction runs on Developer (the Release-optimized build
+          # carrying the `--debug.` surface), with fewer iterations in
+          # the gate because bootstrapping measures twice; the main
+          # record job keeps the harness default. Stage and launch
+          # ignore the iteration env var.
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            target: ReadLaterInteractionPerformanceTests
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            bootstrap: InteractionBootstrap.xcresult
+            configuration: Developer
+            bench-iterations: "6"
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
@@ -766,6 +824,8 @@ jobs:
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
       BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
+      CONFIGURATION: ${{ matrix.configuration }}
+      TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -778,6 +838,26 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
+      # Interaction leg consumes the producer artifact (see needs: above):
+      # shipped project replaces the generated one so the rendered
+      # baseline lands in the project the test-without-building runs use.
+      - name: download the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/benchmark/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/benchmark/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+          test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
+          ls build/benchmark/Build/Products/*.xctestrun
       - name: pull the main baseline from R2
         id: baseline
         run: |
@@ -917,19 +997,55 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration Release \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          if [ "$SUITE" = "interaction" ]; then
+            # Producer artifact already sits in build/benchmark; only the
+            # result bundle is cleared so the products survive.
+            rm -rf "artifacts/benchmark/$RESULT"
+            mkdir -p artifacts/benchmark
+            xcodebuild test-without-building \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          else
+            rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+            mkdir -p apps/apple/build artifacts/benchmark
+            xcodebuild test \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          fi
+      # Record the pinned-runner facts the #126 frame-gate resolution rests
+      # on. Frame counters are diagnostics in the legacy judge and are not
+      # surfaced in this native report; XCTHitchMetric is not yet evaluated
+      # on this runner (#174), so no frame gate is applied.
+      - name: record runner OS for the frame-gate resolution
+        if: always() && matrix.suite == 'interaction'
+        run: |
+          {
+            toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
+            [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
+            echo "### Frame gate resolution (#126)"
+            echo
+            echo "- Runner label: \`xcode-27\`"
+            echo "- Runner image: \`${ImageVersion:-unknown}\`"
+            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
+            echo "- Toolchain: \`$toolchain\`"
+            echo "- XCTHitchMetric: not yet evaluated on this runner (#174). Tap and scrub frame counters are diagnostics in the legacy judge and are not surfaced in this native report; no frame gate is applied."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: export the measurement
         id: export
         if: always()
@@ -980,19 +1096,35 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration Release \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          if [ "$SUITE" = "interaction" ]; then
+            rm -rf "artifacts/benchmark/$RESULT"
+            mkdir -p artifacts/benchmark
+            xcodebuild test-without-building \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          else
+            rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+            mkdir -p apps/apple/build artifacts/benchmark
+            xcodebuild test \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          fi
       - name: export the retry measurement
         id: retry-export
         if: always() && steps.classify.outputs.retry == 'true'
@@ -1046,13 +1178,16 @@ jobs:
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+          # Source build for every suite: the baseline rendered above
+          # embeds at build time, so the bootstrap rerun cannot use
+          # pre-built products (they were built before this render).
           rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
           mkdir -p apps/apple/build/benchmark-bootstrap
           xcodebuild test \
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -1206,87 +1341,14 @@ jobs:
           if-no-files-found: ignore
 
 
-  interaction:
-    name: interaction (smoke)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    needs: build-developer-macos
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DESTINATION: platform=macOS,arch=arm64
-      RESULT: ReadLaterInteractionPerformance.xcresult
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Checkout is only the landing dir for the producer artifact
-          # (built from the PR merge commit); nothing compiles here.
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      # Slim consumer (#162 merge): no xcodegen, no benchmark tool build,
-      # no caches. The producer ships the generated project in the
-      # artifact; this job only selects Xcode, unzips, asserts, and tests.
-      - uses: ./.github/actions/select-xcode272
-      - name: download the Developer products
-        uses: actions/download-artifact@v7
-        with:
-          name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/developer-download
-      - name: unzip the Developer products
-        run: |
-          rm -rf apps/apple/build/developer-unzip apps/apple/build/e2e/Build/Products apps/apple/ReadLater.xcodeproj
-          mkdir -p apps/apple/build/developer-unzip apps/apple/build/e2e/Build
-          ditto -x -k "apps/apple/build/developer-download/developer-macos-products.zip" "apps/apple/build/developer-unzip"
-          ditto "apps/apple/build/developer-unzip/artifact-staging/Products" "apps/apple/build/e2e/Build/Products"
-          ditto "apps/apple/build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "apps/apple/ReadLater.xcodeproj"
-      - name: assert the Developer products landed
-        run: |
-          test -d "apps/apple/build/e2e/Build/Products/Developer/ReadLater.app"
-          ls apps/apple/build/e2e/Build/Products/*.xctestrun
-      - name: run the interaction suite
-        run: |
-          set -euo pipefail
-          rm -rf "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test-without-building \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-InteractionPerformance \
-            -configuration Developer \
-            -destination "$DESTINATION" \
-            -derivedDataPath apps/apple/build/e2e \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            -only-testing:ReadLaterInteractionPerformanceTests \
-            CODE_SIGNING_ALLOWED=NO
-      # Record the pinned-runner facts the #126 frame-gate resolution rests
-      # on. Frame counters are diagnostics in the legacy judge and are not
-      # surfaced in this native report; XCTHitchMetric is not yet evaluated
-      # on this runner (#174), so no frame gate is applied.
-      - name: record runner OS for the frame-gate resolution
-        if: always()
-        run: |
-          {
-            toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
-            [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame gate resolution (#126)"
-            echo
-            echo "- Runner label: \`xcode-27\`"
-            echo "- Runner image: \`${ImageVersion:-unknown}\`"
-            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
-            echo "- Toolchain: \`$toolchain\`"
-            echo "- XCTHitchMetric: not yet evaluated on this runner (#174). Tap and scrub frame counters are diagnostics in the legacy judge and are not surfaced in this native report; no frame gate is applied."
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: benchmark-interaction
-          path: artifacts/benchmark
-          if-no-files-found: ignore
-
-
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
+    # build-developer-macos runs on the same push/dispatch events, so the
+    # interaction leg consumes its artifact here too.
+    needs: build-developer-macos
     environment:
       # The only place that can write the XCTest baseline prefix.
       name: benchmark-write
@@ -1298,16 +1360,24 @@ jobs:
             scheme: ReadLater-Performance
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
+            configuration: Release
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            configuration: Developer
     env:
       HEAD_SHA: ${{ github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
+      CONFIGURATION: ${{ matrix.configuration }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1320,23 +1390,56 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
+      - name: download the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/benchmark/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/benchmark/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+          test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
+          ls build/benchmark/Build/Products/*.xctestrun
       - name: run the measurement
         run: |
           set -euo pipefail
           echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
-          rm -rf apps/apple/build/benchmark artifacts/benchmark
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration Release \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          if [ "$SUITE" = "interaction" ]; then
+            rm -rf artifacts/benchmark
+            mkdir -p artifacts/benchmark
+            xcodebuild test-without-building \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          else
+            rm -rf apps/apple/build/benchmark artifacts/benchmark
+            mkdir -p apps/apple/build artifacts/benchmark
+            xcodebuild test \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          fi
       - name: export the measurement
         run: |
           set -euo pipefail
@@ -1492,11 +1595,11 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
