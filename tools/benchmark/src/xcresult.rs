@@ -145,16 +145,16 @@ fn failure_marker(value: &Value) -> bool {
 }
 
 /// Test identifiers a summary reports as failed. The summary document
-/// (`get test-results summary`, sampled from CI) carries the list as
-/// `testFailures` objects naming `testIdentifier`; older spellings use
-/// `failures`. Any nested failure record naming its test counts too.
+/// (`get test-results summary`) carries the list as `testFailures` objects;
+/// older spellings use `failures`. Any nested failure record naming its
+/// test counts too.
 pub fn failed_tests(summary: &Value) -> BTreeSet<String> {
     let mut failed = BTreeSet::new();
     for key in ["testFailures", "failures"] {
         if let Some(failures) = summary.get(key).and_then(Value::as_array) {
             for failure in failures {
-                if let Some(identifier) = failure.get("testIdentifier").and_then(Value::as_str) {
-                    failed.insert(identifier.to_string());
+                if let Some(identifier) = failure_identifier(failure) {
+                    failed.insert(identifier);
                 }
             }
         }
@@ -163,16 +163,53 @@ pub fn failed_tests(summary: &Value) -> BTreeSet<String> {
     failed
 }
 
+/// Identity of one failed test in a summary record, in the schema's own
+/// priority (round-1 review B1): `testIdentifierString` is the required
+/// string identity; the integer `testIdentifier` is deprecated and must
+/// never be read as one. Fallbacks: the class/method path of
+/// `testIdentifierURL`, then `targetName`/`testName`, then — for documents
+/// written before the string field existed — a string `testIdentifier`.
+fn failure_identifier(failure: &Value) -> Option<String> {
+    if let Some(identifier) = failure.get("testIdentifierString").and_then(Value::as_str) {
+        return Some(identifier.to_string());
+    }
+    if let Some(url) = failure.get("testIdentifierURL").and_then(Value::as_str) {
+        let path = url.split("://").nth(1).unwrap_or(url);
+        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if segments.len() >= 2 {
+            return Some(format!(
+                "{}/{}",
+                segments[segments.len() - 2],
+                segments[segments.len() - 1]
+            ));
+        }
+        if let Some(segment) = segments.last() {
+            return Some(segment.to_string());
+        }
+    }
+    if let Some(name) = failure.get("testName").and_then(Value::as_str) {
+        if name.contains('/') {
+            return Some(name.to_string());
+        }
+        if let Some(target) = failure.get("targetName").and_then(Value::as_str) {
+            return Some(format!("{target}/{name}"));
+        }
+        return Some(name.to_string());
+    }
+    failure
+        .get("testIdentifier")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 fn collect_failures(value: &Value, failed: &mut BTreeSet<String>) {
     match value {
         Value::Object(map) => {
             let is_failure = map.contains_key("failureText")
                 || map.contains_key("failureMessage")
                 || map.contains_key("failure");
-            if is_failure
-                && let Some(identifier) = map.get("testIdentifier").and_then(Value::as_str)
-            {
-                failed.insert(identifier.to_string());
+            if is_failure && let Some(identifier) = failure_identifier(value) {
+                failed.insert(identifier);
             }
             for child in map.values() {
                 collect_failures(child, failed);
@@ -284,17 +321,30 @@ mod tests {
                 "measurements": [0.02, 0.03]
             }]}]
         }]);
-        // The shape sampled from CI: a count plus a `testFailures` list.
+        // Real `get test-results summary` TestFailure schema: the integer
+        // `testIdentifier` is deprecated; identity is `testIdentifierString`
+        // (round-1 review B1). A passing run's summary carries an empty
+        // `testFailures` list, so this shape was never sampled in CI.
         let summary = json!({
             "result": "Failed",
             "failedTests": 1,
             "testFailures": [{
-                "testIdentifier": "JourneyPerformanceTests/testJourney027Hn()",
-                "testIdentifierURL": "test://JourneyPerformanceTests/testJourney027Hn"
+                "testIdentifier": 14,
+                "testIdentifierString": "JourneyPerformanceTests/testJourney027Hn()",
+                "testName": "testJourney027Hn()",
+                "targetName": "ReadLaterPerformanceTests",
+                "failureText": "journey failed on 027-hn: extract produced no blocks",
+                "testIdentifierURL": "test://com.apple.dt.xctest.toolchain.signature/foo/JourneyPerformanceTests/testJourney027Hn()"
             }]
         });
         let failed = failed_tests(&summary);
-        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed,
+            ["JourneyPerformanceTests/testJourney027Hn()"]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        );
         let error = measurements_excluding(
             &metrics,
             "JourneyPerformanceTests/testJourney027Hn()",

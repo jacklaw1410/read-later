@@ -479,8 +479,9 @@ Launch:
 `tools/benchmark` owns the record, baseline and report logic:
 
 ```bash
-benchmark export --metrics <json> --manifest <json> --runner-image <id> \
-  --xcode <version> [--destination <json>] --head-sha <sha> --run-id <id> \
+benchmark export --metrics <json> --manifest <json> --summary <json> \
+  --runner-image <id> --xcode <version> [--destination <json>] \
+  --head-sha <sha> --run-id <id> \
   [--max-percent-regression <percent>] [--max-regression-seconds <seconds>] \
   [--max-relative-standard-deviation <percent>] --out <json>
 benchmark render --record <json> --manifest <json> \
@@ -502,7 +503,10 @@ without one. `--history` reads the previous index; `--latest` seeds an index tha
 does not exist yet.
 
 `export` reads `xcrun xcresulttool get test-results metrics --format json` and
-selects every manifest row. A metric selector can be the exact identifier, a
+selects every manifest row. `--summary` (the matching
+`get test-results summary` document) is required: tests it reports as failed
+are excluded before any sample is read, so a failed run fails the export as a
+missing measurement instead of publishing its samples (#173 N3). A metric selector can be the exact identifier, a
 display name such as `launch`, or the last dotted component of the identifier.
 The record stores the identifier Xcode actually reported, so the rendered
 baseline is keyed by the same value. `render` refuses a record that lacks any
