@@ -337,6 +337,14 @@ jobs:
       # extended attributes, which artifact extraction alone loses on
       # macOS (the test runner then fails to launch). The consumer
       # unzips with ditto for the same reason.
+      - name: assert the app icon reached the macOS bundle
+        working-directory: apps/apple
+        run: |
+          app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
+          test -n "$app"
+          find "$app/Contents/Resources" -maxdepth 1 -iname '*icon*' -print
+          if [ -f "$app/Contents/Resources/AppIcon.icns" ]; then exit 0; fi
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist")" = AppIcon
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
@@ -412,6 +420,13 @@ jobs:
             MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: assert the app icon reached the iOS bundle
+        working-directory: apps/apple
+        run: |
+          app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist")" = AppIcon
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
