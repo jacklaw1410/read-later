@@ -7,25 +7,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-
+#[cfg(target_os = "macos")]
 use crate::events;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Launch,
-    Interactions,
-}
-
 #[derive(Debug, Clone)]
 pub struct Inputs {
     pub app: PathBuf,
-    pub mode: Mode,
-    pub text: Option<PathBuf>,
     pub samples: usize,
     pub warmups: usize,
     pub telemetry: PathBuf,
@@ -44,11 +35,8 @@ pub fn run(inputs: &Inputs) -> Result<(), String> {
             return Err("--samples must be at least one".to_string());
         }
         let iterations = inputs.samples + inputs.warmups;
-        if inputs.mode == Mode::Interactions && inputs.warmups < 1 {
-            return Err("interactions mode needs at least one warm-up".to_string());
-        }
-        if inputs.mode == Mode::Launch && inputs.samples < 2 {
-            return Err("launch mode needs at least two measured launches".to_string());
+        if inputs.samples < 2 {
+            return Err("run needs at least two measured launches".to_string());
         }
         if !inputs.app.exists() {
             return Err(format!("app not found at {}", inputs.app.display()));
@@ -56,20 +44,12 @@ pub fn run(inputs: &Inputs) -> Result<(), String> {
         fs::create_dir_all(&inputs.telemetry)
             .map_err(|error| format!("create {}: {error}", inputs.telemetry.display()))?;
 
-        match inputs.mode {
-            Mode::Interactions => {
-                let directory = inputs.telemetry.join("interactions");
-                if directory.exists() {
-                    fs::remove_dir_all(&directory)
-                        .map_err(|error| format!("clear {}: {error}", directory.display()))?;
-                }
-                run_interactions(inputs, iterations)
-            }
-            Mode::Launch => {
-                clear_launch_dirs(&inputs.telemetry)?;
-                run_launches(inputs, iterations)
-            }
-        }
+        // Interaction measurement moved to the XCUITest harness
+        // (InteractionPerformanceTests); this runner only collects
+        // launch telemetry. Historical interaction logs still feed
+        // `result` through --interactions.
+        clear_launch_dirs(&inputs.telemetry)?;
+        run_launches(inputs, iterations)
     }
 }
 
@@ -88,59 +68,6 @@ fn clear_launch_dirs(root: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn run_interactions(inputs: &Inputs, iterations: usize) -> Result<(), String> {
-    let text = inputs
-        .text
-        .as_ref()
-        .ok_or_else(|| "interactions mode needs --text <file>".to_string())?;
-    let bytes = fs::read(text).map_err(|error| format!("read {}: {error}", text.display()))?;
-    let seed = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let directory = inputs.telemetry.join("interactions");
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("create {}: {error}", directory.display()))?;
-    let arguments = interaction_arguments(inputs, iterations, &seed);
-    launch_one(inputs, &arguments)?;
-    let events = events::read_dir(&directory)?;
-    if !events.iter().any(|event| event.event == "benchmark.done") {
-        return Err("interaction launch ended without benchmark.done".to_string());
-    }
-    Ok(())
-}
-
-fn run_launches(inputs: &Inputs, iterations: usize) -> Result<(), String> {
-    for index in 1..=iterations {
-        let directory = inputs.telemetry.join(format!("launch-{index}"));
-        fs::create_dir_all(&directory)
-            .map_err(|error| format!("create {}: {error}", directory.display()))?;
-        let arguments = launch_invocation(&inputs.app, &directory);
-        launch_one(inputs, &arguments)?;
-        let events = events::read_dir(&directory)?;
-        if !events
-            .iter()
-            .any(|event| event.event == "launch.first_frame")
-        {
-            return Err(format!("launch {index} ended without launch.first_frame"));
-        }
-    }
-    Ok(())
-}
-
-pub fn interaction_arguments(inputs: &Inputs, iterations: usize, seed: &str) -> Vec<String> {
-    let directory = inputs.telemetry.join("interactions");
-    vec![
-        "-n".to_string(),
-        "-W".to_string(),
-        inputs.app.display().to_string(),
-        "--args".to_string(),
-        "--debug.preset=e2e".to_string(),
-        format!("--debug.seedTextB64={seed}"),
-        format!("--debug.interactions={iterations}"),
-        format!("--debug.warmups={}", inputs.warmups),
-        format!("--debug.telemetryDir={}", directory.display()),
-        format!("--debug.storeDir={}", directory.join("store").display()),
-    ]
 }
 
 pub fn launch_invocation(app: &Path, directory: &Path) -> Vec<String> {
@@ -215,36 +142,17 @@ fn launch_one(_inputs: &Inputs, _arguments: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inputs, Mode, interaction_arguments, launch_invocation};
+    use super::{Inputs, launch_invocation};
     use std::path::{Path, PathBuf};
 
     fn inputs() -> Inputs {
         Inputs {
             app: PathBuf::from("/tmp/ReadLater.app"),
-            mode: Mode::Interactions,
-            text: Some(PathBuf::from("fixtures/bench/interaction.txt")),
-            samples: 20,
-            warmups: 3,
+            samples: 10,
+            warmups: 2,
             telemetry: PathBuf::from("/tmp/bench-telemetry"),
-            timeout_seconds: 600,
+            timeout_seconds: 30,
         }
-    }
-
-    #[test]
-    fn interaction_arguments_carry_the_seeded_fixture() {
-        let args = interaction_arguments(&inputs(), 23, "YWJj");
-        assert!(args.contains(&"--debug.preset=e2e".to_string()));
-        assert!(args.contains(&"--debug.interactions=23".to_string()));
-        assert!(args.contains(&"--debug.seedTextB64=YWJj".to_string()));
-        assert!(args.contains(&"--debug.warmups=3".to_string()));
-        assert!(
-            args.iter()
-                .any(|arg| arg == "--debug.telemetryDir=/tmp/bench-telemetry/interactions")
-        );
-        assert!(
-            args.iter()
-                .any(|arg| arg == "--debug.storeDir=/tmp/bench-telemetry/interactions/store")
-        );
     }
 
     #[test]
@@ -303,8 +211,6 @@ mod tests {
         let directory = std::env::temp_dir().join("telemetrybench-launch-smoke");
         let inputs = Inputs {
             app: PathBuf::from(app),
-            mode: Mode::Launch,
-            text: None,
             samples: 2,
             warmups: 0,
             telemetry: directory.clone(),

@@ -66,6 +66,9 @@ final class LookupController {
             slot.flatMap { linkURLProvider?(id, $0.range.location) }
         }
         telemetry.record(TelemetryName.lookupStart, fields: ["word": token])
+        // Present interval: lookup start through card paint. It ends in
+        // TelemetryHub when a card records `card.shown`.
+        telemetry.beginInteraction("lookup.present")
 
         task?.cancel()
         task = Task { [weak self] in
@@ -74,6 +77,11 @@ final class LookupController {
             guard !Task.isCancelled else { return }
             switch outcome {
             case let .hit(result):
+                // The interval name is the outcome, known only once the
+                // provider returns, so lookup.hit wraps the resolution
+                // handling: telemetry plus the card state assignment.
+                // The tap-to-paint resolve duration is lookup.present.
+                self.telemetry.beginInteraction("lookup.hit")
                 // The source and the line count are the proof that a lookup card
                 // carries text: an empty gloss from the wrong source is the
                 // defect this field catches.
@@ -85,7 +93,9 @@ final class LookupController {
                     ]
                 )
                 self.state.card = .hit(result, wordIndex: slot?.index, wasPlaying: wasPlaying)
+                self.telemetry.endInteraction("lookup.hit")
             case let .miss(kind):
+                self.telemetry.beginInteraction("lookup.miss")
                 let refined = self.refine(kind)
                 self.telemetry.record(
                     TelemetryName.lookupMiss,
@@ -97,12 +107,21 @@ final class LookupController {
                     wordIndex: slot?.index,
                     wasPlaying: wasPlaying
                 )
+                self.telemetry.endInteraction("lookup.miss")
             }
         }
     }
 
     func closeCard() {
         guard state.card != nil else { return }
+        // card.close covers the teardown below. lookup.resume begins here
+        // too and ends at the observed `.speaking` in ReaderSession, but
+        // only when the voice was live at open, because a paused lookup
+        // has no resumed speech to observe.
+        telemetry.beginInteraction("card.close")
+        if wasPlayingAtOpen == true {
+            telemetry.beginInteraction("lookup.resume")
+        }
         // Close-request mark for M14: with lookup card.shown (paint) and
         // speech.speaking (resume) this splits close-to-resume into test
         // delivery (tap to here) and teardown-plus-resume (here to speaking).
@@ -111,6 +130,7 @@ final class LookupController {
         selectedWordIndex = nil
         linkURL = nil
         closeSession()
+        telemetry.endInteraction("card.close")
     }
 
     func declineOffer() {
@@ -157,6 +177,10 @@ final class LookupController {
 
     /// Ends any open session without restoring playback. The caller stops the voice.
     func cancel() {
+        // A pending lookup that never presented ends its present interval
+        // here rather than leaving it dangling; a presented card already
+        // ended it at `card.shown`, so this is a no-op then.
+        telemetry.endInteraction("lookup.present")
         task?.cancel()
         task = nil
         state.card = nil

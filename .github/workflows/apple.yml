@@ -218,11 +218,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
         id: xcode
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
@@ -270,6 +270,41 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      # The XCTest baseline embeds at build time (a baseline rendered
+      # after build-for-testing is not loaded by test-without-building —
+      # gate run 48703586749), so the producer renders the latest
+      # interaction baseline into the project before building the
+      # interaction bundle. The gate leg re-renders its aggregated
+      # baseline after unzip; the embedded copy is what loads. No
+      # baseline yet (pre-first-record) builds without one and the gate
+      # bootstrap round-trip builds from source instead.
+      - name: build the benchmark tool (baseline render)
+        run: cargo build --manifest-path tools/benchmark/Cargo.toml
+      - name: render the interaction baseline into the project
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/benchmark
+          code="$(curl -sSL -o artifacts/benchmark/latest.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/interaction/latest.json" || true)"
+          case "$code" in
+            200) ;;
+            404)
+              echo "::notice::no interaction baseline recorded yet; building without one"
+              exit 0
+              ;;
+            *)
+              echo "::error::cannot read the interaction baseline pointer: HTTP $code"
+              exit 1
+              ;;
+          esac
+          tools/benchmark/target/debug/benchmark render \
+            --record artifacts/benchmark/latest.json \
+            --manifest benchmarks/native/interaction-rows.json \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target ReadLaterInteractionPerformanceTests \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
       - name: build interaction bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
@@ -322,11 +357,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
         id: xcode
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen
@@ -556,11 +591,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 45 E2E methods minus 15 reviewed skips: the device and fixture
-      # journeys that cannot run on a stock simulator or release runner, plus
-      # the iOS 27 paste journey quarantined pending #133.
+      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # cannot run on a stock simulator, plus the iOS 27 paste journey
+      # quarantined pending #133. The device latency legs moved to the
+      # interaction harness (#160), so they no longer skip here.
       MIN_PASSED: "30"
-      EXPECTED_SKIPS: "15"
+      EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
@@ -726,7 +762,14 @@ jobs:
     name: gate (${{ matrix.suite }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
-    timeout-minutes: 30
+    # 60: the interaction suite bootstraps by measuring twice (see the
+    # bootstrap step), and its nine methods take ~20 min per run.
+    timeout-minutes: 60
+    # The interaction leg consumes the producer's Developer artifact
+    # (test-without-building) instead of rebuilding it up to 3x per gate
+    # run. Job-level needs means stage/launch legs also wait for the
+    # producer (~2 min); that serialization is accepted.
+    needs: build-developer-macos
     strategy:
       fail-fast: false
       matrix:
@@ -737,12 +780,27 @@ jobs:
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
             bootstrap: StageBootstrap.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             target: ReadLaterLaunchPerformanceTests
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
             bootstrap: LaunchBootstrap.xcresult
+            configuration: Release
+          # Interaction runs on Developer (the Release-optimized build
+          # carrying the `--debug.` surface), with fewer iterations in
+          # the gate because bootstrapping measures twice; the main
+          # record job keeps the harness default. Stage and launch
+          # ignore the iteration env var.
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            target: ReadLaterInteractionPerformanceTests
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            bootstrap: InteractionBootstrap.xcresult
+            configuration: Developer
+            bench-iterations: "6"
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
@@ -751,6 +809,23 @@ jobs:
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
       BOOTSTRAP_RESULT: ${{ matrix.bootstrap }}
+      CONFIGURATION: ${{ matrix.configuration }}
+      TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
+      # Frame-counter/telemetry outputs (#174, interaction suite only in
+      # effect): the harness test copies them here before its telemetry
+      # directory is deleted; the runner-facts step recovers them from
+      # result-bundle attachments when the env copies never arrive.
+      # Diagnostics only: warn-only, never a gate.
+      READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      # XCTHitchMetric probe (#174): dispatch only, so a pull request
+      # never pays for the deliberate hitches. The workflow also touches
+      # a marker file, because env forwarding into the UI-test runner is
+      # best-effort (the test accepts either channel).
+      READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+      TEST_RUNNER_READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -763,6 +838,26 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
+      # Interaction leg consumes the producer artifact (see needs: above):
+      # shipped project replaces the generated one so the rendered
+      # baseline lands in the project the test-without-building runs use.
+      - name: download the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/benchmark/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/benchmark/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+          test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
+          ls build/benchmark/Build/Products/*.xctestrun
       - name: pull the main baseline from R2
         id: baseline
         run: |
@@ -902,19 +997,148 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration Release \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          if [ "$SUITE" = "interaction" ]; then
+            # Dispatch-only hitch probe gate (#174): marker file on the
+            # shared host, removed by the runner-facts step below.
+            if [ "$READ_LATER_BENCH_HITCH_PROBE" = "1" ]; then
+              : > /tmp/readlater-hitch-probe-enabled
+            fi
+            # Producer artifact already sits in build/benchmark; only the
+            # result bundle is cleared so the products survive.
+            rm -rf "artifacts/benchmark/$RESULT"
+            mkdir -p artifacts/benchmark
+            xcodebuild test-without-building \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          else
+            rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+            mkdir -p apps/apple/build artifacts/benchmark
+            xcodebuild test \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          fi
+      # Record the pinned-runner facts the #126 frame-gate resolution rests
+      # on, beside the tap/scrub frame counters the harness published
+      # before its telemetry directory was deleted (#174), and beside the
+      # XCTHitchMetric probe export when the probe ran. Everything here
+      # is diagnostic: warn-only, never a gate, never a failed run.
+      - name: record runner OS for the frame-gate resolution
+        if: always() && matrix.suite == 'interaction'
+        run: |
+          set -uo pipefail
+          mkdir -p artifacts/benchmark
+          # Recovery is manifest-guided (round-1 B1): the harness attaches
+          # frame-counters/interaction-telemetry snapshots after every
+          # method, and the hitch probe attaches its own telemetry. Pick
+          # by suggestedHumanReadableName prefix in attachments/
+          # manifest.json, latest timestamp wins; never content-grep,
+          # which once shipped a probe file as the main telemetry. The
+          # main telemetry ships under the explicit
+          # interaction-telemetry.jsonl name.
+          if [ -d "artifacts/benchmark/$RESULT" ]; then
+            xcrun xcresulttool export attachments \
+              --path "artifacts/benchmark/$RESULT" \
+              --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
+            manifest=artifacts/benchmark/attachments/manifest.json
+            if [ -f "$manifest" ]; then
+              pick_latest_attachment() {
+                jq -r --arg prefix "$1" '
+                  [.[] | .attachments[]
+                   | select(.suggestedHumanReadableName | startswith($prefix))
+                   | {t: (.timestamp // 0), f: .exportedFileName}]
+                  | sort_by(.t) | last | .f // empty
+                ' "$manifest" 2>/dev/null | head -1
+              }
+              if [ ! -s artifacts/benchmark/frame-counters.json ]; then
+                found="$(pick_latest_attachment 'frame-counters_')"
+                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/frame-counters.json || true
+                fi
+              fi
+              if [ ! -s artifacts/benchmark/interaction-telemetry.jsonl ]; then
+                found="$(pick_latest_attachment 'interaction-telemetry_')"
+                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
+                fi
+              fi
+            fi
+            xcrun xcresulttool get test-results metrics \
+              --path "artifacts/benchmark/$RESULT" \
+              --format json --compact > artifacts/benchmark/metrics.json 2>/dev/null || true
+          fi
+          {
+            toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
+            [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
+            echo "### Frame counters and hitch probe (#174, #126 resolution)"
+            echo
+            echo "- Runner label: \`xcode-27\`"
+            echo "- Runner image: \`${ImageVersion:-unknown}\`"
+            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
+            echo "- Toolchain: \`$toolchain\`"
+            echo
+            echo "Frame counters (diagnostics, frames over the 16.68 ms budget; warn-only, never a gate):"
+            echo
+            if [ -s artifacts/benchmark/frame-counters.json ] \
+               && jq -e '.counters | type == "object"' artifacts/benchmark/frame-counters.json >/dev/null 2>&1; then
+              echo "| Counter | Over / n |"
+              echo "|---|---:|"
+              for key in tap.framesOverBudget scrub.framesOverBudget speed.framesOverBudget playback.framesOverBudget; do
+                row="$(jq -r --arg key "$key" '
+                  .counters[$key] | select(. != null)
+                  | "\(.over) / \(.n)"' artifacts/benchmark/frame-counters.json 2>/dev/null || true)"
+                [ -n "$row" ] && echo "| \`$key\` | $row |"
+              done
+              echo
+              echo "Warm-ups excluded per type (tap drops play+pause warm-ups): $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations per kind: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Counting: $(jq -r '.counting // "unknown"' artifacts/benchmark/frame-counters.json). Published before the harness deleted its telemetry directory; counts and main telemetry (\`interaction-telemetry.jsonl\`) are in the \`benchmark-interaction\` artifact."
+            else
+              echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
+            fi
+            echo
+            echo "XCTHitchMetric probe:"
+            echo
+            if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+              echo "Not run: the probe is dispatch-only. Dispatch this workflow to run it."
+            elif [ -s artifacts/benchmark/metrics.json ]; then
+              jq -r '
+                [ .. | objects
+                  | select(.testIdentifier? != null)
+                  | select(.testIdentifier | test("HitchMetric"))
+                  | .testIdentifier as $id
+                  | (.testRuns[]? | .metrics[]?
+                     | select(((.identifier? // "") + (.displayName? // "")) | test("itch"; "i"))
+                     | "\($id) \(.identifier // .displayName // "?"): measurements=\((.measurements // []) | map(tostring) | join(","))")
+                ][]
+              ' artifacts/benchmark/metrics.json 2>/dev/null \
+                | sed 's/^/- /' || echo "- No hitch metric values exported."
+              echo
+              echo "Full exported metrics are in \`metrics.json\` in the \`benchmark-interaction\` artifact."
+            else
+              echo "No metrics exported in this run (diagnostic only)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -s artifacts/benchmark/frame-counters.json ]; then
+            echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
+          fi
+          # Remove the dispatch-only hitch-probe marker touched above;
+          # the runner is ephemeral, but a job rerun on the same machine
+          # must not inherit it.
+          rm -f /tmp/readlater-hitch-probe-enabled
       - name: export the measurement
         id: export
         if: always()
@@ -965,19 +1189,35 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration Release \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          if [ "$SUITE" = "interaction" ]; then
+            rm -rf "artifacts/benchmark/$RESULT"
+            mkdir -p artifacts/benchmark
+            xcodebuild test-without-building \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          else
+            rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+            mkdir -p apps/apple/build artifacts/benchmark
+            xcodebuild test \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          fi
       - name: export the retry measurement
         id: retry-export
         if: always() && steps.classify.outputs.retry == 'true'
@@ -1031,13 +1271,16 @@ jobs:
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+          # Source build for every suite: the baseline rendered above
+          # embeds at build time, so the bootstrap rerun cannot use
+          # pre-built products (they were built before this render).
           rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
           mkdir -p apps/apple/build/benchmark-bootstrap
           xcodebuild test \
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
-            -configuration Release \
+            -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark-bootstrap \
             -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
             CODE_SIGNING_ALLOWED=NO \
@@ -1191,200 +1434,14 @@ jobs:
           if-no-files-found: ignore
 
 
-  interaction:
-    name: interaction (smoke)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    needs: build-developer-macos
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DESTINATION: platform=macOS,arch=arm64
-      RESULT: ReadLaterInteractionPerformance.xcresult
-      # The interaction test copies its frame counters and raw telemetry
-      # here before it deletes its own telemetry directory (#174). The
-      # counters are diagnostics: warn-only, never a gate.
-      READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      # The XCTHitchMetric probe (#174) runs on dispatch only, so a pull
-      # request never pays for the deliberate hitches.
-      READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
-      # Plain env vars do not reliably reach the UI-test runner process;
-      # xcodebuild forwards TESTRUNNER_-prefixed ones. The test reads both
-      # spellings, so set both.
-      TESTRUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      TESTRUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      TESTRUNNER_READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Checkout is only the landing dir for the producer artifact
-          # (built from the PR merge commit); nothing compiles here.
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      # Slim consumer (#162 merge): no xcodegen, no benchmark tool build,
-      # no caches. The producer ships the generated project in the
-      # artifact; this job only selects Xcode, unzips, asserts, and tests.
-      - uses: ./.github/actions/select-xcode272
-      - name: download the Developer products
-        uses: actions/download-artifact@v7
-        with:
-          name: developer-macos-${{ github.run_id }}
-          path: apps/apple/build/developer-download
-      - name: unzip the Developer products
-        run: |
-          rm -rf apps/apple/build/developer-unzip apps/apple/build/e2e/Build/Products apps/apple/ReadLater.xcodeproj
-          mkdir -p apps/apple/build/developer-unzip apps/apple/build/e2e/Build
-          ditto -x -k "apps/apple/build/developer-download/developer-macos-products.zip" "apps/apple/build/developer-unzip"
-          ditto "apps/apple/build/developer-unzip/artifact-staging/Products" "apps/apple/build/e2e/Build/Products"
-          ditto "apps/apple/build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "apps/apple/ReadLater.xcodeproj"
-      - name: assert the Developer products landed
-        run: |
-          test -d "apps/apple/build/e2e/Build/Products/Developer/ReadLater.app"
-          ls apps/apple/build/e2e/Build/Products/*.xctestrun
-      - name: run the interaction suite
-        run: |
-          set -euo pipefail
-          # Env vars do not reliably reach the UI-test runner process, so
-          # the dispatch-only hitch probe is gated by this marker file on
-          # the shared host instead (see InteractionPerformanceTests).
-          if [ "$READ_LATER_BENCH_HITCH_PROBE" = "1" ]; then
-            : > /tmp/readlater-hitch-probe-enabled
-          fi
-          rm -rf "artifacts/benchmark/$RESULT"
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test-without-building \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme ReadLater-InteractionPerformance \
-            -configuration Developer \
-            -destination "$DESTINATION" \
-            -derivedDataPath apps/apple/build/e2e \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            -only-testing:ReadLaterInteractionPerformanceTests \
-            CODE_SIGNING_ALLOWED=NO
-      # Record the pinned-runner facts the #126 frame-gate resolution rests
-      # on, beside the tap/scrub frame counters computed before the
-      # interaction test deleted its telemetry directory (#174), and beside
-      # the XCTHitchMetric probe export when the probe ran. Everything here
-      # is diagnostic: warn-only, never a gate, never a failed run.
-      - name: report frame counters, hitch probe, and runner facts
-        if: always()
-        run: |
-          set -uo pipefail
-          mkdir -p artifacts/benchmark
-          # The test copies frame-counters.json and interaction-telemetry.jsonl
-          # to the env paths; the kept XCTest attachments in the result
-          # bundle are the fallback channel. Recovery is manifest-guided by
-          # test identity (round-1 B1): the hitch-probe tests attach their
-          # own telemetry, and content-grepping exported files picks a probe
-          # file whose recomputed counts do not match the published counts.
-          # manifest.json maps each testIdentifier to its attachments'
-          # exportedFileName and suggestedHumanReadableName; only the main
-          # interaction test's own attachments are recovered, and the main
-          # telemetry ships under the explicit interaction-telemetry.jsonl
-          # name so a reader cannot recompute from a probe file by mistake.
-          if [ -d "artifacts/benchmark/$RESULT" ]; then
-            xcrun xcresulttool export attachments \
-              --path "artifacts/benchmark/$RESULT" \
-              --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
-            manifest=artifacts/benchmark/attachments/manifest.json
-            pick_main_attachment() {
-              jq -r --arg prefix "$1" '
-                .[]
-                | select(.testIdentifier | test("testDeveloperInteractionDriverCompletes"))
-                | .attachments[]
-                | select(.suggestedHumanReadableName | startswith($prefix))
-                | .exportedFileName
-              ' "$manifest" 2>/dev/null | head -1
-            }
-            if [ ! -s artifacts/benchmark/frame-counters.json ] && [ -f "$manifest" ]; then
-              found="$(pick_main_attachment 'frame-counters_')"
-              if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
-                cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/frame-counters.json || true
-              fi
-            fi
-            if [ ! -s artifacts/benchmark/interaction-telemetry.jsonl ] && [ -f "$manifest" ]; then
-              found="$(pick_main_attachment 'telemetry_')"
-              if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
-                cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
-              fi
-            fi
-          fi
-          if [ -d "artifacts/benchmark/$RESULT" ]; then
-            xcrun xcresulttool get test-results metrics \
-              --path "artifacts/benchmark/$RESULT" \
-              --format json --compact > artifacts/benchmark/metrics.json 2>/dev/null || true
-          fi
-          {
-            toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
-            [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame counters and hitch probe (#174)"
-            echo
-            echo "- Runner label: \`xcode-27\`"
-            echo "- Runner image: \`${ImageVersion:-unknown}\`"
-            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
-            echo "- Toolchain: \`$toolchain\`"
-            echo
-            echo "Frame counters (diagnostics, frames over the 16.68 ms budget; warn-only, never a gate):"
-            echo
-            if [ -s artifacts/benchmark/frame-counters.json ] \
-               && jq -e '.counters | type == "object"' artifacts/benchmark/frame-counters.json >/dev/null 2>&1; then
-              echo "| Counter | Over / n |"
-              echo "|---|---:|"
-              for key in tap.framesOverBudget scrub.framesOverBudget speed.framesOverBudget playback.framesOverBudget; do
-                row="$(jq -r --arg key "$key" '
-                  .counters[$key] | select(. != null)
-                  | "\(.over) / \(.n)"' artifacts/benchmark/frame-counters.json 2>/dev/null || true)"
-                [ -n "$row" ] && echo "| \`$key\` | $row |"
-              done
-              echo
-              echo "Warm-ups excluded: $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Parsed before the interaction test deleted its telemetry directory; counts and raw telemetry are in the \`benchmark-interaction\` artifact."
-            else
-              echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
-            fi
-            echo
-            echo "XCTHitchMetric probe:"
-            echo
-            if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-              echo "Not run: the probe is dispatch-only. Dispatch this workflow to run it."
-            elif [ -s artifacts/benchmark/metrics.json ]; then
-              jq -r '
-                [ .. | objects
-                  | select(.testIdentifier? != null)
-                  | select(.testIdentifier | test("HitchMetric"))
-                  | .testIdentifier as $id
-                  | (.testRuns[]? | .metrics[]?
-                     | select(((.identifier? // "") + (.displayName? // "")) | test("itch"; "i"))
-                     | "\($id) \(.identifier // .displayName // "?"): measurements=\((.measurements // []) | map(tostring) | join(","))")
-                ][]
-              ' artifacts/benchmark/metrics.json 2>/dev/null \
-                | sed 's/^/- /' || echo "- No hitch metric values exported."
-              echo
-              echo "Full exported metrics are in \`metrics.json\` in the \`benchmark-interaction\` artifact."
-            else
-              echo "No metrics exported in this run (diagnostic only)."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ ! -s artifacts/benchmark/frame-counters.json ]; then
-            echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
-          fi
-          # The run step touched this marker for the dispatch-only hitch
-          # probe; remove it now that both probe tests have run. The
-          # runner is ephemeral, so a leftover would be harmless, but a
-          # rerun of this job on the same machine must not inherit it.
-          rm -f /tmp/readlater-hitch-probe-enabled
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: benchmark-interaction
-          path: artifacts/benchmark
-          if-no-files-found: ignore
-
-
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
+    # build-developer-macos runs on the same push/dispatch events, so the
+    # interaction leg consumes its artifact here too.
+    needs: build-developer-macos
     environment:
       # The only place that can write the XCTest baseline prefix.
       name: benchmark-write
@@ -1396,16 +1453,24 @@ jobs:
             scheme: ReadLater-Performance
             manifest: benchmarks/native/stage-rows.json
             result: ReadLaterPerformance.xcresult
+            configuration: Release
           - suite: launch
             scheme: ReadLater-LaunchPerformance
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
+            configuration: Release
+          - suite: interaction
+            scheme: ReadLater-InteractionPerformance
+            manifest: benchmarks/native/interaction-rows.json
+            result: ReadLaterInteractionPerformance.xcresult
+            configuration: Developer
     env:
       HEAD_SHA: ${{ github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
       MANIFEST: ${{ matrix.manifest }}
       RESULT: ${{ matrix.result }}
+      CONFIGURATION: ${{ matrix.configuration }}
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1418,23 +1483,56 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
+      - name: download the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products (interaction)
+        if: matrix.suite == 'interaction'
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/benchmark/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/benchmark/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+          test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
+          ls build/benchmark/Build/Products/*.xctestrun
       - name: run the measurement
         run: |
           set -euo pipefail
           echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
-          rm -rf apps/apple/build/benchmark artifacts/benchmark
-          mkdir -p apps/apple/build artifacts/benchmark
-          xcodebuild test \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration Release \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          if [ "$SUITE" = "interaction" ]; then
+            rm -rf artifacts/benchmark
+            mkdir -p artifacts/benchmark
+            xcodebuild test-without-building \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          else
+            rm -rf apps/apple/build/benchmark artifacts/benchmark
+            mkdir -p apps/apple/build artifacts/benchmark
+            xcodebuild test \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+          fi
       - name: export the measurement
         run: |
           set -euo pipefail
@@ -1590,11 +1688,11 @@ jobs:
           version="$(xcodebuild -version)"
           grep -qx 'Xcode 27.2' <<< "$version"
           grep -qx 'Build version 27B52' <<< "$version"
-      - name: stub Device.xcconfig for xcodegen
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - name: install xcodegen
         run: brew install xcodegen

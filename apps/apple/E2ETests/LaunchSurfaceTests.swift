@@ -1,12 +1,16 @@
 #if os(macOS)
 import Foundation
+import ReadLaterUI
 import XCTest
 
-/// The interaction driver is the only consumer of `--debug.warmups` and
-/// `--debug.storeDir`. Launch it end to end so a parser or store regression
-/// fails here instead of in the #123 interaction job.
+/// `--debug.storeDir` is the only launch-surface key whose effect is a
+/// filesystem outcome, so launch it end to end: the seeded article must
+/// land in the requested store, the reset must clear a stale entry at
+/// the database path, and no other file in the directory may be deleted.
+/// Interaction counts are no longer launch flags (the XCUITest harness
+/// counts them), so nothing here drives the reader beyond opening it.
 final class LaunchSurfaceTests: XCTestCase {
-    func test_storeDirAndWarmupsReachTheInteractionDriver() throws {
+    func test_storeDirSeedsAndOpensTheArticle() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-launch-\(UUID().uuidString)", isDirectory: true)
         let store = root.appendingPathComponent("store", isDirectory: true)
@@ -17,7 +21,7 @@ final class LaunchSurfaceTests: XCTestCase {
         let sentinel = store.appendingPathComponent("keep.txt")
         try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
         // A stale entry at the database path. A skipped reset leaves it in
-        // place and the store cannot open, so the benchmark never succeeds.
+        // place and the store cannot open.
         try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
         try Data().write(to: sentinel)
 
@@ -28,21 +32,19 @@ final class LaunchSurfaceTests: XCTestCase {
             "--debug.voice-pace=80",
             "--debug.telemetryDir=\(telemetry.path)",
             "--debug.storeDir=\(store.path)",
-            "--debug.interactions=4",
-            "--debug.warmups=1",
         ])
         defer { app.terminate() }
 
-        let end = try XCTUnwrap(
-            benchmarkEnd(
-                at: telemetry.appendingPathComponent("telemetry.jsonl"),
-                timeout: 90
-            ),
-            "the interaction driver wrote no benchmark end event"
+        JourneySteps.openLibraryRow(
+            app,
+            title: PasteLoader.derivedTitle(from: Self.article)
         )
-        XCTAssertEqual(end["outcome"], "ok", end["reason"] ?? "")
-        XCTAssertEqual(end["warmup"], "1")
-        XCTAssertEqual(end["iterations"], "4")
+        let play = app.buttons[AccessibilityID.readerPlayPause]
+        XCTAssertTrue(
+            play.waitForExistence(timeout: Waits.screen),
+            "the seeded article did not open from the --debug.storeDir store"
+        )
+
         let stored = try FileManager.default.attributesOfItem(atPath: storeFile.path)
         XCTAssertEqual(
             stored[.type] as? FileAttributeType,
@@ -58,28 +60,6 @@ final class LaunchSurfaceTests: XCTestCase {
             FileManager.default.fileExists(atPath: sentinel.path),
             "reset deleted a non-store file from --debug.storeDir"
         )
-    }
-
-    /// Polls the telemetry file because the app owns its process and writes
-    /// the last event just before it terminates.
-    private func benchmarkEnd(at url: URL, timeout: TimeInterval) -> [String: String]? {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if let data = try? Data(contentsOf: url) {
-                for line in data.split(separator: UInt8(ascii: "\n")) {
-                    guard
-                        let event = (try? JSONSerialization.jsonObject(with: Data(line)))
-                            as? [String: Any],
-                        let name = event["event"] as? String,
-                        name == "benchmark.done" || name == "benchmark.failed",
-                        let fields = event["fields"] as? [String: String]
-                    else { continue }
-                    return fields
-                }
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        return nil
     }
 
     private static let article = """

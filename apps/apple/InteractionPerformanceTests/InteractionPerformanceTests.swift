@@ -3,81 +3,788 @@ import ReadLaterCore
 import ReadLaterUI
 import XCTest
 
+/// The single interaction measurement harness.
+///
+/// XCUITest drives every interaction through the real reader controls;
+/// XCTest signpost metrics measure the intervals the app emits around
+/// product work (`play`, `pause`, `scrub`, `speed`, `lookup.hit`,
+/// `lookup.miss`, `lookup.present`, `lookup.resume`, `card.close` on
+/// `app.readlater` / `interaction`). The test is a driver and collector,
+/// not a judge: each act waits for its observed state change before
+/// returning, and the signpost interval — not the wait — is the sample.
+///
+/// XCTest records one metric set per test method, so each kind is its
+/// own test method — but the app launch is shared: `setUp` launches
+/// once for the whole class and every method reuses that process
+/// (relaunching only if a latency leg terminated it). One
+/// `measure(metrics:)` block per kind, manual start/stop, and warm-ups
+/// plus precondition resets before `startMeasuring()` — setup intervals
+/// never enter the measured kind's sample set. The guarded destination
+/// is macOS; the same class runs on a device destination as a separate,
+/// manual run (see the latency extension in
+/// `LatencyDeviceTests.swift`).
 final class InteractionPerformanceTests: XCTestCase {
-    private let pace = 80
+    private static let subsystem = "app.readlater"
+    private static let category = "interaction"
+    private let pace = 2000
 
-    func testDeveloperInteractionDriverCompletes() throws {
-        let fixture = try Self.fixtureText()
-        let warmups = Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 3)
-        let measured = Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 20)
-        let counts: InteractionCounts
-        do {
-            counts = try InteractionCounts(warmups: warmups, measured: measured)
-        } catch {
-            XCTFail("invalid interaction counts: \(error)")
-            return
+    /// The presentation fixture's linked block: one word per line, so the
+    /// tap point for a hit (`susurrus`, line one) and a miss (`zxqv`,
+    /// line two) is deterministic. SetUp calibration proves which
+    /// candidate point lands each word (ground truth: `lookup.start`
+    /// telemetry), and the measured iterations reuse that one point.
+    private let hitWord = "susurrus"
+    private let missWord = "zxqv"
+    private let hitPointY: CGFloat = 0.25
+    private let missPointY: CGFloat = 0.75
+    private let candidateXs: [CGFloat] = [0.1, 0.05, 0.02, 0.08]
+
+    /// The harness methods that need the setUp launch. The latency
+    /// extension methods launch their own app (or skip before touching
+    /// it), so setUp stays out of their way.
+    private static let harnessMethods: Set<String> = [
+        "testPlayPerformance", "testPausePerformance", "testScrubPerformance",
+        "testSpeedPerformance", "testLookupHitPerformance",
+        "testLookupMissPerformance", "testLookupPresentPerformance",
+        "testLookupResumePerformance", "testCardClosePerformance",
+    ]
+    private static let lookupMethods: Set<String> = [
+        "testLookupHitPerformance", "testLookupMissPerformance",
+        "testLookupPresentPerformance", "testLookupResumePerformance",
+        "testCardClosePerformance",
+    ]
+
+    private var app: XCUIApplication!
+    private var directory: URL!
+    private var store: URL!
+    private var warmups = 2
+    private var measured = 10
+    private var hitPoint = CGVector(dx: 0.1, dy: 0.25)
+    private var missPoint = CGVector(dx: 0.1, dy: 0.75)
+    private var speedUpNext = true
+    private var scrubForwardNext = true
+
+    /// The one shared launch for the whole class. The latency legs
+    /// terminate the app by bundle id in their own runs, so reuse is
+    /// state-checked on every setUp and relaunched when dead.
+    private static var sharedApp: XCUIApplication?
+    private static var sharedDirectory: URL?
+    private static var sharedStore: URL?
+    private static var sharedHitPoint = CGVector(dx: 0.1, dy: 0.25)
+    private static var sharedMissPoint = CGVector(dx: 0.1, dy: 0.75)
+    private static var calibrated = false
+
+    override func setUpWithError() throws {
+        guard Self.harnessMethods.contains(where: { name.contains($0) }) else { return }
+        warmups = max(0, Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 2))
+        measured = max(1, Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 10))
+
+        if let sharedApp = Self.sharedApp, sharedApp.state == .runningForeground {
+            app = sharedApp
+            directory = Self.sharedDirectory
+            store = Self.sharedStore
+            hitPoint = Self.sharedHitPoint
+            missPoint = Self.sharedMissPoint
+            // A previous method may have left a card open or playback
+            // running (it asserts its own end state, but a failure can
+            // strand either), and the shared voice has been advancing
+            // through the article the whole suite. Reset to the paused,
+            // card-closed, article-start state every method assumes:
+            // scrubbing to the top while paused latches word zero
+            // without playing.
+            closeCardIfOpen(app)
+            ensurePaused(app)
+            resetPositionToStart(app)
+        } else {
+            Self.sharedApp = nil
+            Self.calibrated = false
+            directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
+            store = directory.appendingPathComponent("store", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            // A run left over from an earlier suite makes launch() fail
+            // with "Failed to terminate"; clear it first, as the device
+            // latency legs do.
+            XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
+            app = AppLauncher.launch(extraArguments: [
+                "--debug.article=reader-presentation-fixture",
+                "--debug.voice=scripted",
+                "--debug.voice-pace=\(pace)",
+                "--debug.telemetryDir=\(directory.path)",
+                "--debug.storeDir=\(store.path)",
+            ])
+            Self.sharedApp = app
+            Self.sharedDirectory = directory
+            Self.sharedStore = store
+            openFixture(app)
         }
-        let iterations = counts.iterations
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
-        let store = directory.appendingPathComponent("store", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "--debug.seedTextB64=\(Data(fixture.utf8).base64EncodedString())",
-            "--debug.voice=scripted",
-            "--debug.voice-pace=\(pace)",
-            "--debug.interactions=\(iterations)",
-            "--debug.warmups=\(warmups)",
-            "--debug.telemetryDir=\(directory.path)",
-            "--debug.storeDir=\(store.path)",
-        ]
-        defer {
-            app.terminate()
+        // Calibration runs before any manualStart: excluded from every
+        // sample set by construction. Once per shared launch.
+        if Self.lookupMethods.contains(where: { name.contains($0) }), !Self.calibrated {
+            calibrateLookupPoints(app)
+            Self.sharedHitPoint = hitPoint
+            Self.sharedMissPoint = missPoint
+            Self.calibrated = true
+        }
+    }
+
+    override func tearDownWithError() throws {
+        // Frame counters (#174) publish cumulative snapshots after every
+        // harness method, before class tearDown deletes the shared
+        // telemetry directory. Order-independent: the workflow recovers
+        // the latest `frame-counters_` / `interaction-telemetry_`
+        // attachments by manifest timestamp. Diagnostic only, warn-only.
+        if Self.harnessMethods.contains(where: { name.contains($0) }), directory != nil {
+            publishFrameCounters()
+        }
+        // The shared launch outlives instance tearDown by design; class
+        // tearDown terminates it once for the suite.
+        app = nil
+        directory = nil
+        store = nil
+    }
+
+    override class func tearDown() {
+        Self.sharedApp?.terminate()
+        if let directory = Self.sharedDirectory {
             try? FileManager.default.removeItem(at: directory)
         }
+        Self.sharedApp = nil
+        Self.sharedDirectory = nil
+        Self.sharedStore = nil
+        Self.calibrated = false
+        super.tearDown()
+    }
 
-        app.launch()
-        XCTAssertTrue(
-            app.wait(for: .runningForeground, timeout: 30),
-            "the Developer app did not reach the foreground"
-        )
-        let reader = app.descendants(matching: .any)[AccessibilityID.readerTitle]
-        XCTAssertTrue(
-            reader.waitForExistence(timeout: 20),
-            "the seeded article did not open in the reader"
-        )
+    // MARK: - Measured kinds
 
-        let events = waitForRun(in: directory, timeout: 180)
-        try assertRun(
-            events,
-            fixture: fixture,
-            warmups: warmups,
-            measured: measured,
-            iterations: iterations
+    func testPlayPerformance() {
+        for _ in 0 ..< warmups {
+            ensurePaused(app)
+            playAct(app)
+            ensurePaused(app)
+        }
+        measureKind("play") { ensurePaused(app) } act: { playAct(app) }
+        assertStoreUsed()
+    }
+
+    func testPausePerformance() {
+        for _ in 0 ..< warmups {
+            ensurePlaying(app)
+            pauseAct(app)
+        }
+        measureKind("pause") { ensurePlaying(app) } act: { pauseAct(app) }
+        assertStoreUsed()
+    }
+
+    func testScrubPerformance() {
+        for _ in 0 ..< warmups {
+            ensurePlaying(app)
+            scrubAct(app)
+        }
+        measureKind("scrub") { ensurePlaying(app) } act: { scrubAct(app) }
+        assertStoreUsed()
+    }
+
+    func testSpeedPerformance() {
+        for _ in 0 ..< warmups {
+            ensurePlaying(app)
+            speedAct(app)
+        }
+        measureKind("speed") { ensurePlaying(app) } act: { speedAct(app) }
+        assertStoreUsed()
+    }
+
+    func testLookupPresentPerformance() {
+        // No live voice needed: the tap opens the card from the paused
+        // state, so playback never advances during this method.
+        for _ in 0 ..< warmups {
+            driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
+        }
+        measureKind("lookup.present") {
+            closeCardIfOpen(app)
+            scrollLinkedBlockIntoView(app)
+        } act: { presentAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    func testLookupHitPerformance() {
+        for _ in 0 ..< warmups {
+            driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
+        }
+        measureKind("lookup.hit") {
+            closeCardIfOpen(app)
+            scrollLinkedBlockIntoView(app)
+        } act: { lookupHitAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    func testLookupMissPerformance() {
+        for _ in 0 ..< warmups {
+            driveLookup(app, point: missPoint, word: missWord, expected: .miss)
+        }
+        measureKind("lookup.miss") {
+            closeCardIfOpen(app)
+            scrollLinkedBlockIntoView(app)
+        } act: { lookupMissAct(app) }
+        assertLookupTelemetry(word: missWord, event: TelemetryName.lookupMiss)
+    }
+
+    func testLookupResumePerformance() {
+        // The one lookup kind that needs a live voice at open, so the
+        // close has a resumed speech state to observe.
+        for _ in 0 ..< warmups {
+            openCardWhilePlaying(app, point: hitPoint)
+            resumeAct(app)
+        }
+        measureKind("lookup.resume") {
+            openCardWhilePlaying(app, point: hitPoint)
+        } act: { resumeAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    func testCardClosePerformance() {
+        for _ in 0 ..< warmups {
+            openCard(app, point: hitPoint)
+            cardCloseAct(app)
+        }
+        measureKind("card.close") {
+            openCard(app, point: hitPoint)
+        } act: { cardCloseAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    // MARK: - Measure blocks
+
+    /// One block per kind. The precondition reset runs before
+    /// `startMeasuring()`; the act drives the real control and waits for
+    /// the observed state change before `stopMeasuring()`.
+    private func measureKind(
+        _ name: String,
+        precondition: () -> Void,
+        act: () -> Void
+    ) {
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        options.iterationCount = measured
+        measure(metrics: [Self.metric(name)], options: options) {
+            precondition()
+            startMeasuring()
+            act()
+            stopMeasuring()
+        }
+    }
+
+    private static func metric(_ name: String) -> XCTMetric {
+        XCTOSSignpostMetric(subsystem: subsystem, category: category, name: name)
+    }
+
+    // MARK: - Acts (measured section: drive, then wait for observed state)
+
+    private func playAct(_ app: XCUIApplication) {
+        tapPlayToggle(app, expect: "Pause", message: "play did not reach the speaking state")
+    }
+
+    private func pauseAct(_ app: XCUIApplication) {
+        tapPlayToggle(app, expect: "Play", message: "pause did not reach the paused state")
+    }
+
+    /// One tap, plus one re-tap only when the label provably never
+    /// flipped (a lost synthesized click emits no handler interval, so
+    /// the measured sample still comes from exactly one handler entry).
+    private func tapPlayToggle(_ app: XCUIApplication, expect: String, message: String) {
+        let play = playButton(app)
+        JourneySteps.tap(app, play)
+        if pollReaderLabel(expect, on: play, timeout: 2) { return }
+        JourneySteps.tap(app, play)
+        waitForReaderLabel(expect, on: app, message)
+    }
+
+    private func speedAct(_ app: XCUIApplication) {
+        let speed = app.buttons[AccessibilityID.readerSpeed]
+        let before = JourneySteps.displayed(speed)
+        let stepper = app.buttons[speedUpNext ? AccessibilityID.railSpeedPlus : AccessibilityID.railSpeedMinus]
+        XCTAssertTrue(
+            stepper.waitForExistence(timeout: Waits.state),
+            "the speed stepper is missing"
         )
+        JourneySteps.tap(app, stepper)
+        speedUpNext.toggle()
+        // Observed state: the speed control reads a different value.
+        // Poll the displayed text rather than constructing the stepped
+        // label, whose wording differs by platform.
+        let deadline = Date().addingTimeInterval(Waits.state)
+        while Date() < deadline && JourneySteps.displayed(speed) == before {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertNotEqual(
+            JourneySteps.displayed(speed), before,
+            "the speed did not change"
+        )
+    }
+
+    private func scrubAct(_ app: XCUIApplication) {
+        let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
+        XCTAssertTrue(
+            progress.waitForExistence(timeout: Waits.screen),
+            "the reading progress element is missing"
+        )
+        let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
+        let dy: CGFloat = scrubForwardNext ? 0.6 : 0.3
+        scrubForwardNext.toggle()
+        // The rail's drag gesture has minimum distance zero, so a tap on
+        // the track commits a scrub to the tapped fraction (the M10 seek
+        // shape), and playback resumes from it.
+        JourneySteps.front(app)
+        let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy))
+        #if os(macOS)
+        coordinate.click()
+        #else
+        coordinate.tap()
+        #endif
+        XCTAssertTrue(
+            pollTelemetry(timeout: Waits.state) {
+                $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
+            },
+            "the scrub did not commit"
+        )
+    }
+
+    private func presentAct(_ app: XCUIApplication) {
+        _ = tapWordUntilLookup(app, at: hitPoint)
+        XCTAssertTrue(
+            hitCard(app).waitForExistence(timeout: Waits.state),
+            "the hit card did not appear"
+        )
+    }
+
+    private func lookupHitAct(_ app: XCUIApplication) {
+        let baseline = tapWordUntilLookup(app, at: hitPoint)
+        XCTAssertTrue(
+            waitForLookupOutcome(app, word: hitWord, expected: .hit, baseline: baseline),
+            "the hit word did not resolve as a hit"
+        )
+    }
+
+    private func lookupMissAct(_ app: XCUIApplication) {
+        let baseline = tapWordUntilLookup(app, at: missPoint)
+        XCTAssertTrue(
+            waitForLookupOutcome(app, word: missWord, expected: .miss, baseline: baseline),
+            "the miss word did not resolve as a miss"
+        )
+    }
+
+    private func resumeAct(_ app: XCUIApplication) {
+        dismissCard(app)
+        // A scrim tap can miss under load; re-tapping before the close
+        // lands is safe here because the lookup.resume interval begins
+        // only when closeCard is actually entered, so exactly one
+        // interval per iteration still holds.
+        if pollReaderLabel("Pause", on: playButton(app), timeout: 2) { return }
+        dismissCard(app)
+        waitForReaderLabel("Pause", on: app, "the voice did not resume after the card closed")
+    }
+
+    private func cardCloseAct(_ app: XCUIApplication) {
+        dismissCard(app)
+        XCTAssertTrue(
+            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            "the card did not close"
+        )
+    }
+
+    /// Unmeasured lookup drive used by warm-ups: tap, confirm by
+    /// telemetry ground truth, close, and let playback resume.
+    private func driveLookup(
+        _ app: XCUIApplication, point: CGVector, word: String, expected: LookupKind
+    ) {
+        scrollLinkedBlockIntoView(app)
+        let baseline = tapWordUntilLookup(app, at: point)
+        XCTAssertTrue(
+            waitForLookupOutcome(app, word: word, expected: expected, baseline: baseline),
+            "the lookup did not resolve as expected"
+        )
+        dismissCard(app)
+        XCTAssertTrue(
+            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            "the lookup card did not close"
+        )
+    }
+
+    // MARK: - Preconditions (outside every measured window)
+
+    private func ensurePlaying(_ app: XCUIApplication) {
+        let play = playButton(app)
+        if play.label == "Pause" { return }
+        XCTAssertEqual(play.label, "Play", "the reader is not in a playable state")
+        tapUntilLabel("Pause", on: play, app: app, "playback did not start during setup")
+    }
+
+    private func ensurePaused(_ app: XCUIApplication) {
+        let play = playButton(app)
+        if play.label == "Play" { return }
+        XCTAssertEqual(play.label, "Pause", "the reader is not playing")
+        tapUntilLabel("Play", on: play, app: app, "playback did not pause during setup")
+    }
+
+    /// Setup-only tap with one retry: a first click on an activating
+    /// macOS window can be swallowed, and a precondition is allowed to
+    /// tap twice (its intervals sit outside every measured window).
+    private func tapUntilLabel(
+        _ expected: String, on play: XCUIElement, app: XCUIApplication, _ message: String
+    ) {
+        for _ in 0 ..< 2 {
+            JourneySteps.tap(app, play)
+            if pollReaderLabel(expected, on: play, timeout: 3) { return }
+        }
+        XCTAssertTrue(pollReaderLabel(expected, on: play, timeout: Waits.state), message)
+    }
+
+    private func pollReaderLabel(
+        _ expected: String, on element: XCUIElement, timeout: TimeInterval
+    ) -> Bool {
+        let predicate = NSPredicate(format: "label == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    /// A measured lookup act leaves its card open at stopMeasuring; the
+    /// next iteration's precondition closes it (outside the window) so
+    /// the play tap is not swallowed by the open card.
+    private func closeCardIfOpen(_ app: XCUIApplication) {
+        guard eitherCard(app).exists else { return }
+        dismissCard(app)
+        XCTAssertTrue(
+            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            "the previous lookup card did not close during setup"
+        )
+    }
+
+    /// Opens the card with a live voice, minimizing playing time before
+    /// the tap: scroll while paused, start playback, tap at once. The
+    /// scripted voice advances a word per pace tick, and burning the
+    /// article before the tap would leave nothing to resume.
+    private func openCardWhilePlaying(_ app: XCUIApplication, point: CGVector) {
+        ensurePaused(app)
+        scrollLinkedBlockIntoView(app)
+        ensurePlaying(app)
+        _ = tapWordUntilLookup(app, at: point)
+        XCTAssertTrue(
+            eitherCard(app).waitForExistence(timeout: Waits.state),
+            "the precondition card did not open"
+        )
+    }
+
+    /// Paused scrub to the article top, so the shared session's word
+    /// cursor restarts for each method instead of running dry. Setup
+    /// only: the scrub interval it emits sits outside every window.
+    private func resetPositionToStart(_ app: XCUIApplication) {
+        let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
+        guard progress.waitForExistence(timeout: Waits.screen) else { return }
+        let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
+        JourneySteps.front(app)
+        let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        #if os(macOS)
+        coordinate.click()
+        #else
+        coordinate.tap()
+        #endif
+        _ = pollTelemetry(timeout: 3) {
+            $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
+        }
+    }
+
+    private func openCard(_ app: XCUIApplication, point: CGVector) {
+        scrollLinkedBlockIntoView(app)
+        _ = tapWordUntilLookup(app, at: point)
+        XCTAssertTrue(
+            eitherCard(app).waitForExistence(timeout: Waits.state),
+            "the precondition card did not open"
+        )
+    }
+
+    // MARK: - Lookup tapping and telemetry ground truth
+
+    private enum LookupKind {
+        case hit
+        case miss
+    }
+
+    /// Proves, from `lookup.start` telemetry, which candidate point lands
+    /// the hit word and which lands the miss word. Bounded attempts over
+    /// the deterministic line points; no grid search.
+    private func calibrateLookupPoints(_ app: XCUIApplication) {
+        hitPoint = calibrate(app, word: hitWord, y: hitPointY, expected: .hit)
+        scrollLinkedBlockIntoView(app)
+        missPoint = calibrate(app, word: missWord, y: missPointY, expected: .miss)
+        scrollLinkedBlockIntoView(app)
+    }
+
+    private func calibrate(
+        _ app: XCUIApplication, word: String, y: CGFloat, expected: LookupKind
+    ) -> CGVector {
+        for dx in candidateXs {
+            let point = CGVector(dx: dx, dy: y)
+            scrollLinkedBlockIntoView(app)
+            let baseline = tapWordUntilLookup(app, at: point)
+            if waitForLookupOutcome(app, word: word, expected: expected, timeout: 5, baseline: baseline) {
+                if eitherCard(app).exists {
+                    dismissCard(app)
+                    _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
+                }
+                return point
+            }
+            if eitherCard(app).exists {
+                dismissCard(app)
+                _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
+            }
+            scrollLinkedBlockIntoView(app)
+        }
+        let kindName = expected == .hit ? "hit" : "miss"
+        XCTFail("no candidate point landed the \(kindName) word \(word)")
+        return CGVector(dx: candidateXs[0], dy: y)
+    }
+
+    /// Taps the word and returns the telemetry baseline captured before
+    /// the tap that landed. A synthesized click can vanish under load
+    /// (the window was still activating); a tap that never reached the
+    /// reader emits no lookup.start, no card and no interval, so one
+    /// re-tap — gated on neither having landed — cannot double a
+    /// sample. Known residual flake: a tap that reaches the reader but
+    /// lands off-word also emits nothing and is re-tapped once at the
+    /// same point, which cannot fix a wrong point; calibration's
+    /// candidate points and the measured acts' telemetry asserts are
+    /// what catch that case.
+    @discardableResult
+    private func tapWordUntilLookup(_ app: XCUIApplication, at point: CGVector) -> Int {
+        var baseline = telemetryEvents().count
+        tapWord(app, at: point)
+        let landed = pollTelemetry(timeout: 2.5) { events in
+            events.dropFirst(min(baseline, events.count))
+                .contains { $0.event == TelemetryName.lookupStart }
+        }
+        if landed || eitherCard(app).exists { return baseline }
+        baseline = telemetryEvents().count
+        tapWord(app, at: point)
+        return baseline
+    }
+
+    private func tapWord(_ app: XCUIApplication, at point: CGVector) {
+        let block = linkedBlock(app)
+        XCTAssertTrue(
+            block.waitForExistence(timeout: Waits.screen),
+            "the linked-word block never surfaced"
+        )
+        JourneySteps.front(app)
+        let coordinate = block.coordinate(withNormalizedOffset: point)
+        #if os(macOS)
+        coordinate.click()
+        #else
+        coordinate.tap()
+        #endif
+    }
+
+    /// Waits until telemetry pairs a `lookup.start` for `word` with the
+    /// expected resolution event. This is the ground truth for hit and
+    /// miss; the card element is never the judge.
+    @discardableResult
+    private func waitForLookupOutcome(
+        _ app: XCUIApplication, word: String, expected: LookupKind,
+        timeout: TimeInterval = Waits.state, baseline: Int
+    ) -> Bool {
+        let eventName = expected == .hit ? TelemetryName.lookupHit : TelemetryName.lookupMiss
+        // Only events after the pre-tap baseline count: a stale start
+        // from an earlier tap must never satisfy this tap's wait.
+        let landed = pollTelemetry(timeout: timeout) { events in
+            let fresh = events.dropFirst(min(baseline, events.count))
+            // Offset within the slice, not its absolute index: dropFirst
+            // counts elements from the slice start.
+            guard let start = fresh.enumerated().first(where: { _, event in
+                event.event == TelemetryName.lookupStart && event.fields["word"] == word
+            })?.offset else { return false }
+            return fresh.dropFirst(start + 1).contains { $0.event == eventName }
+        }
+        // Calibration probes wrong points on purpose: a miss here is a
+        // failed probe, not a test failure. Measured acts pass the full
+        // timeout and fail below when the outcome never lands.
+        guard landed else { return false }
+        if expected == .hit {
+            XCTAssertTrue(hitCard(app).waitForExistence(timeout: Waits.state), "the hit card did not appear")
+        } else {
+            XCTAssertTrue(missCard(app).waitForExistence(timeout: Waits.state), "the miss card did not appear")
+        }
+        return true
+    }
+
+    private func assertLookupTelemetry(word: String, event: String) {
+        let events = telemetryEvents()
+        XCTAssertGreaterThan(
+            events.filter { $0.event == TelemetryName.lookupStart && $0.fields["word"] == word }.count, 0,
+            "no lookup.start for \(word) landed"
+        )
+        XCTAssertGreaterThan(
+            events.filter { $0.event == event }.count, 0,
+            "no \(event) landed"
+        )
+    }
+
+    private func assertStoreUsed() {
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: store.appendingPathComponent("store.sqlite").path),
             "the run did not use the requested store directory"
         )
-        // Frame counters are diagnostics (#126, #174): publish them before
-        // the defer deletes the telemetry directory. Warn-only: a failure
-        // here never fails the run.
-        publishFrameCounters(events, warmups: warmups, measured: measured, in: directory)
     }
 
-    /// Tap/scrub (and speed/playback) frames-over-budget counts, computed
-    /// with the legacy judge's rules (`tools/telemetrybench` `frame_counters`:
-    /// measured play/pause rows paired with the tap window preceding each,
-    /// warm-ups skipped for the other windows, gaps over the 60 Hz budget).
-    /// Written before the telemetry directory is deleted, as a kept XCTest
-    /// attachment and, when the workflow names an output path, as a file the
-    /// interaction job publishes into its summary and artifact.
-    private func publishFrameCounters(
-        _ events: [TelemetryEvent], warmups: Int, measured: Int, in directory: URL
+    // MARK: - Reader fixture and elements
+
+    private func openFixture(_ app: XCUIApplication) {
+        let library = app.buttons[AccessibilityID.entryLibrary]
+        XCTAssertTrue(
+            library.waitForExistence(timeout: Waits.screen),
+            "the entry screen did not appear"
+        )
+        JourneySteps.tap(app, library)
+        let row = JourneySteps.texts(app, id: "Reader Presentation Fixture")
+        XCTAssertTrue(
+            row.waitForExistence(timeout: Waits.screen),
+            "the fixture row is missing"
+        )
+        JourneySteps.tap(app, row)
+        let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
+        XCTAssertTrue(
+            title.waitForExistence(timeout: Waits.screen),
+            "the reader did not open"
+        )
+        XCTAssertEqual(
+            JourneySteps.displayed(title),
+            "Reader Presentation Fixture",
+            "the reader presentation fixture is not the open article"
+        )
+    }
+
+    private func playButton(_ app: XCUIApplication) -> XCUIElement {
+        let play = app.buttons[AccessibilityID.readerPlayPause]
+        XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+        return play
+    }
+
+    private func linkedBlock(_ app: XCUIApplication) -> XCUIElement {
+        app.textViews.matching(
+            NSPredicate(format: "value CONTAINS[c] %@ OR label CONTAINS[c] %@", missWord, missWord)
+        ).firstMatch
+    }
+
+    /// Pages the outer wash until the linked block is hittable, as the
+    /// lookup journey does. Bounded; setup only, never measured.
+    private func scrollLinkedBlockIntoView(_ app: XCUIApplication) {
+        let block = linkedBlock(app)
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        XCTAssertTrue(
+            block.waitForExistence(timeout: Waits.screen),
+            "the linked-word block never surfaced"
+        )
+        for _ in 0 ..< 15 {
+            if block.exists, block.isHittable { return }
+            wash.swipeUp()
+        }
+        XCTAssertTrue(block.isHittable, "the linked-word block is not hittable")
+    }
+
+    private func hitCard(_ app: XCUIApplication) -> XCUIElement {
+        // SwiftUI exposes `.accessibilityElement(children: .contain)` as a
+        // group on macOS and as an other element on iOS.
+        #if os(macOS)
+        app.groups[AccessibilityID.lookupCard]
+        #else
+        app.otherElements[AccessibilityID.lookupCard]
+        #endif
+    }
+
+    private func missCard(_ app: XCUIApplication) -> XCUIElement {
+        #if os(macOS)
+        app.groups[AccessibilityID.missCard]
+        #else
+        app.otherElements[AccessibilityID.missCard]
+        #endif
+    }
+
+    private func eitherCard(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier == %@ OR identifier == %@",
+                AccessibilityID.lookupCard, AccessibilityID.missCard
+            )
+        ).firstMatch
+    }
+
+    /// Closes the open card through its real dismiss surface: the scrim
+    /// tap on macOS, the Close button elsewhere.
+    private func dismissCard(_ app: XCUIApplication) {
+        guard eitherCard(app).exists else { return }
+        JourneySteps.front(app)
+        #if os(macOS)
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).click()
+        #else
+        let close = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Close")
+        ).firstMatch
+        JourneySteps.tap(app, close)
+        #endif
+    }
+
+    // MARK: - Waits and telemetry
+
+    private func waitForReaderLabel(
+        _ expected: String, on app: XCUIApplication, _ message: String
     ) {
-        let report = Self.frameCounterReport(events, warmups: warmups, measured: measured)
+        let target = playButton(app)
+        let predicate = NSPredicate(format: "label == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: target)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [expectation], timeout: Waits.state), .completed,
+            message
+        )
+    }
+
+    private func pollTelemetry(
+        timeout: TimeInterval, where predicate: ([TelemetryEvent]) -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if predicate(telemetryEvents()) { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return predicate(telemetryEvents())
+    }
+
+    private func telemetryEvents() -> [TelemetryEvent] {
+        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8)
+        else { return [] }
+        let decoder = JSONDecoder()
+        return text.split(separator: "\n").compactMap {
+            try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
+        }
+    }
+
+    // MARK: - Frame counters (#174, diagnostics)
+
+    /// Tap/scrub (and speed/playback) frames-over-budget counts from the
+    /// shared run's telemetry, published as kept attachments before class
+    /// tearDown deletes the telemetry directory. The new harness emits no
+    /// `benchmark.interaction` rows to pair tap windows against (the old
+    /// driver is gone), so warm-up exclusion is per-type drop-first-N in
+    /// file order: tap drops `2 * warmups` (play + pause warm-up acts),
+    /// the other windows drop `warmups`. Counts cover the whole shared
+    /// run (measured acts plus resets/calibration windows) and are
+    /// diagnostics: warn-only, never a gate, never a failed run.
+    private func publishFrameCounters() {
+        let report = Self.frameCounterReport(
+            telemetryEvents(), warmups: warmups, measured: measured)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(report) else { return }
@@ -93,24 +800,21 @@ final class InteractionPerformanceTests: XCTestCase {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url)
         }
-        // Raw telemetry rides the same attachment channel (the env copy
-        // below is a best-effort second path; env vars do not reliably
-        // reach this runner process, see `environment`).
         let telemetryURL = directory.appendingPathComponent(TelemetryLog.defaultFileName)
         if let telemetry = try? Data(contentsOf: telemetryURL) {
             let raw = XCTAttachment(
                 data: telemetry, uniformTypeIdentifier: "public.jsonl")
-            raw.name = "telemetry.jsonl"
+            raw.name = "interaction-telemetry.jsonl"
             raw.lifetime = .keepAlways
-            XCTContext.runActivity(named: "telemetry") { activity in
+            XCTContext.runActivity(named: "interaction telemetry") { activity in
                 activity.add(raw)
             }
-        }
-        if let out = Self.environment("READ_LATER_BENCH_TELEMETRY_OUT") {
-            let url = URL(fileURLWithPath: out)
-            try? FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.copyItem(at: telemetryURL, to: url)
+            if let out = Self.environment("READ_LATER_BENCH_TELEMETRY_OUT") {
+                let url = URL(fileURLWithPath: out)
+                try? FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? telemetry.write(to: url)
+            }
         }
     }
 
@@ -123,6 +827,7 @@ final class InteractionPerformanceTests: XCTestCase {
         var budgetMs: Double
         var warmups: Int
         var measured: Int
+        var counting: String
         var counters: [String: Counter]
     }
 
@@ -139,58 +844,18 @@ final class InteractionPerformanceTests: XCTestCase {
                 n: windows.count
             )
         }
-        count("tap.framesOverBudget", measuredTapEvents(events))
-        count(
-            "scrub.framesOverBudget",
-            measuredEvents(events, TelemetryName.frameScrubWindow, skip: warmups)
-        )
-        count(
-            "speed.framesOverBudget",
-            measuredEvents(events, "frame.speed_window", skip: warmups)
-        )
-        count(
-            "playback.framesOverBudget",
-            measuredEvents(events, "frame.playback_window", skip: warmups)
-        )
-        return FrameCounterReport(
-            budgetMs: frameBudgetMs, warmups: warmups, measured: measured, counters: counters)
-    }
-
-    /// Measured windows of one frame event, warm-ups excluded.
-    private static func measuredEvents(
-        _ events: [TelemetryEvent], _ name: String, skip: Int
-    ) -> [TelemetryEvent] {
-        Array(events.filter { $0.event == name }.dropFirst(skip))
-    }
-
-    /// Pair each measured play/pause row with the tap window that precedes
-    /// it (within half a second, none reused), as the legacy judge does.
-    private static func measuredTapEvents(_ events: [TelemetryEvent]) -> [TelemetryEvent] {
-        let taps = events.filter { $0.event == TelemetryName.frameTapWindow }
-            .sorted { $0.t < $1.t }
-        var used = [Bool](repeating: false, count: taps.count)
-        let rows = events.filter {
-            $0.event == TelemetryName.benchmarkInteraction
-                && $0.fields["warmup"] != "1"
-                && ($0.fields["kind"] == "play" || $0.fields["kind"] == "pause")
-        }.sorted { $0.t < $1.t }
-        var lastRow = -Double.infinity
-        var out: [TelemetryEvent] = []
-        for row in rows {
-            var best: Int?
-            for (index, tap) in taps.enumerated() {
-                if used[index] || tap.t <= lastRow || tap.t > row.t || row.t - tap.t > 0.5 {
-                    continue
-                }
-                if best == nil || tap.t > taps[best!].t { best = index }
-            }
-            if let best {
-                used[best] = true
-                out.append(taps[best])
-            }
-            lastRow = row.t
+        func windows(_ name: String, drop: Int) -> [TelemetryEvent] {
+            Array(events.filter { $0.event == name }.dropFirst(drop))
         }
-        return out
+        count("tap.framesOverBudget", windows(TelemetryName.frameTapWindow, drop: warmups * 2))
+        count("scrub.framesOverBudget", windows(TelemetryName.frameScrubWindow, drop: warmups))
+        count("speed.framesOverBudget", windows("frame.speed_window", drop: warmups))
+        count("playback.framesOverBudget", windows("frame.playback_window", drop: warmups))
+        return FrameCounterReport(
+            budgetMs: frameBudgetMs, warmups: warmups, measured: measured,
+            counting: "per-type drop-first-N over the shared run (new harness; "
+                + "no benchmark.interaction pairing)",
+            counters: counters)
     }
 
     /// One over-budget frame is one adjacent gap above the 60 Hz budget. The
@@ -213,10 +878,12 @@ final class InteractionPerformanceTests: XCTestCase {
     // MARK: - XCTHitchMetric probe (#174)
 
     /// Dispatch-only probe: does `XCTHitchMetric(application:)` emit on the
-    /// pinned runner, and does it respond to a deliberate main-thread hitch?
-    /// The workflow sets `READ_LATER_BENCH_HITCH_PROBE=1` on dispatch only;
-    /// pull requests skip without launching the app. Two tests keep the
-    /// no-hitch and hitch values separable in the exported xcresult metrics.
+    /// pinned runner, and does it respond to a deliberate main-thread hitch
+    /// as wired here? The workflow touches the marker file on dispatch and
+    /// removes it in its summary step; pull requests skip without
+    /// launching. Probe methods are not in `harnessMethods`, so setUp
+    /// leaves the shared launch alone and each probe launches (and
+    /// terminates) its own app instance in its own telemetry directory.
     func testXCTHitchMetricNoHitch() throws {
         try hitchProbe(hitch: false)
     }
@@ -225,11 +892,8 @@ final class InteractionPerformanceTests: XCTestCase {
         try hitchProbe(hitch: true)
     }
 
-    /// The workflow touches this on dispatch. Env vars do not reliably
-    /// reach the UI-test runner process (proven on the pinned runner:
-    /// the frame-counter env copy never arrived), so the marker file on
-    /// the shared host is the gate that provably lands. Locally, touch
-    /// the same path to run the probe by hand.
+    /// The workflow touches this on dispatch. Env vars are checked too,
+    /// but the marker on the shared host is the gate that provably lands.
     private static let hitchProbeMarkerPath = "/tmp/readlater-hitch-probe-enabled"
 
     private func hitchProbe(hitch: Bool) throws {
@@ -245,84 +909,61 @@ final class InteractionPerformanceTests: XCTestCase {
         }
     }
 
-    /// One measured launch of the scripted interaction driver. The first
-    /// probe attempt measured an idle entry screen (no driver, so the
-    /// reader never opened) and both variants exported zero hitches; the
-    /// driver keeps frames flowing and opens the reader, which is the
-    /// surface a hitch metric has to answer on. The hitch variant creates
-    /// the trigger file once `reader.entered` lands for this launch, so
-    /// the deliberate 250 ms main-thread block falls inside playback.
-    /// Two iterations per variant keep the dispatch cost bounded while
-    /// still recording two values per series.
     @available(macOS 26.0, *)
     private func hitchProbeAvailable(hitch: Bool) throws {
-        let fixture = try Self.fixtureText()
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-hitch-\(UUID().uuidString)", isDirectory: true)
         let store = directory.appendingPathComponent("store", isDirectory: true)
         let trigger = directory.appendingPathComponent("hitch-trigger")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "--debug.seedTextB64=\(Data(fixture.utf8).base64EncodedString())",
+        let app = AppLauncher.launch(extraArguments: [
+            "--debug.article=reader-presentation-fixture",
             "--debug.voice=scripted",
             "--debug.voice-pace=\(pace)",
-            "--debug.interactions=4",
-            "--debug.warmups=1",
             "--debug.telemetryDir=\(directory.path)",
             "--debug.storeDir=\(store.path)",
             "--debug.hitchTrigger=\(trigger.path)",
             "--debug.hitchMs=250",
-        ]
+        ])
         defer {
             app.terminate()
-            attachTelemetry(in: directory)
+            attachProbeTelemetry(in: directory)
             try? FileManager.default.removeItem(at: directory)
         }
+        openFixture(app)
+        ensurePaused(app)
 
         let options = XCTMeasureOptions()
         options.iterationCount = 2
         measure(metrics: [XCTHitchMetric(application: app)], options: options) {
-            app.terminate()
-            let eventsSoFar = self.telemetryEvents(in: directory)
-            let entered = eventsSoFar.filter { $0.event == TelemetryName.readerEntered }.count
-            let done = eventsSoFar.filter { $0.event == TelemetryName.benchmarkDone }.count
-            app.launch()
-            _ = app.wait(for: .runningForeground, timeout: 30)
-            // Wait for this launch's reader entry, then hitch (or not)
-            // while the driver is playing frames.
-            _ = self.waitForTelemetryEvent(
-                in: directory, name: TelemetryName.readerEntered,
-                count: entered + 1, timeout: 60)
             if hitch {
                 FileManager.default.createFile(atPath: trigger.path, contents: Data())
             }
-            _ = self.waitForTelemetryEvent(
-                in: directory, name: TelemetryName.benchmarkDone,
-                count: done + 1, timeout: 180)
+            playAct(app)
+            // Hold playback open past the app-side trigger poll and the
+            // 250 ms block, with frames flowing.
+            Thread.sleep(forTimeInterval: 1.0)
+            pauseAct(app)
             try? FileManager.default.removeItem(at: trigger)
-            app.terminate()
         }
-        let events = telemetryEvents(in: directory)
-        let failed = events.filter { $0.event == TelemetryName.benchmarkFailed }
+
+        let events = probeTelemetryEvents(in: directory)
         XCTAssertTrue(
-            failed.isEmpty,
-            "the probe driver failed: \(failed.first?.fields["reason"] ?? "unknown")"
-        )
-        XCTAssertTrue(
-            events.contains { $0.event == TelemetryName.benchmarkDone },
-            "the probe driver did not complete"
+            events.contains { $0.event == TelemetryName.readerEntered },
+            "the probe launch did not open the reader"
         )
         if hitch {
-            XCTAssertTrue(
-                events.contains { $0.event == "debug.hitch" },
-                "the app never consumed the hitch trigger; a zero hitch value proves nothing"
+            let consumed = events.filter { $0.event == "debug.hitch" }.count
+            XCTAssertGreaterThanOrEqual(
+                consumed, 1,
+                "the app never consumed the hitch trigger (\(consumed) times); "
+                    + "a zero hitch value would prove nothing"
             )
         }
     }
 
-    private func attachTelemetry(in directory: URL) {
+    private func attachProbeTelemetry(in directory: URL) {
         let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
         guard let data = try? Data(contentsOf: url) else { return }
         let raw = XCTAttachment(data: data, uniformTypeIdentifier: "public.jsonl")
@@ -333,150 +974,40 @@ final class InteractionPerformanceTests: XCTestCase {
         }
     }
 
-    private func telemetryEvents(in directory: URL) -> [TelemetryEvent] {
+    private func probeTelemetryEvents(in directory: URL) -> [TelemetryEvent] {
         let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
         guard let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8)
         else { return [] }
-        return Self.decode(text)
+        return Self.decodeTelemetry(text)
     }
 
-    /// Polls the telemetry file until `name` has been recorded at least
-    /// `count` times. Returns false on timeout; the caller decides what
-    /// that means (inside a measure block it only bounds the window).
-    private func waitForTelemetryEvent(
-        in directory: URL, name: String, count: Int, timeout: TimeInterval
-    ) -> Bool {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            let seen = telemetryEvents(in: directory).filter { $0.event == name }.count
-            if seen >= count { return true }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        return false
-    }
-
-    private func assertRun(
-        _ events: [TelemetryEvent],
-        fixture: String,
-        warmups: Int,
-        measured: Int,
-        iterations: Int
-    ) throws {
-        let failed = events.filter { $0.event == TelemetryName.benchmarkFailed }
-        XCTAssertTrue(
-            failed.isEmpty,
-            "the driver failed: \(failed.first?.fields["reason"] ?? "unknown")"
-        )
-        let done = events.filter { $0.event == TelemetryName.benchmarkDone }
-        XCTAssertEqual(done.count, 1, "the run did not record exactly one completion")
-        let run = try XCTUnwrap(done.first)
-        XCTAssertEqual(run.fields["outcome"], "ok")
-        XCTAssertEqual(run.fields["iterations"], String(iterations))
-        XCTAssertEqual(run.fields["warmup"], String(warmups))
-        XCTAssertEqual(run.fields["measured"], String(measured))
-        XCTAssertEqual(run.fields["voice"], "scripted")
-        XCTAssertEqual(run.fields["pace"], String(pace))
-
-        let plan = try XCTUnwrap(PasteLoader.document(from: fixture, title: nil))
-        let planReady = events.filter { $0.event == TelemetryName.planReady }
-        XCTAssertTrue(
-            planReady.contains { $0.fields["words"] == String(plan.plan.spokenWords) },
-            "the run did not plan the fixture text"
-        )
-
-        let kinds = ["play", "speed.apply", "pause", "scrub", "lookup.hit", "lookup.miss"]
-        let interactions = events.filter { $0.event == TelemetryName.benchmarkInteraction }
-        for kind in kinds {
-            XCTAssertEqual(
-                interactions.filter { $0.fields["kind"] == kind }.count,
-                iterations,
-                "the run did not record every \(kind) sample"
-            )
-        }
-        let warmupRows = interactions.filter { $0.fields["warmup"] == "1" }
-        XCTAssertEqual(
-            warmupRows.count,
-            warmups * kinds.count,
-            "the run did not record every warm-up"
-        )
-        XCTAssertEqual(
-            Set(warmupRows.compactMap { $0.fields["iteration"] }),
-            Set((0 ..< warmups).map(String.init)),
-            "the run recorded another warm-up set"
-        )
-        let measuredRows = interactions.filter { $0.fields["warmup"] == "0" }
-        XCTAssertEqual(
-            measuredRows.count,
-            measured * kinds.count,
-            "the run did not exclude warm-ups from the measured samples"
-        )
-        XCTAssertEqual(
-            Set(measuredRows.compactMap { $0.fields["iteration"] }),
-            Set((warmups ..< iterations).map(String.init)),
-            "the run recorded measured samples in another set"
-        )
-        for event in interactions {
-            XCTAssertEqual(event.fields["voice"], "scripted", "an interaction used another voice")
-            XCTAssertEqual(event.fields["pace"], String(pace), "an interaction used another pace")
-            XCTAssertEqual(event.fields["outcome"], "ok", "an interaction did not complete")
-        }
-
-        let closes = events.filter { $0.event == TelemetryName.cardClose }
-        XCTAssertEqual(closes.count, iterations * 2, "every lookup card did not close")
-    }
-
-    private func waitForRun(in directory: URL, timeout: TimeInterval) -> [TelemetryEvent] {
-        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        var events: [TelemetryEvent] = []
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            if let data = try? Data(contentsOf: url),
-               let text = String(data: data, encoding: .utf8) {
-                events = Self.decode(text)
-                if events.contains(where: {
-                    $0.event == TelemetryName.benchmarkDone
-                        || $0.event == TelemetryName.benchmarkFailed
-                }) {
-                    return events
-                }
-            }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        return events
-    }
-
-    private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
-        ProcessInfo.processInfo.environment[name].flatMap(Int.init) ?? fallback
-    }
-
-    /// Plain env vars do not reliably reach the UI-test runner from
-    /// `xcodebuild`; the workflow also sets `TESTRUNNER_`-prefixed copies,
-    /// which xcodebuild forwards (prefixed or stripped, by version). Read
-    /// both spellings so either convention lands.
-    private static func environment(_ name: String) -> String? {
-        for key in [name, "TESTRUNNER_" + name] {
-            let value = ProcessInfo.processInfo.environment[key]
-            if value?.isEmpty == false { return value }
-        }
-        return nil
-    }
-
-    private static func decode(_ text: String) -> [TelemetryEvent] {
+    private static func decodeTelemetry(_ text: String) -> [TelemetryEvent] {
         let decoder = JSONDecoder()
         return text.split(separator: "\n").compactMap {
             try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
         }
     }
 
-    private static func fixtureText() throws -> String {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0 ..< 4 {
-            root.deleteLastPathComponent()
+    /// UI-test runners forward `TEST_RUNNER_`-prefixed variables (stripped)
+    /// into the test process; also accept the older `TESTRUNNER_` spelling
+    /// and the plain name, first present wins.
+    private static func environment(_ name: String) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        for key in ["TEST_RUNNER_\(name)", "TESTRUNNER_\(name)", name] {
+            let value = env[key]
+            if value?.isEmpty == false { return value }
         }
-        return try String(
-            contentsOf: root.appendingPathComponent("fixtures/bench/interaction.txt"),
-            encoding: .utf8
-        )
+        return nil
+    }
+
+    private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
+        // UI-test runners forward only TEST_RUNNER_-prefixed variables
+        // (stripped) into the test process; check that spelling first so
+        // CI can set counts that actually arrive.
+        let env = ProcessInfo.processInfo.environment
+        return env["TEST_RUNNER_\(name)"].flatMap(Int.init)
+            ?? env[name].flatMap(Int.init)
+            ?? fallback
     }
 }

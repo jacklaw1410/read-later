@@ -165,9 +165,6 @@ struct RootView: View {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
             }
         }
-        .task {
-            await DebugBenchmark.runIfRequested(app: model, telemetry: telemetry)
-        }
         #endif
         #endif
     }
@@ -274,6 +271,7 @@ struct ReaderScreen: View {
                 session.userScrolled()
             },
             onWashVisibilityChanged: { washVisible = $0 },
+            onDismissOverlay: { session.lookup.dismissOverlay() },
             player: {
                 VStack(spacing: 0) {
                     HoldResumeControl(

@@ -70,36 +70,51 @@ not use the Debug launch exit hook. The baseline record states
 
 - Target: `ReadLaterInteractionPerformanceTests` in `apps/apple`.
 - Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
-- Test: `InteractionPerformanceTests/testDeveloperInteractionDriverCompletes`.
-- Fixture: `fixtures/bench/interaction.txt`, passed as base64 at launch.
-- Driver: play, pause, scrub, lookup hit, lookup miss and card close, with
-  configurable warm-up and measured iterations.
-- Metric: none gated yet. The run records telemetry intent rows so later
-  tickets can attach signpost metrics. Tap/scrub frame counters are
-  published as diagnostics, and an `XCTHitchMetric` probe runs on dispatch
-  only; see "Frame counters and `XCTHitchMetric` (#126)" below.
+- Test: `InteractionPerformanceTests/testPlayPerformance` and its eight siblings,
+  one test method per interaction kind (XCTest records one metric set per
+  method, so each kind launches once in `setUp`).
+- Fixture: the reader presentation fixture
+  (`--debug.article=reader-presentation-fixture`), seeded into an isolated
+  store. Its linked block carries one deterministic hit word (`susurrus`)
+  and one miss word (`zxqv`), so lookup taps are offline and repeatable.
+- Driver: XCUITest taps the real reader controls (play/pause, speed
+  steppers, the progress rail, words in the wash, the card scrim). The app
+  emits `os_signpost` intervals on `app.readlater` / `interaction` for
+  `play`, `pause`, `scrub`, `speed`, `lookup.hit`, `lookup.miss`,
+  `lookup.present`, `lookup.resume` and `card.close`, each wrapping only
+  product work from handler entry to the observed state change. Each kind gets one
+  `measure(metrics:)` block with manual start/stop, and calibration plus
+  warm-ups run before `manualStart`, outside every sample set.
+- Metric: `lookup.present` (lookup start through card paint) is the gated
+  row. The other eight kinds are exported and reported until stable.
+  `lookup.hit` and `lookup.miss` are handling-only intervals (telemetry
+  plus card-state assignment around the resolution): the interval name
+  is the outcome, which is known only when the provider returns, so no
+  signpost can span tap → resolve under those names. The tap-to-paint
+  resolve duration is `lookup.present`. The
+  manifest is `benchmarks/native/interaction-rows.json`; the suite runs
+  in the same native gate as stage and launch, on the Developer
+  configuration. Stage and launch stay on Production Release. Tap/scrub
+  frame counters are published from this run as diagnostics, and a
+  dispatch-only `XCTHitchMetric` probe lives in the same suite; see
+  "Frame counters and `XCTHitchMetric` (#126)" below.
 
-The runner launches the Developer app with `--debug.` arguments. The app seeds
-the fixture into the resume store, opens the newest saved place, selects the
-scripted voice and pace, and runs after `reader.entered`. The runner passes
-`--debug.storeDir` so the fixture never lands in the user's store; a Developer
-launch without it uses the app's normal store. A normal launch passes none of
-these arguments, so it keeps the system voice and its own store. The lookup hit
-uses the bundled demo pack and the miss uses a non-word, so neither needs the
-network.
+Lookup ground truth is telemetry, not the card element: the harness
+polls `lookup.start` (word) paired with the following `lookup.hit` or
+`lookup.miss` event. Warm-up calibration taps bounded candidate points
+on the known word lines until telemetry confirms each word, and the
+measured iterations reuse that one point. The test then asserts at
+least one hit start and one miss start landed.
 
-`READ_LATER_BENCH_WARMUPS` and `READ_LATER_BENCH_ITERATIONS` set the counts.
-The smoke keeps the prior Release interaction regime: pace 80, three warm-ups,
-and twenty measured iterations. A focused `LaunchOptions` unit test parses a
-non-default pace of 120 and one warm-up, so dropping either key fails separately
-from the end-to-end run. Every intent writes a `benchmark.interaction` row with
-its iteration, warm-up mark, voice, pace, outcome and the state each wait
-observed. The run closes with one `benchmark.done` row carrying the warm-up and
-measured counts.
+`READ_LATER_BENCH_WARMUPS` (default 2) and `READ_LATER_BENCH_ITERATIONS`
+(default 10) set the counts; the scripted voice pace is 2000 (the tick rate only; handler intervals are unaffected). A focused
+`LaunchOptions` unit test parses a non-default pace of 120 so dropping
+that key fails separately from the end-to-end run.
 
-The smoke proves the fixture plan, scripted voice, warm-up and measured counts,
-telemetry directory, and store directory on the preserved regime. It gates no
-metric. Stage and launch stay on Production Release.
+The device latency legs (M2–M16) are an extension of the same test
+class in the same target: a separate manual run on a device
+destination, skipped unless `TEST_RUNNER_LATENCY_DEVICE_RUN=1`. They
+are not part of the macOS guarded baseline.
 
 #### Frame counters and `XCTHitchMetric` (#126)
 
@@ -113,63 +128,59 @@ still described the tap counter as gating at
 `max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
 to match the enforced behavior.
 
-The counters **are now surfaced from the native pinned run** (#174). The
-interaction test computes the tap and scrub counts (plus speed and
-playback, same diagnostic treatment) with the legacy judge's rules from
-its decoded events, and publishes them before its deferred telemetry
-deletion: as a kept XCTest attachment and in raw form beside the
-telemetry. The interaction job's summary step recovers them from the
-result bundle via the attachments `manifest.json` (selected by the main
-interaction test's identity, not by content: the dispatch-only hitch
-probe attaches its own telemetry, and a content-grep once shipped the
-probe file under the telemetry name), writes the `over / n` rows into
-the step summary beside the runner label, image, OS and toolchain, and
-keeps `frame-counters.json`, `interaction-telemetry.jsonl` (the main
-run's telemetry, under that explicit name so it cannot be confused with
-a probe file) and `metrics.json` in the `benchmark-interaction`
-artifact. Example, dispatch run
-[48662911173](https://github.com/jacklaw1410/read-later/actions/runs/48662911173)
-on `xcode-27` (image `20261123.0387`, Xcode 27.2): tap `7 / 40`, scrub
-`4 / 20`, speed `7 / 20`, playback `49 / 20` (3 warm-ups excluded, 20
-measured iterations). The counts move run to run; they stay diagnostics
-and never fail a run.
+The counters **are surfaced from the native pinned run** (#174). The
+interaction harness publishes cumulative tap/scrub (plus speed/playback)
+frames-over-budget counts after every harness method, before class
+tearDown deletes the shared telemetry directory: kept XCTest attachments
+(`frame-counters.json`, `interaction-telemetry.jsonl`) plus env-path
+copies when forwarding delivers them. The gate job's runner-facts step
+(`suite == interaction`) recovers the latest attachments via the
+attachments `manifest.json` (by attachment-name prefix, latest
+timestamp; the dispatch-only hitch probe attaches its own telemetry
+under a distinct name, and a content-grep once shipped a probe file as
+the main telemetry — round-1 B1), writes the `over / n` rows into the
+step summary beside the runner label, image, OS and toolchain, and
+keeps `frame-counters.json` and `interaction-telemetry.jsonl` in the
+`benchmark-interaction` artifact. The new harness emits no
+`benchmark.interaction` rows, so warm-up exclusion is per-type
+drop-first-N in file order (tap drops play+pause warm-ups) over the
+whole shared run; the counts are diagnostics and never fail a run.
+Proven values from the #174 runs on the retired harness (dispatch run
+48662911173: tap `7 / 40`, scrub `4 / 20`; final PR-head run 48665039411:
+tap `16 / 40`, scrub `1 / 20`) established the surfacing; the ported
+gate-harness counts run under the adapted definition above.
 
 The recorded rationale for not gating them is in the judge itself: the
 counter-row comment in `tools/telemetrybench/src/compare.rs` states that
 the window count is too small and the run-to-run spread too wide for a
 relative limit to decide a pass. The #81 spike evidence on `macos-15` is
 consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
-16.7–27.1 ms across five launches). The counts are now recorded on the
-`xcode-27` runner (above) and move run to run there too (tap `7 / 40` on
-dispatch run 48662911173, tap `16 / 40` on the final PR-head run
-[48665039411](https://github.com/jacklaw1410/read-later/actions/runs/48665039411),
-scrub `4 / 20` and `1 / 20` on those runs); no limit is considered on
-that evidence.
+16.7–27.1 ms across five launches). The counts are recorded on the
+`xcode-27` runner and move run to run there too (tap `7 / 40` on dispatch
+run 48662911173, tap `16 / 40` on run 48665039411); no limit is
+considered on that evidence.
 
 `XCTHitchMetric` **emits on the pinned runner but did not respond, as
 wired in this probe, to a deliberate hitch** (#174 probe, dispatch run
-[48662911173](https://github.com/jacklaw1410/read-later/actions/runs/48662911173),
-`xcode-27` / Xcode 27.2). The probe is two dispatch-only measured tests
-in the interaction suite (`testXCTHitchMetricNoHitch`,
-`testXCTHitchMetricHitch`, gated by the
+48662911173, `xcode-27` / Xcode 27.2; re-confirmed after the #172 port).
+The probe is two dispatch-only measured tests in the interaction suite
+(`testXCTHitchMetricNoHitch`, `testXCTHitchMetricHitch`, gated by the
 `/tmp/readlater-hitch-probe-enabled` marker the workflow touches on
-dispatch and removes in its summary step; pull requests skip
-them). Each measures
-`XCTHitchMetric(application:)` (macOS 26+) over two launches of the
-scripted interaction driver; the hitch variant creates the
-`--debug.hitchTrigger` file once `reader.entered` lands, and the app
+dispatch and removes in its summary step; pull requests skip them).
+Each probe launches its own app instance (never the shared launch) and
+measures `XCTHitchMetric(application:)` (macOS 26+) over two
+play/pause acts on the presentation fixture; the hitch variant creates
+the `--debug.hitchTrigger` file before the play act, and the app
 answers by blocking its main thread for `--debug.hitchMs=250`. The
 exported series are `com.apple.dt.XCTMetric_Hitch-reader.number`,
 `.total.duration` and `.time.ratio`, and every measurement was `0` in
 both variants (`measurements=[0,0]`). The hitch variant asserts from
-telemetry that `debug.hitch` fired inside the measured window
-(after `reader.entered`, seconds before `benchmark.done`), so the zero
-is not a timing miss. Conclusion, scoped to this probe as wired: the
-metric is present but unresponsive to a deliberate 250 ms main-thread
-block on this runner, so no gate is evaluated or built on it and no
-substitute gate is invented. This is not a universal claim about
-`XCTHitchMetric` under other wiring. The frame counters stay
-diagnostics, as resolved here.
+its own telemetry that `debug.hitch` fired, so the zero is not a
+trigger miss. Conclusion, scoped to this probe as wired: the metric is
+present but unresponsive to a deliberate 250 ms main-thread block on
+this runner, so no gate is evaluated or built on it and no substitute
+gate is invented — not a universal claim about `XCTHitchMetric` under
+other wiring. The frame counters stay diagnostics, as resolved here.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:
@@ -180,14 +191,101 @@ Per-field provenance:
 |---|---|---|
 | Runner label | `xcode-27` | `runs-on:` in `.github/workflows/apple.yml` |
 | Runner image | `20261123.0387.2` | Record `runner.image` (suffix after `xcode-27-`); workflow `ImageVersion`; the `PREFIX` key |
-| Runner OS | `macos27` | Record `runner.os` (exported from `ImageOS`); the interaction job also records `sw_vers -productVersion` |
+| Runner OS | `macos27` | Record `runner.os` (exported from `ImageOS`); the gate (interaction) leg also records `sw_vers -productVersion` |
 | Xcode | 27.2, build 27B52 | Record `runner.xcode` for "27.2"; the workflow asserts both `Xcode 27.2` and `Build version 27B52` from `xcodebuild -version` |
 | Architecture | `arm64` | Record `runner.architecture` (exported from `uname -m`) |
 | Destination | `platform=macOS,arch=arm64` | `DESTINATION` env in `apple.yml` |
 
 The image rotates, so each run's own record `runner` block (image, OS,
-Xcode, architecture) is the authority for that run; the interaction job also
-writes the label, image, OS and toolchain into its step summary. A runner
+Xcode, architecture) is the authority for that run; the gate
+(interaction) leg also writes the label, image, OS and toolchain into
+its step summary, beside the frame counters. A runner
+image change re-measures and re-baselines like any other regime change.
+
+#### Frame counters and `XCTHitchMetric` (#126)
+
+Resolution: the hard tap frames-over-budget gate is removed from the
+enforced path, and the tap and scrub frame counters are diagnostics, not
+gates. The speed and playback counters carry the same diagnostic treatment
+in the legacy judge; this resolution is scoped to tap and scrub. The legacy
+judge already judged the counters reference-only (a row can warn, never
+fail, and never change the exit code); the `tools/telemetrybench` README
+still described the tap counter as gating at
+`max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
+to match the enforced behavior.
+
+The counters **are surfaced from the native pinned run** (#174). The
+interaction harness publishes cumulative tap/scrub (plus speed/playback)
+frames-over-budget counts after every harness method, before class
+tearDown deletes the shared telemetry directory: kept XCTest attachments
+(`frame-counters.json`, `interaction-telemetry.jsonl`) plus env-path
+copies when forwarding delivers them. The gate job's runner-facts step
+(`suite == interaction`) recovers the latest attachments via the
+attachments `manifest.json` (by attachment-name prefix, latest
+timestamp; the dispatch-only hitch probe attaches its own telemetry
+under a distinct name, and a content-grep once shipped a probe file as
+the main telemetry — round-1 B1), writes the `over / n` rows into the
+step summary beside the runner label, image, OS and toolchain, and
+keeps `frame-counters.json` and `interaction-telemetry.jsonl` in the
+`benchmark-interaction` artifact. The new harness emits no
+`benchmark.interaction` rows, so warm-up exclusion is per-type
+drop-first-N in file order (tap drops play+pause warm-ups) over the
+whole shared run; the counts are diagnostics and never fail a run.
+Proven values from the #174 runs on the retired harness (dispatch run
+48662911173: tap `7 / 40`, scrub `4 / 20`; final PR-head run 48665039411:
+tap `16 / 40`, scrub `1 / 20`) established the surfacing; the ported
+gate-harness counts run under the adapted definition above.
+
+The recorded rationale for not gating them is in the judge itself: the
+counter-row comment in `tools/telemetrybench/src/compare.rs` states that
+the window count is too small and the run-to-run spread too wide for a
+relative limit to decide a pass. The #81 spike evidence on `macos-15` is
+consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
+16.7–27.1 ms across five launches). The counts are recorded on the
+`xcode-27` runner and move run to run there too (tap `7 / 40` on dispatch
+run 48662911173, tap `16 / 40` on run 48665039411); no limit is
+considered on that evidence.
+
+`XCTHitchMetric` **emits on the pinned runner but did not respond, as
+wired in this probe, to a deliberate hitch** (#174 probe, dispatch run
+48662911173, `xcode-27` / Xcode 27.2; re-confirmed after the #172 port).
+The probe is two dispatch-only measured tests in the interaction suite
+(`testXCTHitchMetricNoHitch`, `testXCTHitchMetricHitch`, gated by the
+`/tmp/readlater-hitch-probe-enabled` marker the workflow touches on
+dispatch and removes in its summary step; pull requests skip them).
+Each probe launches its own app instance (never the shared launch) and
+measures `XCTHitchMetric(application:)` (macOS 26+) over two
+play/pause acts on the presentation fixture; the hitch variant creates
+the `--debug.hitchTrigger` file before the play act, and the app
+answers by blocking its main thread for `--debug.hitchMs=250`. The
+exported series are `com.apple.dt.XCTMetric_Hitch-reader.number`,
+`.total.duration` and `.time.ratio`, and every measurement was `0` in
+both variants (`measurements=[0,0]`). The hitch variant asserts from
+its own telemetry that `debug.hitch` fired, so the zero is not a
+trigger miss. Conclusion, scoped to this probe as wired: the metric is
+present but unresponsive to a deliberate 250 ms main-thread block on
+this runner, so no gate is evaluated or built on it and no substitute
+gate is invented — not a universal claim about `XCTHitchMetric` under
+other wiring. The frame counters stay diagnostics, as resolved here.
+
+The pinned runner for this resolution. The R2 stage `latest.json` record
+written 2026-12-10 carries this `runner` block verbatim:
+`{"image": "xcode-27-20261123.0387.2", "xcode": "Xcode 27.2", "os": "macos27", "architecture": "arm64"}`.
+Per-field provenance:
+
+| Field | Value | Source |
+|---|---|---|
+| Runner label | `xcode-27` | `runs-on:` in `.github/workflows/apple.yml` |
+| Runner image | `20261123.0387.2` | Record `runner.image` (suffix after `xcode-27-`); workflow `ImageVersion`; the `PREFIX` key |
+| Runner OS | `macos27` | Record `runner.os` (exported from `ImageOS`); the gate (interaction) leg also records `sw_vers -productVersion` |
+| Xcode | 27.2, build 27B52 | Record `runner.xcode` for "27.2"; the workflow asserts both `Xcode 27.2` and `Build version 27B52` from `xcodebuild -version` |
+| Architecture | `arm64` | Record `runner.architecture` (exported from `uname -m`) |
+| Destination | `platform=macOS,arch=arm64` | `DESTINATION` env in `apple.yml` |
+
+The image rotates, so each run's own record `runner` block (image, OS,
+Xcode, architecture) is the authority for that run; the gate
+(interaction) leg also writes the label, image, OS and toolchain into
+its step summary, beside the frame counters. A runner
 image change re-measures and re-baselines like any other regime change.
 
 ## Manifests
@@ -197,6 +295,7 @@ a test-name parser:
 
 - `benchmarks/native/stage-rows.json`
 - `benchmarks/native/launch-rows.json`
+- `benchmarks/native/interaction-rows.json`
 
 A gated manifest row is rendered as an XCTest baseline row. A reference row is
 exported to the report but is not rendered.
@@ -265,9 +364,9 @@ update it.
 
 ## Pull request
 
-`benchmark` runs the stage and launch suites, both report-only in branch
-protection. A separate `interaction (smoke)` job runs the Developer interaction
-suite on pull requests without comparing a baseline or gating a metric.
+`benchmark` runs the stage, launch and interaction suites, all report-only
+in branch protection. Interaction runs on Developer; stage and launch stay
+on Production Release.
 
 1. Pull `<suite>/history.json` and up to three run-keyed records from R2. When
    the history is absent, fall back to `<suite>/latest.json`.
@@ -459,8 +558,8 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `apps/apple/Sources/App/LaunchOptions.swift`
 - `apps/apple/Sources/App/DebugLaunch.swift`
 - `apps/apple/Sources/App/DebugBenchmark.swift`
-- `fixtures/bench/interaction.txt`
-- `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`
+- `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`,
+  `benchmarks/native/interaction-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
 - `packages/ReadLaterCore/Sources/ReadLaterCore/TelemetryHub.swift` — the
   `launch` signpost interval.
