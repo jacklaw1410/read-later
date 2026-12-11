@@ -250,34 +250,56 @@ jobs:
           path: |
             apps/apple/build/e2e/Build/Intermediates.noindex
             apps/apple/build/e2e/SourcePackages
-          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          # Generation suffix: one cache generation per workflow run (the
+          # saving run's run_id — main runs save on main, PR runs on the
+          # PR ref). Restore falls back first
+          # to the same content hash under an earlier generation, then to
+          # the stable family prefix. Stale generations are pruned by
+          # cache-prune.yml, which keeps one previous generation.
+          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
           restore-keys: |
+            xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
             xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
       - name: build for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
           start=$(date +%s)
+          timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (macos)"
               echo
               echo "| Phase | Seconds |"
               echo "|-------|--------:|"
               echo "| build-for-testing (Developer, macOS) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing (Developer, macOS)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           }
           trap write_summary EXIT
+          set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj -scheme ReadLater \
             -configuration Developer \
             -destination 'platform=macOS' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       # The XCTest baseline embeds at build time (a baseline rendered
       # after build-for-testing is not loaded by test-without-building —
       # gate run 48703586749), so the producer renders the latest
@@ -322,6 +344,29 @@ jobs:
           # Same derivedData as the E2E build above, so one artifact feeds
           # both e2e-core and interaction. The app is shared; only the
           # interaction test bundle and its runner are new work here.
+          start=$(date +%s)
+          timing_file="$(mktemp)"
+          write_summary() {
+            end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            {
+              echo "### build-developer (macos)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing interaction bundle (Developer, macOS) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing interaction bundle (Developer, macOS)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj \
             -scheme ReadLater-InteractionPerformance \
@@ -329,10 +374,14 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterInteractionPerformanceTests \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       # ditto, not a plain zip: it preserves permissions, symlinks and
       # extended attributes, which artifact extraction alone loses on
       # macOS (the test runner then fails to launch). The consumer
@@ -398,28 +447,43 @@ jobs:
         working-directory: apps/apple
         run: |
           start=$(date +%s)
+          timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (ios simulator)"
               echo
               echo "| Phase | Seconds |"
               echo "|-------|--------:|"
               echo "| build-for-testing (Developer, iOS simulator) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing (Developer, iOS simulator)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           }
           trap write_summary EXIT
+          set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj -scheme ReadLater \
             -configuration Developer \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       - name: assert the app icon reached the iOS bundle
         working-directory: apps/apple
         run: |
@@ -1020,7 +1084,9 @@ jobs:
           set -euo pipefail
           if [ "$SUITE" = "interaction" ]; then
             # Producer artifact already sits in build/benchmark; only the
-            # result bundle is cleared so the products survive.
+            # result bundle is cleared so the products survive. No build
+            # phase in this leg: the timing summary comes from the
+            # producer's build-for-testing steps in build-developer-macos.
             rm -rf "artifacts/benchmark/$RESULT"
             mkdir -p artifacts/benchmark
             xcodebuild test-without-building \
@@ -1035,9 +1101,43 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
+            # Split build/test: Xcode 27.2 emits no build timing summary
+            # for the `test` action, so build first (the baseline render
+            # above embeds at build time), then test the built products.
+            # Build timing lands in the step summary; test time stays in
+            # the result-bundle report, separately attributable.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
             mkdir -p apps/apple/build artifacts/benchmark
-            xcodebuild test \
+            timing_file="$(mktemp)"
+            set +e
+            xcodebuild build-for-testing \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "### gate ($SUITE)"
+                echo
+                echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+            xcodebuild test-without-building \
               -project apps/apple/ReadLater.xcodeproj \
               -scheme "$SCHEME" \
               -destination "$DESTINATION" \
@@ -1132,9 +1232,40 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
+            # Split build/test as in the measured suite above: the `test`
+            # action emits no build timing summary in Xcode 27.2.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
             mkdir -p apps/apple/build artifacts/benchmark
-            xcodebuild test \
+            timing_file="$(mktemp)"
+            set +e
+            xcodebuild build-for-testing \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "### gate ($SUITE)"
+                echo
+                echo "#### Build timing summary: retry measured suite build-for-testing ($CONFIGURATION)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+            xcodebuild test-without-building \
               -project apps/apple/ReadLater.xcodeproj \
               -scheme "$SCHEME" \
               -destination "$DESTINATION" \
@@ -1204,7 +1335,39 @@ jobs:
           # pre-built products (they were built before this render).
           rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
           mkdir -p apps/apple/build/benchmark-bootstrap
-          xcodebuild test \
+          # Split build/test as in the measured suite: build-for-testing
+          # (after the render above, so the baseline embeds) carries the
+          # timing summary; test-without-building runs the products.
+          timing_file="$(mktemp)"
+          set +e
+          xcodebuild build-for-testing \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark-bootstrap \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+          if [ -n "$timing" ]; then
+            {
+              echo
+              echo "### gate ($SUITE)"
+              echo
+              echo "#### Build timing summary: bootstrap suite build-for-testing ($CONFIGURATION)"
+              echo
+              echo '```text'
+              printf '%s\n' "$timing"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          xcodebuild test-without-building \
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
@@ -1449,6 +1612,9 @@ jobs:
           set -euo pipefail
           echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
           if [ "$SUITE" = "interaction" ]; then
+            # No build phase in this leg: test-without-building runs the
+            # producer artifact; its build timing summary comes from the
+            # producer's build-for-testing steps in build-developer-macos.
             rm -rf artifacts/benchmark
             mkdir -p artifacts/benchmark
             xcodebuild test-without-building \
@@ -1463,9 +1629,40 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
+            # Split build/test as in the gate measured suite: the `test`
+            # action emits no build timing summary in Xcode 27.2.
             rm -rf apps/apple/build/benchmark artifacts/benchmark
             mkdir -p apps/apple/build artifacts/benchmark
-            xcodebuild test \
+            timing_file="$(mktemp)"
+            set +e
+            xcodebuild build-for-testing \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "### record ($SUITE)"
+                echo
+                echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+            xcodebuild test-without-building \
               -project apps/apple/ReadLater.xcodeproj \
               -scheme "$SCHEME" \
               -destination "$DESTINATION" \
@@ -1705,8 +1902,12 @@ jobs:
           path: |
             apps/apple/build/release/Build/Intermediates.noindex
             apps/apple/build/release/SourcePackages
-          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
+          # Generation suffix as in the Developer intermediates cache:
+          # one generation per workflow run, stable restore prefixes,
+          # stale generations pruned by cache-prune.yml.
+          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
           restore-keys: |
+            xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
             xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       - name: cache compilation cache
         uses: actions/cache@v6
@@ -1722,7 +1923,23 @@ jobs:
         working-directory: apps/apple
         run: |
           start=$(date +%s)
+          device_timing_file="$(mktemp)"
+          macos_timing_file="$(mktemp)"
           device_end=0
+          append_timing() {
+            file="$1"; title="$2"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "#### Build timing summary: $title"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
           write_summary() {
             end=$(date +%s)
             if [ "$device_end" -eq 0 ]; then
@@ -1738,27 +1955,39 @@ jobs:
               echo "| release build (device) | $device_secs |"
               echo "| release build (macos) | $((end - start - device_secs)) |"
             } >> "$GITHUB_STEP_SUMMARY"
+            append_timing "$device_timing_file" "release build (device)"
+            append_timing "$macos_timing_file" "release build (macos)"
           }
           trap write_summary EXIT
+          set +e
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
             -destination 'generic/platform=iOS' \
             -configuration Release -derivedDataPath build/release \
+            -showBuildTimingSummary \
             build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
             DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$device_timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
           device_end=$(date +%s)
+          set +e
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
             -destination 'platform=macOS,arch=arm64' \
             -configuration Release -derivedDataPath build/release \
+            -showBuildTimingSummary \
             build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
             DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$macos_timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       - name: assert the deployment target
         working-directory: apps/apple
         run: |
