@@ -915,12 +915,6 @@ jobs:
       READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
       TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      # XCTHitchMetric probe (#174): dispatch only, so a pull request
-      # never pays for the deliberate hitches. The workflow also touches
-      # a marker file, because env forwarding into the UI-test runner is
-      # best-effort (the test accepts either channel).
-      READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
-      TEST_RUNNER_READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
       DESTINATION: platform=macOS,arch=arm64
       # Interaction only: whether the producer embedded a rendered
       # baseline before building the bundle this leg runs
@@ -1098,11 +1092,6 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SUITE" = "interaction" ]; then
-            # Dispatch-only hitch probe gate (#174): marker file on the
-            # shared host, removed by the runner-facts step below.
-            if [ "$READ_LATER_BENCH_HITCH_PROBE" = "1" ]; then
-              : > /tmp/readlater-hitch-probe-enabled
-            fi
             # Producer artifact already sits in build/benchmark; only the
             # result bundle is cleared so the products survive. No build
             # phase in this leg: the timing summary comes from the
@@ -1171,8 +1160,7 @@ jobs:
           fi
       # Record the pinned-runner facts the #126 frame-gate resolution rests
       # on, beside the tap/scrub frame counters the harness published
-      # before its telemetry directory was deleted (#174), and beside the
-      # XCTHitchMetric probe export when the probe ran. Everything here
+      # before its telemetry directory was deleted (#174). Everything here
       # is diagnostic: warn-only, never a gate, never a failed run.
       - name: record runner OS for the frame-gate resolution
         if: always() && matrix.suite == 'interaction'
@@ -1181,12 +1169,11 @@ jobs:
           mkdir -p artifacts/benchmark
           # Recovery is manifest-guided (round-1 B1): the harness attaches
           # frame-counters/interaction-telemetry snapshots after every
-          # method, and the hitch probe attaches its own telemetry. Pick
-          # by suggestedHumanReadableName prefix in attachments/
-          # manifest.json, latest timestamp wins; never content-grep,
-          # which once shipped a probe file as the main telemetry. The
-          # main telemetry ships under the explicit
-          # interaction-telemetry.jsonl name.
+          # method. Pick by suggestedHumanReadableName prefix in
+          # attachments/manifest.json, latest timestamp wins; never
+          # content-grep exported files, which can pick a different
+          # run's telemetry. The main telemetry ships under the
+          # explicit interaction-telemetry.jsonl name.
           if [ -d "artifacts/benchmark/$RESULT" ]; then
             xcrun xcresulttool export attachments \
               --path "artifacts/benchmark/$RESULT" \
@@ -1214,14 +1201,11 @@ jobs:
                 fi
               fi
             fi
-            xcrun xcresulttool get test-results metrics \
-              --path "artifacts/benchmark/$RESULT" \
-              --format json --compact > artifacts/benchmark/metrics.json 2>/dev/null || true
           fi
           {
             toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
             [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame counters and hitch probe (#174, #126 resolution)"
+            echo "### Frame counters (#174, #126 resolution)"
             echo
             echo "- Runner label: \`xcode-27\`"
             echo "- Runner image: \`${ImageVersion:-unknown}\`"
@@ -1245,36 +1229,10 @@ jobs:
             else
               echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
             fi
-            echo
-            echo "XCTHitchMetric probe:"
-            echo
-            if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-              echo "Not run: the probe is dispatch-only. Dispatch this workflow to run it."
-            elif [ -s artifacts/benchmark/metrics.json ]; then
-              jq -r '
-                [ .. | objects
-                  | select(.testIdentifier? != null)
-                  | select(.testIdentifier | test("HitchMetric"))
-                  | .testIdentifier as $id
-                  | (.testRuns[]? | .metrics[]?
-                     | select(((.identifier? // "") + (.displayName? // "")) | test("itch"; "i"))
-                     | "\($id) \(.identifier // .displayName // "?"): measurements=\((.measurements // []) | map(tostring) | join(","))")
-                ][]
-              ' artifacts/benchmark/metrics.json 2>/dev/null \
-                | sed 's/^/- /' || echo "- No hitch metric values exported."
-              echo
-              echo "Full exported metrics are in \`metrics.json\` in the \`benchmark-interaction\` artifact."
-            else
-              echo "No metrics exported in this run (diagnostic only)."
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ ! -s artifacts/benchmark/frame-counters.json ]; then
             echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
           fi
-          # Remove the dispatch-only hitch-probe marker touched above;
-          # the runner is ephemeral, but a job rerun on the same machine
-          # must not inherit it.
-          rm -f /tmp/readlater-hitch-probe-enabled
       - name: export the measurement
         id: export
         if: always()

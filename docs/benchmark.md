@@ -95,8 +95,7 @@ not use the Debug launch exit hook. The baseline record states
   manifest is `benchmarks/native/interaction-rows.json`; the suite runs
   in the same native gate as stage and launch, on the Developer
   configuration. Stage and launch stay on Production Release. Tap/scrub
-  frame counters are published from this run as diagnostics, and a
-  dispatch-only `XCTHitchMetric` probe lives in the same suite; see
+  frame counters are published from this run as diagnostics; see
   "Frame counters and `XCTHitchMetric` (#126)" below.
 
 Lookup ground truth is telemetry, not the card element: the harness
@@ -136,9 +135,7 @@ tearDown deletes the shared telemetry directory: kept XCTest attachments
 copies when forwarding delivers them. The gate job's runner-facts step
 (`suite == interaction`) recovers the latest attachments via the
 attachments `manifest.json` (by attachment-name prefix, latest
-timestamp; the dispatch-only hitch probe attaches its own telemetry
-under a distinct name, and a content-grep once shipped a probe file as
-the main telemetry — round-1 B1), writes the `over / n` rows into the
+timestamp; manifest identity, not content-grep — round-1 B1), writes the `over / n` rows into the
 step summary beside the runner label, image, OS and toolchain, and
 keeps `frame-counters.json` and `interaction-telemetry.jsonl` in the
 `benchmark-interaction` artifact. The new harness emits no
@@ -160,27 +157,13 @@ consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
 run 48662911173, tap `16 / 40` on run 48665039411); no limit is
 considered on that evidence.
 
-`XCTHitchMetric` **emits on the pinned runner but did not respond, as
-wired in this probe, to a deliberate hitch** (#174 probe, dispatch run
-48662911173, `xcode-27` / Xcode 27.2; re-confirmed after the #172 port).
-The probe is two dispatch-only measured tests in the interaction suite
-(`testXCTHitchMetricNoHitch`, `testXCTHitchMetricHitch`, gated by the
-`/tmp/readlater-hitch-probe-enabled` marker the workflow touches on
-dispatch and removes in its summary step; pull requests skip them).
-Each probe launches its own app instance (never the shared launch) and
-measures `XCTHitchMetric(application:)` (macOS 26+) over two
-play/pause acts on the presentation fixture; the hitch variant creates
-the `--debug.hitchTrigger` file before the play act, and the app
-answers by blocking its main thread for `--debug.hitchMs=250`. The
-exported series are `com.apple.dt.XCTMetric_Hitch-reader.number`,
-`.total.duration` and `.time.ratio`, and every measurement was `0` in
-both variants (`measurements=[0,0]`). The hitch variant asserts from
-its own telemetry that `debug.hitch` fired, so the zero is not a
-trigger miss. Conclusion, scoped to this probe as wired: the metric is
-present but unresponsive to a deliberate 250 ms main-thread block on
-this runner, so no gate is evaluated or built on it and no substitute
-gate is invented — not a universal claim about `XCTHitchMetric` under
-other wiring. The frame counters stay diagnostics, as resolved here.
+`XCTHitchMetric` was explored once, off-CI, on 2026-12-10: dispatch
+runs 48662911173 and 48672399542 used a temporary in-app freeze hook to
+measure it around a deliberate 250 ms main-thread block as wired, and
+it emitted its series but stayed at `[0,0]` in both hitch and no-hitch
+variants. The hook was removed after the experiment and is not part of
+CI; no gate was built on the metric and none is implied. The frame
+counters above remain diagnostics surfacing from real runs.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:
@@ -222,9 +205,7 @@ tearDown deletes the shared telemetry directory: kept XCTest attachments
 copies when forwarding delivers them. The gate job's runner-facts step
 (`suite == interaction`) recovers the latest attachments via the
 attachments `manifest.json` (by attachment-name prefix, latest
-timestamp; the dispatch-only hitch probe attaches its own telemetry
-under a distinct name, and a content-grep once shipped a probe file as
-the main telemetry — round-1 B1), writes the `over / n` rows into the
+timestamp; manifest identity, not content-grep — round-1 B1), writes the `over / n` rows into the
 step summary beside the runner label, image, OS and toolchain, and
 keeps `frame-counters.json` and `interaction-telemetry.jsonl` in the
 `benchmark-interaction` artifact. The new harness emits no
@@ -246,27 +227,13 @@ consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
 run 48662911173, tap `16 / 40` on run 48665039411); no limit is
 considered on that evidence.
 
-`XCTHitchMetric` **emits on the pinned runner but did not respond, as
-wired in this probe, to a deliberate hitch** (#174 probe, dispatch run
-48662911173, `xcode-27` / Xcode 27.2; re-confirmed after the #172 port).
-The probe is two dispatch-only measured tests in the interaction suite
-(`testXCTHitchMetricNoHitch`, `testXCTHitchMetricHitch`, gated by the
-`/tmp/readlater-hitch-probe-enabled` marker the workflow touches on
-dispatch and removes in its summary step; pull requests skip them).
-Each probe launches its own app instance (never the shared launch) and
-measures `XCTHitchMetric(application:)` (macOS 26+) over two
-play/pause acts on the presentation fixture; the hitch variant creates
-the `--debug.hitchTrigger` file before the play act, and the app
-answers by blocking its main thread for `--debug.hitchMs=250`. The
-exported series are `com.apple.dt.XCTMetric_Hitch-reader.number`,
-`.total.duration` and `.time.ratio`, and every measurement was `0` in
-both variants (`measurements=[0,0]`). The hitch variant asserts from
-its own telemetry that `debug.hitch` fired, so the zero is not a
-trigger miss. Conclusion, scoped to this probe as wired: the metric is
-present but unresponsive to a deliberate 250 ms main-thread block on
-this runner, so no gate is evaluated or built on it and no substitute
-gate is invented — not a universal claim about `XCTHitchMetric` under
-other wiring. The frame counters stay diagnostics, as resolved here.
+`XCTHitchMetric` was explored once, off-CI, on 2026-12-10: dispatch
+runs 48662911173 and 48672399542 used a temporary in-app freeze hook to
+measure it around a deliberate 250 ms main-thread block as wired, and
+it emitted its series but stayed at `[0,0]` in both hitch and no-hitch
+variants. The hook was removed after the experiment and is not part of
+CI; no gate was built on the metric and none is implied. The frame
+counters above remain diagnostics surfacing from real runs.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:
