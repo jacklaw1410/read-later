@@ -1760,14 +1760,21 @@ jobs:
             fi
           done <<< "$RELEASE_GUARD_TOKENS"
           MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
+          # Write each token over an existing string inside a copy.
+          # Appending past the last Mach-O segment does not work: Apple
+          # strings stops at the segment bounds, so an appended token is
+          # invisible to the very check being proven. The needle is a line
+          # strings itself printed from this binary, so its offset is in a
+          # region the check scans by construction. The copy is never
+          # executed, so overwriting neighbouring bytes is harmless.
+          needle=$(strings -a "$MAC_BIN" | awk 'length($0) >= 32 {print; exit}')
+          if [ -z "$needle" ]; then
+            echo "::error::no 32+ char string found in the macOS binary to overwrite"
+            exit 1
+          fi
           while IFS= read -r token; do
             [ -n "$token" ] || continue
-            # Write the token over an existing string inside a copy.
-            # Appending past the last Mach-O segment does not work: Apple
-            # strings stops at the segment bounds, so an appended token is
-            # invisible to the very check being proven. The copy is never
-            # executed, so overwriting neighbouring bytes is harmless.
-            python3 -c 'import sys; src, dst, token = sys.argv[1], sys.argv[2], sys.argv[3].encode(); data = bytearray(open(src, "rb").read()); at = data.find(b"store.sqlite"); assert at >= 0, "needle string not found"; data[at:at + len(token)] = token; open(dst, "wb").write(data)' "$MAC_BIN" "$INJECT_DIR/ReadLater.injected" "$token"
+            python3 -c 'import sys; src, dst, token, needle = sys.argv[1], sys.argv[2], sys.argv[3].encode(), sys.argv[4].encode(); data = bytearray(open(src, "rb").read()); at = data.find(needle); assert at >= 0, "needle string not found in binary"; data[at:at + len(token)] = token; open(dst, "wb").write(data)' "$MAC_BIN" "$INJECT_DIR/ReadLater.injected" "$token" "$needle"
             if strings -a "$INJECT_DIR/ReadLater.injected" | grep -F -e "$token" >/dev/null; then
               echo "injected copy of the macOS binary: token detected: $token"
               detections=$((detections + 1))
