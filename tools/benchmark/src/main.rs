@@ -12,7 +12,8 @@
 //!                  [--max-relative-standard-deviation <percent>]
 //! benchmark report --current <json> [--baseline <json>] --outcome <value>
 //!                  [--classification <json>] [--retry-classification <json>]
-//!                  [--markdown <file>]
+//!                  [--journey-classification <json>]
+//!                  [--journey-retry-classification <json>] [--markdown <file>]
 //! benchmark aggregate --records <a.json,b.json,c.json> --out <json>
 //! benchmark classify --current <json> --baseline <json> --out <json>
 //! benchmark baseline --records <a.json,b.json> --current <json>
@@ -63,6 +64,8 @@ usage:
                    [--max-relative-standard-deviation <percent>]
   benchmark report --current <json> [--baseline <json>] --outcome <value>
                    [--classification <json>] [--retry-classification <json>]
+                   [--journey-classification <json>]
+                   [--journey-retry-classification <json>]
                    [--markdown <file>]
   benchmark aggregate --records <a.json,b.json,c.json> --out <json>
   benchmark classify --current <json> --baseline <json> --out <json>
@@ -254,6 +257,8 @@ fn command_report(raw: &[String]) -> Result<(), String> {
             "outcome",
             "classification",
             "retry-classification",
+            "journey-classification",
+            "journey-retry-classification",
             "markdown",
         ],
         &[],
@@ -263,15 +268,29 @@ fn command_report(raw: &[String]) -> Result<(), String> {
         Some(path) if Path::new(path).exists() => Some(read_json(Path::new(path))?),
         _ => None,
     };
-    let classification = read_optional(args.value("classification"))?;
-    let retry_classification = read_optional(args.value("retry-classification"))?;
-    let text = report::markdown_with(
-        &current,
-        baseline.as_ref(),
-        classification.as_ref(),
-        retry_classification.as_ref(),
-        args.required("outcome")?,
-    );
+    let journey_classification: Option<baseline::JourneyClassification> =
+        read_optional(args.value("journey-classification"))?;
+    let journey_retry_classification: Option<baseline::JourneyClassification> =
+        read_optional(args.value("journey-retry-classification"))?;
+    let text = if journey_classification.is_some() || journey_retry_classification.is_some() {
+        report::markdown_journey(
+            &current,
+            baseline.as_ref(),
+            journey_classification.as_ref(),
+            journey_retry_classification.as_ref(),
+            args.required("outcome")?,
+        )
+    } else {
+        let classification = read_optional(args.value("classification"))?;
+        let retry_classification = read_optional(args.value("retry-classification"))?;
+        report::markdown_with(
+            &current,
+            baseline.as_ref(),
+            classification.as_ref(),
+            retry_classification.as_ref(),
+            args.required("outcome")?,
+        )
+    };
     if let Some(path) = args.value("markdown") {
         fs::write(path, &text).map_err(|error| format!("cannot write {path}: {error}"))?;
     }
@@ -338,9 +357,10 @@ fn command_baseline(raw: &[String]) -> Result<(), String> {
         .map(str::trim)
         .filter(|path| !path.is_empty())
         .collect();
-    if paths.is_empty() {
-        return Err("baseline needs at least one --records path".to_string());
-    }
+    // An empty list is a suite with no recorded window yet (for example the
+    // interaction suite before its first main record). That is an
+    // inconclusive classification over a zero-run window, not an error: the
+    // current measurement can still be complete and trustworthy.
     let mut records = Vec::with_capacity(paths.len());
     for path in paths {
         records.push(read_json::<Record>(Path::new(path))?);

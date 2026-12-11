@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::gate::Classification;
+use crate::baseline::JourneyClassification;
+use crate::gate::{Classification, median};
 use crate::model::{
     DEFAULT_MAX_PERCENT_REGRESSION, DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION,
-    DEFAULT_MAX_REGRESSION_SECONDS, Record, Row, Samples, Threshold,
+    DEFAULT_MAX_REGRESSION_SECONDS, Record, Row, RowBaseline, Samples, Threshold,
 };
 
 const TOTAL_ARMS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
@@ -92,6 +93,217 @@ pub fn markdown_with(
     text
 }
 
+/// Report for the window-baseline gate (#127). The verdict and every
+/// statistic come from the `baseline` command's classification; this
+/// function only renders them next to the current rows. Per-row baseline,
+/// delta, and threshold come from the baseline record's per-row window
+/// statistics (the median of run medians), never from a fixed percentage.
+pub fn markdown_journey(
+    current: &Record,
+    baseline: Option<&Record>,
+    classification: Option<&JourneyClassification>,
+    retry_classification: Option<&JourneyClassification>,
+    outcome: &str,
+) -> String {
+    let baseline_rows: BTreeMap<(String, String, String, String), &RowBaseline> = baseline
+        .and_then(|record| record.median_baseline.as_ref())
+        .map(|stats| {
+            stats
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        (
+                            row.test.clone(),
+                            row.metric.clone(),
+                            row.arm.clone(),
+                            row.fixture.clone(),
+                        ),
+                        row,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let aggregate = baseline
+        .and_then(|record| record.median_baseline.as_ref())
+        .and_then(|stats| stats.aggregate.as_ref());
+    let final_classification = retry_classification.or(classification);
+
+    let mut text = String::from("## Native benchmark gate\n\n");
+    if let Some(classification) = classification {
+        text.push_str(&journey_classification_line(
+            "Classification",
+            classification,
+        ));
+    }
+    if let Some(retry) = retry_classification {
+        text.push_str(&journey_classification_line("Retry classification", retry));
+    }
+    if let Some(classification) = final_classification {
+        text.push_str(&format!(
+            "- Window: {} run(s)  \n- Regime: `{}`  \n",
+            classification.window_count,
+            classification.regime_version.as_deref().unwrap_or("none")
+        ));
+        if let Some(aggregate) = aggregate {
+            text.push_str(&format!(
+                "- Aggregate baseline center: {}  \n",
+                fmt_ms(Some(aggregate.center))
+            ));
+        }
+        text.push_str(&format!(
+            "- Between-run scale: {}  \n- Within-run scale: {}  \n- Current within-run scale: {}  \n- Multiplier: {}  \n- Effect floor: {}  \n- Threshold: {}  \n- Delta: {}  \n",
+            fmt_ms(classification.between_scale),
+            fmt_ms(classification.within_scale),
+            fmt_ms(classification.current_within_scale),
+            classification
+                .multiplier
+                .map(|value| format!("{value:.3}"))
+                .unwrap_or_else(|| "—".to_string()),
+            fmt_ms(classification.effect_floor),
+            fmt_ms(classification.threshold),
+            fmt_delta(classification.delta),
+        ));
+        let mut moved: Vec<_> = classification
+            .fixtures
+            .iter()
+            .filter(|fixture| fixture.delta.is_some_and(|delta| delta > 0.0))
+            .collect();
+        moved.sort_by(|left, right| {
+            right
+                .log_delta
+                .unwrap_or(f64::MIN)
+                .partial_cmp(&left.log_delta.unwrap_or(f64::MIN))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        if moved.is_empty() {
+            text.push_str("- Moved fixture(s): none over baseline  \n");
+        } else {
+            let names: Vec<String> = moved
+                .iter()
+                .map(|fixture| {
+                    let driver = if fixture.drives_aggregate {
+                        ", drives aggregate"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "`{}` ({}{driver})",
+                        fixture.fixture,
+                        fmt_delta(fixture.delta)
+                    )
+                })
+                .collect();
+            text.push_str(&format!("- Moved fixture(s): {}  \n", names.join(", ")));
+        }
+    }
+    text.push_str(
+        "| Scope | Kind | Mean | Median | n | Baseline | Delta | Threshold | Status |\n\
+         | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n",
+    );
+    for row in with_derived_totals(current) {
+        let kind = if row.test.starts_with("derived/") {
+            "derived"
+        } else if row.gated {
+            "gated"
+        } else {
+            "reference"
+        };
+        let row_median = median(&row.samples.values).unwrap_or(row.samples.mean);
+        let key = (
+            row.test.clone(),
+            row.metric.clone(),
+            row.arm.clone(),
+            row.fixture.clone(),
+        );
+        let (baseline_text, delta_text, threshold_text, status) = match kind {
+            "gated" => match baseline_rows.get(&key) {
+                Some(row_baseline) => {
+                    let delta = row_median - row_baseline.center;
+                    let status = if delta > row_baseline.threshold {
+                        "gated · over threshold"
+                    } else {
+                        "gated · within threshold"
+                    };
+                    (
+                        fmt_ms(Some(row_baseline.center)),
+                        fmt_delta(Some(delta)),
+                        fmt_ms(Some(row_baseline.threshold)),
+                        status,
+                    )
+                }
+                None => (
+                    "—".to_string(),
+                    "—".to_string(),
+                    "—".to_string(),
+                    "gated · no baseline",
+                ),
+            },
+            _ => (
+                "—".to_string(),
+                "—".to_string(),
+                "—".to_string(),
+                "reference",
+            ),
+        };
+        text.push_str(&format!(
+            "| {} | {} | {:.3} ms | {:.3} ms | {} | {} | {} | {} | {} |\n",
+            scope(&row),
+            kind,
+            row.samples.mean * 1000.0,
+            row_median * 1000.0,
+            row.samples.count,
+            baseline_text,
+            delta_text,
+            threshold_text,
+            status,
+        ));
+    }
+
+    text.push_str(&format!(
+        "\nSuite: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
+        current.suite,
+        current.configuration,
+        current.runner.image,
+        current.runner.xcode,
+        current.runner.architecture,
+        current.destination.target_device.model_code,
+        current.destination.target_architecture,
+        outcome.to_uppercase(),
+    ));
+    text
+}
+
+fn fmt_ms(value: Option<f64>) -> String {
+    value
+        .map(|value| format!("{:.3} ms", value * 1000.0))
+        .unwrap_or_else(|| "—".to_string())
+}
+
+fn fmt_delta(value: Option<f64>) -> String {
+    value
+        .map(|value| format!("{:+.3} ms", value * 1000.0))
+        .unwrap_or_else(|| "—".to_string())
+}
+
+fn journey_classification_line(label: &str, classification: &JourneyClassification) -> String {
+    let case = match classification.kind {
+        crate::gate::Kind::Pass => "PASS",
+        crate::gate::Kind::Variance => "VARIANCE - retry allowed",
+        crate::gate::Kind::Regression => "REGRESSION",
+        crate::gate::Kind::Inconclusive => "INCONCLUSIVE",
+    };
+    let mut text = format!("{label}: **{case}**. {}.  \n", classification.summary);
+    for finding in &classification.findings {
+        text.push_str(&format!(
+            "- {} ({}): {}\n",
+            finding.test, finding.kind, finding.detail
+        ));
+    }
+    text
+}
+
 fn scope(row: &Row) -> String {
     format!("{} / {}", row.arm, row.fixture)
 }
@@ -176,10 +388,12 @@ fn fixture_rank(fixture: &str) -> (u8, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{markdown_with, with_derived_totals};
+    use super::{markdown_journey, markdown_with, with_derived_totals};
+    use crate::baseline::{FixtureMove, JourneyClassification, Provenance};
     use crate::gate::{Classification, Kind};
     use crate::model::{
-        Destination, LocalComputer, Record, Row, Runner, Samples, TargetDevice, Threshold,
+        AggregateBaseline, Destination, LocalComputer, MedianBaseline, Record, Row, RowBaseline,
+        Runner, Samples, TargetDevice, Threshold,
     };
     use std::collections::BTreeMap;
 
@@ -307,6 +521,165 @@ mod tests {
 
         assert!(text.contains("Baseline: median of 3 main record(s)."));
         assert!(text.contains("Classification: **VARIANCE - retry allowed**"));
+    }
+
+    #[test]
+    fn journey_report_shows_window_statistics_and_per_row_status() {
+        let gated = Row {
+            test: "JourneyPerformanceTests/testJourney027Hn()".to_string(),
+            metric: "clock".to_string(),
+            arm: "total".to_string(),
+            fixture: "027-hn".to_string(),
+            gated: true,
+            samples: Samples::from_values(vec![0.100, 0.110, 0.120]).unwrap(),
+        };
+        let reference = Row {
+            test: "StagePerformanceTests/testExtract027Hn()".to_string(),
+            metric: "clock".to_string(),
+            arm: "extract".to_string(),
+            fixture: "027-hn".to_string(),
+            gated: false,
+            samples: Samples::from_values(vec![0.050, 0.050]).unwrap(),
+        };
+        let current = record(vec![gated, reference]);
+        let mut baseline = record(vec![]);
+        baseline.median_baseline = Some(MedianBaseline {
+            window_count: 20,
+            regime_version: Some("sha256:regime-a".to_string()),
+            rows: vec![RowBaseline {
+                test: "JourneyPerformanceTests/testJourney027Hn()".to_string(),
+                metric: "clock".to_string(),
+                arm: "total".to_string(),
+                fixture: "027-hn".to_string(),
+                window_count: 20,
+                center: 0.100,
+                within_scale: 0.001,
+                between_scale: 0.002,
+                multiplier: Some(3.243),
+                effect_floor: 0.005,
+                threshold: 0.006,
+                p95: Some(0.120),
+            }],
+            aggregate: Some(AggregateBaseline {
+                fixtures: vec!["027-hn".to_string()],
+                window_count: 20,
+                center: 0.100,
+                within_scale: 0.001,
+                between_scale: 0.002,
+                multiplier: Some(3.243),
+                effect_floor: 0.005,
+                threshold: 0.006,
+                p95: Some(0.120),
+            }),
+        });
+        let classification = JourneyClassification {
+            kind: Kind::Regression,
+            retry: false,
+            summary: "regression: a broad move above the threshold; not retried".to_string(),
+            window_count: 20,
+            regime_version: Some("sha256:regime-a".to_string()),
+            delta: Some(0.030),
+            threshold: Some(0.006),
+            effect_floor: Some(0.005),
+            multiplier: Some(3.243),
+            between_scale: Some(0.002),
+            within_scale: Some(0.001),
+            current_within_scale: Some(0.0012),
+            fixtures: vec![
+                FixtureMove {
+                    fixture: "027-hn".to_string(),
+                    baseline_center: Some(0.100),
+                    current_median: Some(0.130),
+                    delta: Some(0.030),
+                    log_delta: Some(0.262),
+                    drives_aggregate: false,
+                },
+                FixtureMove {
+                    fixture: "095-sciencedaily".to_string(),
+                    baseline_center: Some(0.100),
+                    current_median: Some(0.090),
+                    delta: Some(-0.010),
+                    log_delta: Some(-0.105),
+                    drives_aggregate: false,
+                },
+            ],
+            provenance: Provenance {
+                suite: "stage".to_string(),
+                current_head_sha: None,
+                current_run_id: None,
+                window_keys: vec![],
+            },
+            findings: vec![],
+        };
+
+        let text = markdown_journey(
+            &current,
+            Some(&baseline),
+            Some(&classification),
+            None,
+            "failed",
+        );
+
+        assert!(text.contains("Classification: **REGRESSION**"), "{text}");
+        assert!(text.contains("Window: 20 run(s)"), "{text}");
+        assert!(text.contains("sha256:regime-a"), "{text}");
+        assert!(
+            text.contains("Aggregate baseline center: 100.000 ms"),
+            "{text}"
+        );
+        assert!(text.contains("Between-run scale: 2.000 ms"), "{text}");
+        assert!(text.contains("Within-run scale: 1.000 ms"), "{text}");
+        assert!(text.contains("Multiplier: 3.243"), "{text}");
+        assert!(text.contains("Effect floor: 5.000 ms"), "{text}");
+        assert!(text.contains("Threshold: 6.000 ms"), "{text}");
+        assert!(text.contains("Delta: +30.000 ms"), "{text}");
+        assert!(text.contains("Moved fixture(s): `027-hn`"), "{text}");
+        assert!(!text.contains("095-sciencedaily` (+"), "{text}");
+        // Per-row: mean, median, n, baseline, delta, threshold, status.
+        assert!(text.contains("| total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
+        assert!(text.contains("| extract / 027-hn | reference | 50.000 ms | 50.000 ms | 2 | — | — | — | reference |"), "{text}");
+    }
+
+    #[test]
+    fn journey_report_without_a_baseline_marks_gated_rows_no_baseline() {
+        let gated = Row {
+            test: "LaunchPerformanceTests/testLaunchPerformance()".to_string(),
+            metric: "clock".to_string(),
+            arm: "launch".to_string(),
+            fixture: "aggregate".to_string(),
+            gated: true,
+            samples: Samples::from_values(vec![1.400, 1.500]).unwrap(),
+        };
+        let current = record(vec![gated]);
+        let classification = JourneyClassification {
+            kind: Kind::Inconclusive,
+            retry: false,
+            summary: "no regime-matching main runs in the window".to_string(),
+            window_count: 0,
+            regime_version: Some("sha256:regime-a".to_string()),
+            delta: None,
+            threshold: None,
+            effect_floor: None,
+            multiplier: None,
+            between_scale: None,
+            within_scale: None,
+            current_within_scale: None,
+            fixtures: vec![],
+            provenance: Provenance {
+                suite: "launch".to_string(),
+                current_head_sha: None,
+                current_run_id: None,
+                window_keys: vec![],
+            },
+            findings: vec![],
+        };
+
+        let text = markdown_journey(&current, None, Some(&classification), None, "failed");
+
+        assert!(text.contains("**INCONCLUSIVE**"), "{text}");
+        assert!(text.contains("Window: 0 run(s)"), "{text}");
+        assert!(text.contains("gated · no baseline"), "{text}");
+        assert!(text.contains("1450.000 ms"), "{text}");
     }
 
     #[test]

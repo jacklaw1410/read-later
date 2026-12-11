@@ -390,16 +390,26 @@ fn hard_error_paths_fail_the_command() {
     ]);
     assert!(!output.status.success());
 
-    // Empty records list.
+    // Empty records list: no window recorded yet. The command succeeds with
+    // an inconclusive classification over a zero-run window.
     let output = run(&[
         "--records".into(),
         String::new(),
         "--current".into(),
         current,
         "--out-baseline".into(),
-        out_baseline,
+        out_baseline.clone(),
         "--out-classification".into(),
-        out_classification,
+        out_classification.clone(),
     ]);
-    assert!(!output.status.success());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let classification = read_json(Path::new(&out_classification));
+    assert_eq!(classification["kind"], "inconclusive");
+    assert_eq!(classification["window_count"], 0);
+    let baseline = read_json(Path::new(&out_baseline));
+    assert_eq!(baseline["median_baseline"]["window_count"], 0);
 }
