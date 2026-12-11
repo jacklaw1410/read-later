@@ -1588,7 +1588,11 @@ jobs:
       # macOS-only harness; checking for it in the iOS binary is harmless.
       # The type names after LaunchOptions are defence in depth: each names
       # a whole-file `#if DEBUG || DEVELOPER` type in the app target, so a
-      # build that flips one probe branch on its own is still caught. Scan
+      # build that flips one probe branch on its own is still caught.
+      # (`FrameCounter` is deliberately not a token: ReadLaterCore has a
+      # legitimate Production `FrameCounter` type and the bare name
+      # false-positives; the iOS probe class of that name in DebugProbes
+      # is covered by the `DebugProbes` and `--debug.` tokens.) Scan
       # scope is the main executable only (static linking, no embedded
       # frameworks today; revisit if a framework is ever embedded).
       RELEASE_GUARD_TOKENS: |
@@ -1606,7 +1610,6 @@ jobs:
         TitleRepeatFixture
         DebugProbes
         ClickMarker
-        FrameCounter
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -1946,7 +1949,7 @@ jobs:
           done
           handled_keys=$(printf '%s\n%s\n' "$parser_keys" "$literal_keys" | sort -u)
           for k in $known_keys; do
-            if ! printf '%s\n' "$handled_keys" | grep -qx "$k"; then
+            if ! grep -qx "$k" <<< "$handled_keys"; then
               echo "::error::knownKeys entry --debug.$k is handled by no parser branch and no --debug. literal; register or remove it"
               exit 1
             fi
