@@ -292,6 +292,8 @@ class StagePerformanceHarness: XCTestCase {
     }
 
     private static func work(_ arm: Arm, fixture: Fixture) -> Int {
+        // Proof-only slowdown for #127: dispatch-only branch, never merged.
+        Thread.sleep(forTimeInterval: 0.02)
         switch arm {
         case .extract:
             return (try? SwiftSoupExtractor().extract(
