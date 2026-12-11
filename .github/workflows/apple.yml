@@ -750,7 +750,9 @@ jobs:
   # the release-guard job's token list must be absent from both shipped
   # binaries (iOS device and macOS). The guard also proves the check bites
   # (negative proof on an injected throwaway binary) and that launching
-  # Production with each `--debug.` key is inert.
+  # Production with each handled `--debug.` key runs normally. Only the
+  # observed subset is asserted inert by runtime observation; the rest are
+  # covered by token absence in both binaries (table in the inert step).
   #
   # The guard inspects the device slice, which is the one that ships, not a
   # simulator slice that never does. A generic iOS build produces that arm64
@@ -1584,6 +1586,11 @@ jobs:
       # `benchmark.failed` and `launch.first_frame` are legitimate
       # Production telemetry names in ReadLaterCore. SnapshotHarness is a
       # macOS-only harness; checking for it in the iOS binary is harmless.
+      # The type names after LaunchOptions are defence in depth: each names
+      # a whole-file `#if DEBUG || DEVELOPER` type in the app target, so a
+      # build that flips one probe branch on its own is still caught. Scan
+      # scope is the main executable only (static linking, no embedded
+      # frameworks today; revisit if a framework is ever embedded).
       RELEASE_GUARD_TOKENS: |
         --debug.
         --debug.snapshot
@@ -1592,6 +1599,14 @@ jobs:
         benchmarkExit
         DebugLaunch
         LaunchOptions
+        DebugFrameMonitor
+        ScriptedSpeechController
+        StallProbe
+        ReaderPresentationFixture
+        TitleRepeatFixture
+        DebugProbes
+        ClickMarker
+        FrameCounter
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -1745,8 +1760,15 @@ jobs:
           INJECT_DIR="$RUNNER_TEMP/release-guard-injection"
           rm -rf "$INJECT_DIR"
           mkdir -p "$INJECT_DIR"
-          echo 'print("--debug. --debug.snapshot SnapshotHarness DebugBenchmark benchmarkExit DebugLaunch LaunchOptions")' \
-            > "$INJECT_DIR/injected.swift"
+          # Fixture text derives from the same env list the guard checks,
+          # so a token added there is injected here automatically. Tokens
+          # contain no quote or backslash, so plain interpolation is safe.
+          joined_tokens=""
+          while IFS= read -r token; do
+            [ -n "$token" ] || continue
+            joined_tokens="${joined_tokens}${token} "
+          done <<< "$RELEASE_GUARD_TOKENS"
+          printf 'print("%s")\n' "$joined_tokens" > "$INJECT_DIR/injected.swift"
           swiftc -O -o "$INJECT_DIR/injected" "$INJECT_DIR/injected.swift"
           detections=0
           while IFS= read -r token; do
@@ -1785,22 +1807,39 @@ jobs:
             rm -f "$INJECT_DIR/ReadLater.injected"
           done <<< "$RELEASE_GUARD_TOKENS"
           echo "negative proof passed: $detections token detections (fixture plus injected copies)."
-      - name: Production launch ignores every developer flag
+      - name: Production launch with developer flags (observed subset asserted)
         working-directory: apps/apple
         run: |
           # Launch the macOS Production binary once with no flags and once
-          # per --debug. key parsed from LaunchOptions.knownKeys, so a new
-          # key without an inert sample value fails here instead of
-          # shipping unproven. Each launch must behave like the baseline:
-          # the app stays up, no developer directory appears, the defaults
-          # and pasteboard sentinels survive, and the store file is neither
-          # replaced (reset/seed) nor seeded with debug content.
+          # per handled --debug. key. The handled set is derived fail-closed
+          # below: parser values[...] keys in LaunchOptions.swift plus every
+          # "--debug." literal in Sources/App, cross-checked against
+          # LaunchOptions.knownKeys. Any handled key without a sample value
+          # in this step fails the job, and any knownKeys entry nothing
+          # handles also fails. Key extraction validates the character set
+          # ([A-Za-z0-9_-]) instead of silently dropping odd keys.
+          #
+          # Claims per key, honestly narrowed (round-1 review B2). Asserted
+          # inert by runtime observation in this step:
+          #   reset, preset (reset facet only), seedPasteboard,
+          #   seedTextB64, article, telemetryDir, storeDir, snapshot,
+          #   benchmarkExit, marker (telemetry marker.request absence after
+          #   the 2s click delay plus 1s flush; see per-key block below).
+          # Launched for aliveness/sentinel sanity only; their effects are
+          # NOT observable in a 3s no-playback macOS launch and inertness
+          # rests on token absence in both Release binaries:
+          #   voice, voice-pace (playback only), animations, appearance,
+          #   locale (pure UI pins, no readback), autoplay and frames
+          #   (iOS-only call sites; a macOS launch proves nothing about
+          #   them), and the preset facets other than reset.
+          # Owner waiver for the token-only set is tracked on #161.
           APP="$PWD/build/release/Build/Products/Release/ReadLater.app"
           INERT_TMP="$RUNNER_TEMP/release-guard-inert"
           rm -rf "$INERT_TMP"
           mkdir -p "$INERT_TMP"
           STORE_DIR="$HOME/Library/Application Support/ReadLater"
           STORE_DB="$STORE_DIR/store.sqlite"
+          TELEMETRY_DIR="$HOME/Library/Application Support/Telemetry"
           STORE_INODE=""
           cleanup() {
             osascript -e 'tell application "ReadLater" to quit' >/dev/null 2>&1 || true
@@ -1883,12 +1922,37 @@ jobs:
           else
             echo "::notice::no store.sqlite under $STORE_DIR after the baseline launch; inode sentinel disabled"
           fi
-          keys=$(sed -n '/knownKeys: Set<String>/,/]/p' Sources/App/LaunchOptions.swift | grep -oE '"[A-Za-z0-9-]+"' | tr -d '"')
-          if [ -z "$keys" ]; then
-            echo "::error::could not read knownKeys from LaunchOptions.swift"
+          # Fail-closed handled-key derivation (see intro comment). Keys are
+          # extracted as whole quoted strings first, then validated, so a
+          # future key with unexpected characters (dot, slash, ...) fails
+          # loudly here instead of being silently dropped by the pattern.
+          validate_key() {
+            case "$1" in
+              ""|*[!A-Za-z0-9_-]*)
+                echo "::error::developer flag key has unexpected characters: [$1]"
+                exit 1
+                ;;
+            esac
+          }
+          known_keys=$(sed -n '/knownKeys: Set<String>/,/]/p' Sources/App/LaunchOptions.swift | grep -oE '"[^"]*"' | tr -d '"')
+          parser_keys=$({ grep -oE 'values\["[^"]*"\]' Sources/App/LaunchOptions.swift; grep -oE 'forKey: "[^"]*"' Sources/App/LaunchOptions.swift; } | grep -oE '"[^"]*"' | tr -d '"' | sort -u)
+          literal_keys=$(grep -rhoE '"--debug\.[^"]*"' Sources/App | sed -E 's/^"--debug\.//; s/"$//; s/=$//' | grep -v '^$' | sort -u)
+          if [ -z "$known_keys" ] || [ -z "$parser_keys" ] || [ -z "$literal_keys" ]; then
+            echo "::error::handled-key derivation came up empty (knownKeys/parser/literal set)"
             exit 1
           fi
-          echo "developer flag keys under inert proof:"
+          for k in $known_keys $parser_keys $literal_keys; do
+            validate_key "$k"
+          done
+          handled_keys=$(printf '%s\n%s\n' "$parser_keys" "$literal_keys" | sort -u)
+          for k in $known_keys; do
+            if ! printf '%s\n' "$handled_keys" | grep -qx "$k"; then
+              echo "::error::knownKeys entry --debug.$k is handled by no parser branch and no --debug. literal; register or remove it"
+              exit 1
+            fi
+          done
+          keys="$handled_keys"
+          echo "handled developer flag keys under launch proof:"
           for k in $keys; do
             echo "  --debug.$k"
           done
@@ -1909,13 +1973,40 @@ jobs:
               storeDir) value="$INERT_TMP/store" ;;
               snapshot) value="$INERT_TMP/snapshots" ;;
               benchmarkExit) value="firstFrame" ;;
+              marker) value="3" ;;
+              frames) value="" ;;
               *)
                 echo "::error::no inert-proof sample value for --debug.$key; extend the release-guard inert step"
                 exit 1
                 ;;
             esac
-            launch "--debug.$key=$value" "--debug.$key=$value"
-            assert_inert "--debug.$key=$value"
+            # frames is a bare flag in DebugProbes (no =value) and its call
+            # site is iOS-only; the macOS launch proves nothing about it.
+            # It stays in the launch set for aliveness sanity and is
+            # covered by token absence in the iOS binary.
+            flag_arg="--debug.$key=$value"
+            if [ "$key" = "frames" ]; then
+              flag_arg="--debug.frames"
+            fi
+            launch "$flag_arg" "$flag_arg"
+            assert_inert "$flag_arg"
+            if [ "$key" = "marker" ]; then
+              # A live marker lands its first click 2s after launch and
+              # records marker.request; telemetry flushes within ~1s of
+              # recording. Wait past both, then require no marker.request
+              # ever reached the telemetry log. No telemetry directory at
+              # all also fails: the observable is unavailable, so inertness
+              # for this key would be unproven.
+              sleep 3
+              if [ ! -d "$TELEMETRY_DIR" ]; then
+                echo "::error::no telemetry directory at $TELEMETRY_DIR; cannot prove --debug.marker inert"
+                exit 1
+              fi
+              if grep -a -r -F -e "marker.request" "$TELEMETRY_DIR" >/dev/null 2>&1; then
+                echo "::error::--debug.marker recorded marker.request telemetry; not inert"
+                exit 1
+              fi
+            fi
             if [ "$key" = "seedTextB64" ] || [ "$key" = "article" ]; then
               for db in "$STORE_DB" "$STORE_DB-wal"; do
                 [ -f "$db" ] || continue
@@ -1927,5 +2018,5 @@ jobs:
             fi
             quit_app
           done
-          echo "inert proof passed: baseline plus every --debug. key launched normally."
+          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
 
