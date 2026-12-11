@@ -144,14 +144,18 @@ fn failure_marker(value: &Value) -> bool {
         .any(|text| text.to_ascii_lowercase().contains("fail"))
 }
 
-/// Test identifiers a summary reports as failed: the top-level `failures`
-/// list, plus any nested failure record naming its test.
+/// Test identifiers a summary reports as failed. The summary document
+/// (`get test-results summary`, sampled from CI) carries the list as
+/// `testFailures` objects naming `testIdentifier`; older spellings use
+/// `failures`. Any nested failure record naming its test counts too.
 pub fn failed_tests(summary: &Value) -> BTreeSet<String> {
     let mut failed = BTreeSet::new();
-    if let Some(failures) = summary.get("failures").and_then(Value::as_array) {
-        for failure in failures {
-            if let Some(identifier) = failure.get("testIdentifier").and_then(Value::as_str) {
-                failed.insert(identifier.to_string());
+    for key in ["testFailures", "failures"] {
+        if let Some(failures) = summary.get(key).and_then(Value::as_array) {
+            for failure in failures {
+                if let Some(identifier) = failure.get("testIdentifier").and_then(Value::as_str) {
+                    failed.insert(identifier.to_string());
+                }
             }
         }
     }
@@ -280,11 +284,13 @@ mod tests {
                 "measurements": [0.02, 0.03]
             }]}]
         }]);
+        // The shape sampled from CI: a count plus a `testFailures` list.
         let summary = json!({
             "result": "Failed",
-            "failures": [{
+            "failedTests": 1,
+            "testFailures": [{
                 "testIdentifier": "JourneyPerformanceTests/testJourney027Hn()",
-                "failureText": "journey failed: extract produced no blocks"
+                "testIdentifierURL": "test://JourneyPerformanceTests/testJourney027Hn"
             }]
         });
         let failed = failed_tests(&summary);
