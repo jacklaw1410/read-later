@@ -1107,7 +1107,7 @@ jobs:
             echo "::error::the performance comparison produced no classification"
             exit 1
           fi
-          if ! jq -e '(.kind | type == "string") and (.retry | type == "boolean") and (.summary | type == "string") and (.window_count | type == "number") and (.provenance | type == "object") and ((.findings // []) | type == "array") and ((.findings // []) | all(type == "object" and (.kind | type == "string") and (.test | type == "string") and (.detail | type == "string")))' \
+          if ! jq -e '(.kind | type == "string") and (.retry | type == "boolean") and (.summary | type == "string") and (.window_count | type == "number") and (.provenance | type == "object") and ((.findings // []) | type == "array") and ((.findings // []) | all(type == "object" and (.kind | type == "string" and length > 0) and (.test | type == "string" and length > 0) and (.detail | type == "string" and length > 0)))' \
             "$classification" >/dev/null 2>&1; then
             echo "::error::the performance comparison classification is malformed"
             exit 1
