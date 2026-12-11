@@ -292,6 +292,10 @@ class StagePerformanceHarness: XCTestCase {
     }
 
     private static func work(_ arm: Arm, fixture: Fixture) -> Int {
+        // Proof-only breakage for #127: dispatch-only branch, never merged.
+        // The unresolved symbol fails the stage build, so the gate export
+        // produces no measurement and the job must go red.
+        _ = proofNoMeasurementSymbol
         switch arm {
         case .extract:
             return (try? SwiftSoupExtractor().extract(
