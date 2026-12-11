@@ -1,0 +1,89 @@
+name: cache-prune
+
+# Cache hygiene for the xcode-* families (#170). The intermediates keys in
+# apple.yml carry a per-run generation suffix (-gen-<run_id>); this prune
+# keeps the current generation plus one previous generation per family and
+# ref, deletes anything not accessed in 7 days, and fails when the total
+# Actions cache stays at or above 10 GB after pruning. A deleted cache is
+# only a miss: no job fails on a cache miss.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: cache-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: prune stale xcode caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: delete stale generations and report the total
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          caches="$(mktemp)"
+          gh cache list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+            --json id,key,ref,sizeInBytes,createdAt,lastAccessedAt > "$caches"
+          total_before="$(jq '[.[].sizeInBytes] | add // 0' "$caches")"
+          cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+
+          # Family = key with the -gen-<run_id> suffix and the trailing
+          # content hash removed, so generations of one cache family group
+          # together. Keep the newest two entries (current plus one
+          # previous generation) per family and ref; delete the rest, and
+          # delete any xcode-* entry not accessed within 7 days.
+          delete_ids="$(
+            jq -r --arg cutoff "$cutoff" '
+              def fam: (.key
+                | sub("-gen-[^-]+$"; "")
+                | sub("-[0-9a-f]{64}$"; ""));
+              [.[] | select(.key | startswith("xcode-"))] as $x
+              | (
+                  ($x | sort_by([fam, .ref, .createdAt]) | group_by([fam, .ref])
+                    | map(if length > 2 then .[0:(length - 2)][] else empty end))
+                  +
+                  [$x[] | select(.lastAccessedAt < $cutoff)]
+                )
+              | unique_by(.id)[].id
+            ' "$caches"
+          )"
+
+          deleted=0
+          failed=0
+          for id in $delete_ids; do
+            if gh cache delete "$id" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+              deleted=$((deleted + 1))
+            else
+              echo "::warning::could not delete cache $id"
+              failed=1
+            fi
+          done
+
+          gh cache list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+            --json sizeInBytes > "$caches"
+          total_after="$(jq '[.[].sizeInBytes] | add // 0' "$caches")"
+          {
+            echo "### cache-prune"
+            echo
+            echo "| | Bytes |"
+            echo "|---|--------:|"
+            echo "| total before | $total_before |"
+            echo "| deleted entries | $deleted |"
+            echo "| total after | $total_after |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$total_after" -ge 10000000000 ]; then
+            echo "::error::Actions cache total is $total_after bytes (at or above 10 GB) after pruning"
+            exit 1
+          fi
+          [ "$failed" -eq 0 ]
