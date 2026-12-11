@@ -203,7 +203,7 @@ jobs:
           set -euo pipefail
           APP="$PWD/apps/apple/build/benchmark/Build/Products/Developer/ReadLater.app"
           tools/telemetrybench/target/debug/telemetrybench run \
-            --app "$APP" --mode launch \
+            --app "$APP" \
             --samples 10 --warmups 2 \
             --telemetry "$PWD/artifacts/app" --timeout 30
       - uses: actions/upload-artifact@v7

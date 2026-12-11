@@ -14,15 +14,9 @@ use std::process::Command;
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Launch,
-}
-
 #[derive(Debug, Clone)]
 pub struct Inputs {
     pub app: PathBuf,
-    pub mode: Mode,
     pub samples: usize,
     pub warmups: usize,
     pub telemetry: PathBuf,
@@ -41,8 +35,8 @@ pub fn run(inputs: &Inputs) -> Result<(), String> {
             return Err("--samples must be at least one".to_string());
         }
         let iterations = inputs.samples + inputs.warmups;
-        if inputs.mode == Mode::Launch && inputs.samples < 2 {
-            return Err("launch mode needs at least two measured launches".to_string());
+        if inputs.samples < 2 {
+            return Err("run needs at least two measured launches".to_string());
         }
         if !inputs.app.exists() {
             return Err(format!("app not found at {}", inputs.app.display()));
@@ -52,14 +46,10 @@ pub fn run(inputs: &Inputs) -> Result<(), String> {
 
         // Interaction measurement moved to the XCUITest harness
         // (InteractionPerformanceTests); this runner only collects
-        // launch telemetry now. Historical interaction logs still feed
+        // launch telemetry. Historical interaction logs still feed
         // `result` through --interactions.
-        match inputs.mode {
-            Mode::Launch => {
-                clear_launch_dirs(&inputs.telemetry)?;
-                run_launches(inputs, iterations)
-            }
-        }
+        clear_launch_dirs(&inputs.telemetry)?;
+        run_launches(inputs, iterations)
     }
 }
 
@@ -152,13 +142,12 @@ fn launch_one(_inputs: &Inputs, _arguments: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inputs, Mode, launch_invocation};
+    use super::{Inputs, launch_invocation};
     use std::path::{Path, PathBuf};
 
     fn inputs() -> Inputs {
         Inputs {
             app: PathBuf::from("/tmp/ReadLater.app"),
-            mode: Mode::Launch,
             samples: 10,
             warmups: 2,
             telemetry: PathBuf::from("/tmp/bench-telemetry"),
@@ -222,8 +211,6 @@ mod tests {
         let directory = std::env::temp_dir().join("telemetrybench-launch-smoke");
         let inputs = Inputs {
             app: PathBuf::from(app),
-            mode: Mode::Launch,
-            text: None,
             samples: 2,
             warmups: 0,
             telemetry: directory.clone(),

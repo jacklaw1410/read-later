@@ -1,7 +1,7 @@
 //! telemetrybench: the only code that reads the baseline or judges a result.
 //!
 //! ```text
-//! telemetrybench run     --app <ReadLater.app> --mode launch
+//! telemetrybench run     --app <ReadLater.app>
 //!                        --samples N --warmups N --telemetry <dir> --timeout S
 //! telemetrybench result  --probe <jsonl> [--interactions <dir>] [--launch <dir>]
 //!                        --runner-image <id> --head-sha <sha> [--json] [--out <file>]
@@ -40,7 +40,7 @@ use result::{Config, ResultInputs, RunInfo, Runner};
 
 const USAGE: &str = "\
 usage:
-  telemetrybench run --app <ReadLater.app> --mode launch
+  telemetrybench run --app <ReadLater.app>
                      [--samples N] [--warmups N] --telemetry <dir> [--timeout S]
   telemetrybench result --probe <jsonl> [--interactions <dir>] [--launch <dir>]
                      --runner-image <id> --head-sha <sha> [--json] [--out <file>]
@@ -91,7 +91,6 @@ fn command_run(raw: &[String]) -> Result<u8, String> {
     args.reject_unknown(
         &[
             "app",
-            "mode",
             "samples",
             "warmups",
             "telemetry",
@@ -99,17 +98,8 @@ fn command_run(raw: &[String]) -> Result<u8, String> {
         ],
         &[],
     )?;
-    let mode = match args.required("mode")? {
-        "launch" => run::Mode::Launch,
-        other => {
-            return Err(format!(
-                "--mode must be launch (interaction measurement moved to InteractionPerformanceTests), got {other}"
-            ));
-        }
-    };
     let inputs = run::Inputs {
         app: PathBuf::from(args.required("app")?),
-        mode,
         samples: args.usize_or("samples", 10)?,
         warmups: args.usize_or("warmups", 2)?,
         telemetry: PathBuf::from(args.required("telemetry")?),
@@ -117,8 +107,7 @@ fn command_run(raw: &[String]) -> Result<u8, String> {
     };
     run::run(&inputs)?;
     println!(
-        "collected {:?} telemetry in {}",
-        mode,
+        "collected launch telemetry in {}",
         inputs.telemetry.display()
     );
     Ok(0)

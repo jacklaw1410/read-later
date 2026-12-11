@@ -270,6 +270,41 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      # The XCTest baseline embeds at build time (a baseline rendered
+      # after build-for-testing is not loaded by test-without-building —
+      # gate run 48703586749), so the producer renders the latest
+      # interaction baseline into the project before building the
+      # interaction bundle. The gate leg re-renders its aggregated
+      # baseline after unzip; the embedded copy is what loads. No
+      # baseline yet (pre-first-record) builds without one and the gate
+      # bootstrap round-trip builds from source instead.
+      - name: build the benchmark tool (baseline render)
+        run: cargo build --manifest-path tools/benchmark/Cargo.toml
+      - name: render the interaction baseline into the project
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/benchmark
+          code="$(curl -sSL -o artifacts/benchmark/latest.json -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/interaction/latest.json" || true)"
+          case "$code" in
+            200) ;;
+            404)
+              echo "::notice::no interaction baseline recorded yet; building without one"
+              exit 0
+              ;;
+            *)
+              echo "::error::cannot read the interaction baseline pointer: HTTP $code"
+              exit 1
+              ;;
+          esac
+          tools/benchmark/target/debug/benchmark render \
+            --record artifacts/benchmark/latest.json \
+            --manifest benchmarks/native/interaction-rows.json \
+            --project apps/apple/ReadLater.xcodeproj \
+            --target ReadLaterInteractionPerformanceTests \
+            --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
+            --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
+            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
       - name: build interaction bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
@@ -1128,35 +1163,22 @@ jobs:
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
-          if [ "$SUITE" = "interaction" ]; then
-            rm -rf "artifacts/benchmark/$BOOTSTRAP_RESULT"
-            mkdir -p artifacts/benchmark
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          else
-            rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
-            mkdir -p apps/apple/build/benchmark-bootstrap
-            xcodebuild test \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark-bootstrap \
-              -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          fi
+          # Source build for every suite: the baseline rendered above
+          # embeds at build time, so the bootstrap rerun cannot use
+          # pre-built products (they were built before this render).
+          rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
+          mkdir -p apps/apple/build/benchmark-bootstrap
+          xcodebuild test \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark-bootstrap \
+            -resultBundlePath "$PWD/artifacts/benchmark/$BOOTSTRAP_RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: check the rendered baseline was used
         id: check
         if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
