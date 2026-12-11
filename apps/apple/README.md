@@ -122,11 +122,11 @@ error: No profiles for 'app.readlater.reader' were found … Automatic signing i
 disabled and unable to generate a profile.
 ```
 
-The `Device` configuration signs. Copy the team id once, into the git-ignored
-`Config/Device.xcconfig`:
+The `Developer` configuration signs the device slice. Copy the team id once,
+into the git-ignored `Config/Developer.xcconfig`:
 
 ```bash
-cp Config/Device.xcconfig.example Config/Device.xcconfig
+cp Config/Developer.xcconfig.example Config/Developer.xcconfig
 # then set DEVELOPMENT_TEAM = Z9LTZAW4H3
 ```
 
@@ -135,7 +135,7 @@ cd apps/apple
 xcodegen generate
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'generic/platform=iOS' \
-  -configuration Device -derivedDataPath build-device \
+  -configuration Developer -derivedDataPath build-device \
   -allowProvisioningUpdates build
 ```
 
@@ -148,13 +148,13 @@ specifier`.
 The app lands at:
 
 ```
-apps/apple/build-device/Build/Products/Device-iphoneos/ReadLater.app
+apps/apple/build-device/Build/Products/Developer-iphoneos/ReadLater.app
 ```
 
 ### Install and launch
 
 ```bash
-APP=build-device/Build/Products/Device-iphoneos/ReadLater.app
+APP=build-device/Build/Products/Developer-iphoneos/ReadLater.app
 xcrun devicectl device install app --device 00008140-0001352A14BB001C "$APP"
 xcrun devicectl device process launch --device 00008140-0001352A14BB001C app.readlater.reader
 ```

@@ -94,35 +94,33 @@ plutil -p ~/Library/Preferences/com.apple.dt.Xcode.plist \
   | grep -A4 IDEProvisioningTeamByIdentifier
 ```
 
-2. Build with the `Debug` configuration and pass signing on the command line.
-   Do not use the `Device` configuration: a custom config name makes the local
-   packages compile Release, which drops the `DEBUG` launch surface and fails
-   with `cannot find 'LaunchOptions' in scope`.
+2. Build with the `Developer` configuration. Signing rides on that
+   config (automatic, Apple Development identity for the device slice):
+   Xcode does not apply a command-line `CODE_SIGNING_ALLOWED` to a target
+   that sets it, so the phone settings live on `Developer` instead of a
+   separate config. `Developer` is Release-optimized and carries the
+   `DEVELOPER` launch surface on the app target.
 
 ```bash
 cd apps/apple
-cp Config/Device.xcconfig.example Config/Device.xcconfig  # once; add your team id
+cp Config/Developer.xcconfig.example Config/Developer.xcconfig  # once; add your team id
 xcodegen generate
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-  -configuration Debug \
+  -configuration Developer \
   -destination 'id=<UDID>' \
   -derivedDataPath build-device \
-  -allowProvisioningUpdates \
-  CODE_SIGN_IDENTITY="Apple Development" \
-  DEVELOPMENT_TEAM=<TEAM_ID> \
-  CODE_SIGN_STYLE=Automatic build
+  -allowProvisioningUpdates build
 ```
 
 `-allowProvisioningUpdates` lets xcodebuild register the App ID and create the
 profile; without it the build fails with `No profiles … were found`. The build
-lands in `build-device/Build/Products/Debug-iphoneos/ReadLater.app`. A stale
-`Device-iphoneos` folder can sit beside it and fails signature verification on
-install, so install the `Debug-iphoneos` path explicitly.
+lands in `build-device/Build/Products/Developer-iphoneos/ReadLater.app`, so
+install the `Developer-iphoneos` path explicitly.
 
 3. Install and launch:
 
 ```bash
-APP=build-device/Build/Products/Debug-iphoneos/ReadLater.app
+APP=build-device/Build/Products/Developer-iphoneos/ReadLater.app
 xcrun devicectl device install app --device <UDID> "$APP"
 xcrun devicectl device process launch --device <UDID> app.readlater.reader
 ```
@@ -131,8 +129,8 @@ xcrun devicectl device process launch --device <UDID> app.readlater.reader
    Settings → General → VPN & Device Management. Until then the launch fails
    with `… its profile has not been explicitly trusted by the user`.
 
-Keep the team id out of commits: it lives in `apps/apple/Config/Device.xcconfig`,
-which is gitignored. Only `Config/Device.xcconfig.example` is committed.
+Keep the team id out of commits: it lives in `apps/apple/Config/Developer.xcconfig`,
+which is gitignored. Only `Config/Developer.xcconfig.example` is committed.
 
 ## 6. Tests
 
@@ -207,11 +205,11 @@ A journey can override one field of the preset:
 
 `--debug.snapshot` starts the harness; the rows above override a preset field.
 
-The interaction runner also passes `--debug.interactions` (4 to 10000),
-`--debug.warmups` (0 to 1000, default 3), `--debug.telemetryDir`, and
-`--debug.storeDir`. The snapshot harness reads `--debug.snapshot` (§7). The
-interaction count must exceed the warmup count: the
-driver runs the warmups, then measures the rest. A store directory override
+The interaction harness (`InteractionPerformanceTests`) also passes
+`--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
+counts ride in the runner environment (`READ_LATER_BENCH_WARMUPS`,
+`READ_LATER_BENCH_ITERATIONS`), not in launch flags. The snapshot harness
+reads `--debug.snapshot` (§7). A store directory override
 points the resume store and the debug reset at the same directory. Reset deletes
 only `store.sqlite`, `store.sqlite-wal`, and `store.sqlite-shm`, never the
 directory itself.
@@ -225,8 +223,9 @@ ignored with a warning, never a crash.
 custom config's compilation condition to local SwiftPM package targets. The
 launch parser therefore lives in the app target (`Sources/App/LaunchOptions.swift`).
 Parser unit coverage is integration-only. `E2ETests/LaunchSurfaceTests.swift`
-launches the interaction driver with a temporary store and asserts both the
-`benchmark.done` warmup count and the store file under `--debug.storeDir`.
+launches with a temporary `--debug.storeDir`, opens the seeded article from
+that store, and asserts the seeded `store.sqlite` landed there (and that the
+reset cleared a stale entry without deleting sibling files).
 Stage and launch performance gates stay on Production Release.
 
 ## 7. The snapshot harness

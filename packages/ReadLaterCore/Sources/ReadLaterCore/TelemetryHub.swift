@@ -57,12 +57,86 @@ final class SignpostEmitter: @unchecked Sendable {
     private let lock = NSLock()
     #if canImport(os)
     private let poster = OSSignposter(subsystem: "app.readlater", category: "ttfw")
+    private let interactionPoster = OSSignposter(subsystem: "app.readlater", category: "interaction")
     private var run: OSSignpostIntervalState?
     private var runID: OSSignpostID?
     private var launch: OSSignpostIntervalState?
     private var launchID: OSSignpostID?
+    /// In-flight interaction intervals, one per name. A second begin for a
+    /// name ends the dangling interval first, so only one interval with a
+    /// given name is ever in flight and every begin stays matched.
+    private var interactionActive: [String: OSSignpostIntervalState] = [:]
     #else
     private var runActive = false
+    private var interactionActiveNames: Set<String> = []
+    #endif
+
+    /// The interaction interval names the harness measures. Anything else is
+    /// refused, so a typo cannot mint a metric nobody collects.
+    static let interactionNames: Set<String> = [
+        "play", "pause", "scrub", "speed",
+        "lookup.hit", "lookup.miss", "lookup.present", "lookup.resume", "card.close",
+    ]
+
+    func beginInteraction(_ name: String) {
+        guard Self.interactionNames.contains(name) else { return }
+        lock.withLock {
+            #if canImport(os)
+            if let dangling = interactionActive[name] {
+                endNamedInteraction(name, dangling)
+            }
+            interactionActive[name] = beginNamedInteraction(name)
+            #else
+            _ = interactionActiveNames.insert(name)
+            #endif
+        }
+    }
+
+    func endInteraction(_ name: String) {
+        lock.withLock {
+            #if canImport(os)
+            if let state = interactionActive.removeValue(forKey: name) {
+                endNamedInteraction(name, state)
+            }
+            #else
+            _ = interactionActiveNames.remove(name)
+            #endif
+        }
+    }
+
+    #if canImport(os)
+    // OSSignposter needs a StaticString per name, so each admitted name
+    // repeats its literal here; keep the pair in step with interactionNames.
+    private func beginNamedInteraction(_ name: String) -> OSSignpostIntervalState {
+        let id = interactionPoster.makeSignpostID()
+        switch name {
+        case "play": return interactionPoster.beginInterval("play", id: id)
+        case "pause": return interactionPoster.beginInterval("pause", id: id)
+        case "scrub": return interactionPoster.beginInterval("scrub", id: id)
+        case "speed": return interactionPoster.beginInterval("speed", id: id)
+        case "lookup.hit": return interactionPoster.beginInterval("lookup.hit", id: id)
+        case "lookup.miss": return interactionPoster.beginInterval("lookup.miss", id: id)
+        case "lookup.present": return interactionPoster.beginInterval("lookup.present", id: id)
+        case "lookup.resume": return interactionPoster.beginInterval("lookup.resume", id: id)
+        case "card.close": return interactionPoster.beginInterval("card.close", id: id)
+        default: return interactionPoster.beginInterval("play", id: id)
+        }
+    }
+
+    private func endNamedInteraction(_ name: String, _ state: OSSignpostIntervalState) {
+        switch name {
+        case "play": interactionPoster.endInterval("play", state)
+        case "pause": interactionPoster.endInterval("pause", state)
+        case "scrub": interactionPoster.endInterval("scrub", state)
+        case "speed": interactionPoster.endInterval("speed", state)
+        case "lookup.hit": interactionPoster.endInterval("lookup.hit", state)
+        case "lookup.miss": interactionPoster.endInterval("lookup.miss", state)
+        case "lookup.present": interactionPoster.endInterval("lookup.present", state)
+        case "lookup.resume": interactionPoster.endInterval("lookup.resume", state)
+        case "card.close": interactionPoster.endInterval("card.close", state)
+        default: break
+        }
+    }
     #endif
 
     var hasActiveRun: Bool {
@@ -220,6 +294,22 @@ public final class TelemetryHub: @unchecked Sendable {
 
     public var hasActiveRun: Bool { emitter.hasActiveRun }
 
+    /// Begins an interaction signpost interval (`play`, `pause`, `scrub`,
+    /// `speed`, `lookup.*`, `lookup.resume`, `card.close`) on the fixed
+    /// `app.readlater` / `interaction` subsystem and category. The caller
+    /// wraps product work only: handler entry to the observed state change.
+    /// A begin for a name already in flight ends the dangling interval, so
+    /// only one interval per name is ever open.
+    public func beginInteraction(_ name: String) {
+        emitter.beginInteraction(name)
+    }
+
+    /// Ends the named interaction interval, if one is in flight. Ending a
+    /// name that is not open is a no-op.
+    public func endInteraction(_ name: String) {
+        emitter.endInteraction(name)
+    }
+
     /// Records to the telemetry log and, for checkpoint names, to the signpost
     /// emitter. A tap ends a dangling run as superseded before starting the
     /// new one; the first word ends the run.
@@ -239,6 +329,11 @@ public final class TelemetryHub: @unchecked Sendable {
         case TelemetryName.firstWord:
             emitter.event(name)
             emitter.endRun()
+        case TelemetryName.cardShown:
+            // First commit of a lookup card (one main-loop turn past
+            // onAppear): the paint end of lookup.present, which began at
+            // the tap in LookupController.
+            emitter.endInteraction("lookup.present")
         default:
             emitter.event(name)
         }

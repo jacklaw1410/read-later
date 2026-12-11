@@ -169,6 +169,10 @@ final class ReaderSession {
 
     func togglePlay() {
         guard !lookup.isOpen else { return }
+        // Interaction interval: handler entry to the observed speech state
+        // change in `speechStateChanged` (`.speaking` ends play, `.paused`
+        // ends pause).
+        telemetry.beginInteraction(speech.state == .speaking ? "pause" : "play")
         // Logged at handler entry, before any state change, for M1 and M2.
         // The word is the wash at tap time, for M9.
         telemetry.record(speech.state == .speaking ? TelemetryName.tapPause : TelemetryName.tapPlay,
@@ -233,6 +237,7 @@ final class ReaderSession {
     }
 
     func setSpeed(_ value: Float) {
+        telemetry.beginInteraction("speed")
         #if DEBUG || DEVELOPER
         DebugFrameMonitor.shared.noteSpeedChange()
         #endif
@@ -246,10 +251,15 @@ final class ReaderSession {
         #if DEBUG || DEVELOPER
         DebugFrameMonitor.shared.noteSpeedApplied()
         #endif
+        // The new rate is in effect; the interval covered the handler only.
+        telemetry.endInteraction("speed")
     }
 
     func scrub(toFraction fraction: Double) {
         guard spoken.totalWords > 0 else { return }
+        // Interaction interval: release handler entry to the committed
+        // state below (voice restarted or word latched, wash moved).
+        telemetry.beginInteraction("scrub")
         let index = wordIndex(for: fraction)
         playbackState.isFinished = false
         let resume = resumeAfterScrub
@@ -276,6 +286,7 @@ final class ReaderSession {
         playbackState.isPlaying = speech.state == .speaking
 
         checkpoint(source: "scrub")
+        telemetry.endInteraction("scrub")
     }
 
     /// Wash preview for an in-flight scrub drag. Moves the highlight only:
@@ -514,9 +525,16 @@ final class ReaderSession {
         #endif
         switch state {
         case .speaking:
+            // Observed state change ends the play and lookup-resume
+            // intervals that began at their handlers.
+            telemetry.endInteraction("play")
+            telemetry.endInteraction("lookup.resume")
             playbackState.isPlaying = true
             playbackState.isFinished = false
         case .paused, .warming:
+            if case .paused = state {
+                telemetry.endInteraction("pause")
+            }
             playbackState.isPlaying = false
             if case .paused = state {
                 record(washState.wordIndex ?? 0, force: true, source: "pause")

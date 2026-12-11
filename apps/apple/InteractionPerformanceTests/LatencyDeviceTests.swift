@@ -1,36 +1,23 @@
 import ReadLaterUI
 import XCTest
 
-/// Device drivers for the latency plan
-/// (read-later-research `spec/device-verification-latency.md`, M2 and M4).
+/// Device legs of the latency plan, folded into `InteractionPerformanceTests`
+/// as an extension so one class drives both the macOS measurement harness
+/// and a physical-device run. These are the original latency drivers
+/// (read-later-research `spec/device-verification-latency.md`, M2–M16):
+/// each test seeds one article through `--debug.seedTextB64`, then runs its
+/// batch in the same launch, attaching the tap schedule to the result
+/// bundle for `devicebench align`.
 ///
-/// Each test seeds one article through `--debug.seedTextB64`, then runs its
-/// batch in the same launch. The app saves the article with its place at
-/// word zero, so the test opens the resume offer. Nothing is typed: typing
-/// the raw text (4,500 words for M4) stalls the run, and its keystrokes
-/// land inside the measurement window.
+/// They are a separate run of the same test class on a device
+/// destination, gated on `TEST_RUNNER_LATENCY_DEVICE_RUN=1` with the
+/// article text in `TEST_RUNNER_LATENCY_TEXT_B64`; on any other run they
+/// skip. The macOS measurement harness methods need none of this state.
 ///
-/// The batch taps play, pause or scrub at random times drawn from
-/// `LATENCY_SEED`, and attaches the schedule to the result bundle.
-/// The phone's telemetry log holds the handler times that `devicebench align` reads.
-///
-/// The article text is not in the repo. The Mac passes it as base64 in
-/// `TEST_RUNNER_LATENCY_TEXT_B64`, and the test checks the word count first.
-/// The runner forwards it to the app as `--debug.seedTextB64`.
-///
-/// Every tap is preceded by a read of the play button. A pause is sent only
-/// when the button offers Pause, and a batch stops when the button offers
-/// Replay, because a tap there restarts the article. A pause that does not
-/// hold is logged, not failed, because it is a measurement.
-///
-/// Skipped unless `TEST_RUNNER_LATENCY_DEVICE_RUN=1` is set. `LATENCY_CYCLES`
-/// sets the batch size (default 12 for M2, 20 for M4). `LATENCY_SEED` sets the
-/// random seed (default 1).
-///
-/// The launch keeps the store (`--debug.reset=none`) and uses the system voice
-/// (`--debug.voice=system`). The e2e preset would otherwise wipe the store and
-/// speak with the scripted voice.
-final class LatencyDeviceTests: XCTestCase {
+/// The launch keeps the store (`--debug.reset=none`) and uses the system
+/// voice (`--debug.voice=system`).
+extension InteractionPerformanceTests {
+
     /// M2: random pauses during playback on the 200-word article.
     func test_m2_pauseBatchOnShortArticle() throws {
         let run = try DeviceRun.read(expectedWords: 200, defaultCycles: 12)
