@@ -293,7 +293,11 @@ class StagePerformanceHarness: XCTestCase {
 
     private static func work(_ arm: Arm, fixture: Fixture) -> Int {
         // Proof-only slowdown for #127: dispatch-only branch, never merged.
-        Thread.sleep(forTimeInterval: 0.02)
+        // A wall-clock spin adds a near-constant delay per call, so the
+        // within-run scale stays put and the verdict is regression, not
+        // variance (the sleep version jittered into variance).
+        let spinStart = ContinuousClock.now
+        while ContinuousClock.now < spinStart + .milliseconds(30) {}
         switch arm {
         case .extract:
             return (try? SwiftSoupExtractor().extract(
