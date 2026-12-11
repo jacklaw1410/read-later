@@ -214,6 +214,14 @@ jobs:
       (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
     runs-on: xcode-27
     timeout-minutes: 20
+    # Whether the producer rendered an interaction baseline into the
+    # project before building the interaction bundle. The gate job's
+    # baseline pull happens later and cannot be embedded into the
+    # producer's pre-built bundle, so the gate uses this to tell a
+    # baseline that was never rendered for the run apart from one
+    # XCTest failed to load.
+    outputs:
+      interaction-baseline-rendered: ${{ steps.render-baseline.outputs.rendered }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
@@ -242,34 +250,56 @@ jobs:
           path: |
             apps/apple/build/e2e/Build/Intermediates.noindex
             apps/apple/build/e2e/SourcePackages
-          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          # Generation suffix: one cache generation per workflow run (the
+          # saving run's run_id — main runs save on main, PR runs on the
+          # PR ref). Restore falls back first
+          # to the same content hash under an earlier generation, then to
+          # the stable family prefix. Stale generations are pruned by
+          # cache-prune.yml, which keeps one previous generation.
+          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
           restore-keys: |
+            xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
             xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
       - name: build for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
           start=$(date +%s)
+          timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (macos)"
               echo
               echo "| Phase | Seconds |"
               echo "|-------|--------:|"
               echo "| build-for-testing (Developer, macOS) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing (Developer, macOS)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           }
           trap write_summary EXIT
+          set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj -scheme ReadLater \
             -configuration Developer \
             -destination 'platform=macOS' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       # The XCTest baseline embeds at build time (a baseline rendered
       # after build-for-testing is not loaded by test-without-building —
       # gate run 48703586749), so the producer renders the latest
@@ -281,6 +311,7 @@ jobs:
       - name: build the benchmark tool (baseline render)
         run: cargo build --manifest-path tools/benchmark/Cargo.toml
       - name: render the interaction baseline into the project
+        id: render-baseline
         run: |
           set -euo pipefail
           mkdir -p artifacts/benchmark
@@ -289,6 +320,7 @@ jobs:
           case "$code" in
             200) ;;
             404)
+              echo "rendered=false" >> "$GITHUB_OUTPUT"
               echo "::notice::no interaction baseline recorded yet; building without one"
               exit 0
               ;;
@@ -305,12 +337,36 @@ jobs:
             --max-percent-regression "$MAX_PERCENT_REGRESSION_BOOTSTRAP" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS_BOOTSTRAP" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION_BOOTSTRAP"
+          echo "rendered=true" >> "$GITHUB_OUTPUT"
       - name: build interaction bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
           # Same derivedData as the E2E build above, so one artifact feeds
           # both e2e-core and interaction. The app is shared; only the
           # interaction test bundle and its runner are new work here.
+          start=$(date +%s)
+          timing_file="$(mktemp)"
+          write_summary() {
+            end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            {
+              echo "### build-developer (macos)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing interaction bundle (Developer, macOS) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing interaction bundle (Developer, macOS)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj \
             -scheme ReadLater-InteractionPerformance \
@@ -318,14 +374,26 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterInteractionPerformanceTests \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       # ditto, not a plain zip: it preserves permissions, symlinks and
       # extended attributes, which artifact extraction alone loses on
       # macOS (the test runner then fails to launch). The consumer
       # unzips with ditto for the same reason.
+      - name: assert the app icon reached the macOS bundle
+        working-directory: apps/apple
+        run: |
+          app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
+          test -n "$app"
+          find "$app/Contents/Resources" -maxdepth 1 -iname '*icon*' -print
+          if [ -f "$app/Contents/Resources/AppIcon.icns" ]; then exit 0; fi
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist")" = AppIcon
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
@@ -379,28 +447,50 @@ jobs:
         working-directory: apps/apple
         run: |
           start=$(date +%s)
+          timing_file="$(mktemp)"
           write_summary() {
             end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
             {
               echo "### build-developer (ios simulator)"
               echo
               echo "| Phase | Seconds |"
               echo "|-------|--------:|"
               echo "| build-for-testing (Developer, iOS simulator) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing (Developer, iOS simulator)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           }
           trap write_summary EXIT
+          set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj -scheme ReadLater \
             -configuration Developer \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
             MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
+      - name: assert the app icon reached the iOS bundle
+        working-directory: apps/apple
+        run: |
+          app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist")" = AppIcon
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
@@ -746,8 +836,13 @@ jobs:
           retention-days: 7
 
   # The debug surface is Debug and Developer only. A Production Release binary
-  # that still holds the flag prefix ships a back door, so the literal must be
-  # absent.
+  # that still holds a developer token ships a back door, so every token in
+  # the release-guard job's token list must be absent from both shipped
+  # binaries (iOS device and macOS). The guard also proves the check bites
+  # (negative proof on an injected throwaway binary) and that launching
+  # Production with each handled `--debug.` key runs normally. Only the
+  # observed subset is asserted inert by runtime observation; the rest are
+  # covered by token absence in both binaries (table in the inert step).
   #
   # The guard inspects the device slice, which is the one that ships, not a
   # simulator slice that never does. A generic iOS build produces that arm64
@@ -827,6 +922,11 @@ jobs:
       READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
       TEST_RUNNER_READ_LATER_BENCH_HITCH_PROBE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
       DESTINATION: platform=macOS,arch=arm64
+      # Interaction only: whether the producer embedded a rendered
+      # baseline before building the bundle this leg runs
+      # test-without-building against. Stage and launch build from
+      # source after the gate render, so they never consult it.
+      PRODUCER_BASELINE_RENDERED: ${{ needs.build-developer-macos.outputs.interaction-baseline-rendered }}
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -1004,7 +1104,9 @@ jobs:
               : > /tmp/readlater-hitch-probe-enabled
             fi
             # Producer artifact already sits in build/benchmark; only the
-            # result bundle is cleared so the products survive.
+            # result bundle is cleared so the products survive. No build
+            # phase in this leg: the timing summary comes from the
+            # producer's build-for-testing steps in build-developer-macos.
             rm -rf "artifacts/benchmark/$RESULT"
             mkdir -p artifacts/benchmark
             xcodebuild test-without-building \
@@ -1019,9 +1121,43 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
+            # Split build/test: Xcode 27.2 emits no build timing summary
+            # for the `test` action, so build first (the baseline render
+            # above embeds at build time), then test the built products.
+            # Build timing lands in the step summary; test time stays in
+            # the result-bundle report, separately attributable.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
             mkdir -p apps/apple/build artifacts/benchmark
-            xcodebuild test \
+            timing_file="$(mktemp)"
+            set +e
+            xcodebuild build-for-testing \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "### gate ($SUITE)"
+                echo
+                echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+            xcodebuild test-without-building \
               -project apps/apple/ReadLater.xcodeproj \
               -scheme "$SCHEME" \
               -destination "$DESTINATION" \
@@ -1204,9 +1340,40 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
+            # Split build/test as in the measured suite above: the `test`
+            # action emits no build timing summary in Xcode 27.2.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
             mkdir -p apps/apple/build artifacts/benchmark
-            xcodebuild test \
+            timing_file="$(mktemp)"
+            set +e
+            xcodebuild build-for-testing \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "### gate ($SUITE)"
+                echo
+                echo "#### Build timing summary: retry measured suite build-for-testing ($CONFIGURATION)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+            xcodebuild test-without-building \
               -project apps/apple/ReadLater.xcodeproj \
               -scheme "$SCHEME" \
               -destination "$DESTINATION" \
@@ -1276,7 +1443,39 @@ jobs:
           # pre-built products (they were built before this render).
           rm -rf apps/apple/build/benchmark-bootstrap "artifacts/benchmark/$BOOTSTRAP_RESULT"
           mkdir -p apps/apple/build/benchmark-bootstrap
-          xcodebuild test \
+          # Split build/test as in the measured suite: build-for-testing
+          # (after the render above, so the baseline embeds) carries the
+          # timing summary; test-without-building runs the products.
+          timing_file="$(mktemp)"
+          set +e
+          xcodebuild build-for-testing \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark-bootstrap \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+          if [ -n "$timing" ]; then
+            {
+              echo
+              echo "### gate ($SUITE)"
+              echo
+              echo "#### Build timing summary: bootstrap suite build-for-testing ($CONFIGURATION)"
+              echo
+              echo '```text'
+              printf '%s\n' "$timing"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          xcodebuild test-without-building \
             -project apps/apple/ReadLater.xcodeproj \
             -scheme "$SCHEME" \
             -destination "$DESTINATION" \
@@ -1292,6 +1491,22 @@ jobs:
         if: always() && (steps.baseline.outputs.present == 'true' || steps.bootstrap.outcome == 'success')
         run: |
           set -euo pipefail
+          # Interaction runs the producer's pre-built bundle
+          # (test-without-building), so only a baseline the producer
+          # rendered before building can load; the render above lands
+          # too late to embed. When the producer built without one
+          # (no record existed at its fetch) but this leg later finds
+          # a baseline (a record published between the two fetches),
+          # there is nothing to load and no load to check. Skip
+          # honestly instead of failing: the Rust classify against
+          # the pulled baseline owns the verdict (#127), and the
+          # XCTest baseline is vestigial beyond reporting metrics.
+          if [ "$SUITE" = "interaction" ] &&
+             [ "${{ steps.baseline.outputs.present }}" = "true" ] &&
+             [ "$PRODUCER_BASELINE_RENDERED" != "true" ]; then
+            echo "::notice::the producer rendered no interaction baseline before building this run's bundle, so XCTest could not load one; skipping the load check (not a pass: no baseline was loaded)"
+            exit 0
+          fi
           bundle="$RESULT"
           if [ "${{ steps.baseline.outputs.present }}" != "true" ]; then
             bundle="$BOOTSTRAP_RESULT"
@@ -1505,6 +1720,9 @@ jobs:
           set -euo pipefail
           echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
           if [ "$SUITE" = "interaction" ]; then
+            # No build phase in this leg: test-without-building runs the
+            # producer artifact; its build timing summary comes from the
+            # producer's build-for-testing steps in build-developer-macos.
             rm -rf artifacts/benchmark
             mkdir -p artifacts/benchmark
             xcodebuild test-without-building \
@@ -1519,9 +1737,40 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
+            # Split build/test as in the gate measured suite: the `test`
+            # action emits no build timing summary in Xcode 27.2.
             rm -rf apps/apple/build/benchmark artifacts/benchmark
             mkdir -p apps/apple/build artifacts/benchmark
-            xcodebuild test \
+            timing_file="$(mktemp)"
+            set +e
+            xcodebuild build-for-testing \
+              -project apps/apple/ReadLater.xcodeproj \
+              -scheme "$SCHEME" \
+              -destination "$DESTINATION" \
+              -configuration "$CONFIGURATION" \
+              -derivedDataPath apps/apple/build/benchmark \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              MACOSX_DEPLOYMENT_TARGET=14.0 \
+              COMPILATION_CACHE_ENABLE_CACHING=YES \
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "### record ($SUITE)"
+                echo
+                echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ "$rc" -eq 0 ] || exit "$rc"
+            xcodebuild test-without-building \
               -project apps/apple/ReadLater.xcodeproj \
               -scheme "$SCHEME" \
               -destination "$DESTINATION" \
@@ -1678,7 +1927,41 @@ jobs:
   release-guard:
     name: release-guard
     runs-on: xcode-27
-    timeout-minutes: 20
+    # 30 (was 20): the job now also builds the macOS Production binary and
+    # launches it once per developer flag for the inert-launch proof.
+    timeout-minutes: 30
+    env:
+      # Forbidden developer tokens, one per line, checked in both shipped
+      # binaries (iOS device arm64 and macOS arm64). `--debug.snapshot` is
+      # listed explicitly even though `--debug.` already covers it, and the
+      # bare words `benchmark` and `firstFrame` are deliberately absent:
+      # `benchmark.failed` and `launch.first_frame` are legitimate
+      # Production telemetry names in ReadLaterCore. SnapshotHarness is a
+      # macOS-only harness; checking for it in the iOS binary is harmless.
+      # The type names after LaunchOptions are defence in depth: each names
+      # a whole-file `#if DEBUG || DEVELOPER` type in the app target, so a
+      # build that flips one probe branch on its own is still caught.
+      # (`FrameCounter` is deliberately not a token: ReadLaterCore has a
+      # legitimate Production `FrameCounter` type and the bare name
+      # false-positives; the iOS probe class of that name in DebugProbes
+      # is covered by the `DebugProbes` and `--debug.` tokens.) Scan
+      # scope is the main executable only (static linking, no embedded
+      # frameworks today; revisit if a framework is ever embedded).
+      RELEASE_GUARD_TOKENS: |
+        --debug.
+        --debug.snapshot
+        SnapshotHarness
+        DebugBenchmark
+        benchmarkExit
+        DebugLaunch
+        LaunchOptions
+        DebugFrameMonitor
+        ScriptedSpeechController
+        StallProbe
+        ReaderPresentationFixture
+        TitleRepeatFixture
+        DebugProbes
+        ClickMarker
     steps:
       - uses: actions/checkout@v7
       - name: select Xcode 27.2
@@ -1727,8 +2010,12 @@ jobs:
           path: |
             apps/apple/build/release/Build/Intermediates.noindex
             apps/apple/build/release/SourcePackages
-          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
+          # Generation suffix as in the Developer intermediates cache:
+          # one generation per workflow run, stable restore prefixes,
+          # stale generations pruned by cache-prune.yml.
+          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
           restore-keys: |
+            xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
             xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       - name: cache compilation cache
         uses: actions/cache@v6
@@ -1740,30 +2027,75 @@ jobs:
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
-      - name: release build for the device
+      - name: release builds for the device and for macOS
         working-directory: apps/apple
         run: |
           start=$(date +%s)
+          device_timing_file="$(mktemp)"
+          macos_timing_file="$(mktemp)"
+          device_end=0
+          append_timing() {
+            file="$1"; title="$2"
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$file" 2>/dev/null || true)"
+            if [ -n "$timing" ]; then
+              {
+                echo
+                echo "#### Build timing summary: $title"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
           write_summary() {
             end=$(date +%s)
+            if [ "$device_end" -eq 0 ]; then
+              device_secs=$((end - start))
+            else
+              device_secs=$((device_end - start))
+            fi
             {
               echo "### release-guard"
               echo
               echo "| Phase | Seconds |"
               echo "|-------|--------:|"
-              echo "| release build (device) | $((end - start)) |"
+              echo "| release build (device) | $device_secs |"
+              echo "| release build (macos) | $((end - start - device_secs)) |"
             } >> "$GITHUB_STEP_SUMMARY"
+            append_timing "$device_timing_file" "release build (device)"
+            append_timing "$macos_timing_file" "release build (macos)"
           }
           trap write_summary EXIT
+          set +e
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
             -destination 'generic/platform=iOS' \
             -configuration Release -derivedDataPath build/release \
+            -showBuildTimingSummary \
             build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
             DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$device_timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
+          device_end=$(date +%s)
+          set +e
+          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
+            -destination 'platform=macOS,arch=arm64' \
+            -configuration Release -derivedDataPath build/release \
+            -showBuildTimingSummary \
+            build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$macos_timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       - name: assert the deployment target
         working-directory: apps/apple
         run: |
@@ -1775,22 +2107,303 @@ jobs:
             exit 1
           fi
           echo "app minimum OS version: $MIN (binary minos $BIN_MIN)"
-      - name: the debug flag prefix is absent
+      - name: developer tokens are absent from both Release binaries
         working-directory: apps/apple
         run: |
-          BIN="build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater"
-          if [ ! -f "$BIN" ]; then
-            echo "::error::release binary not found at $BIN"
+          check_binary() {
+            bin="$1"
+            label="$2"
+            if [ ! -f "$bin" ]; then
+              echo "::error::$label Release binary not found at $bin"
+              return 1
+            fi
+            slices=$(lipo -archs "$bin")
+            if [ "$slices" != "arm64" ]; then
+              echo "::error::$label expected one arm64 slice, got: $slices"
+              return 1
+            fi
+            while IFS= read -r token; do
+              [ -n "$token" ] || continue
+              # No grep -q: -q exits on the first match and SIGPIPEs the
+              # strings producer, which pipefail turns into a misleading
+              # failure (#166 lesson). Plain grep drains the pipe.
+              if strings -a "$bin" | grep -F -e "$token" >/dev/null; then
+                echo "::error::$label Release binary contains forbidden developer token: $token"
+                return 1
+              fi
+            done <<< "$RELEASE_GUARD_TOKENS"
+            echo "$label Release binary ($slices) holds no developer token."
+          }
+          check_binary "build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater" "iOS device"
+          check_binary "build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater" "macOS"
+      - name: negative proof - the guard rejects injected tokens
+        working-directory: apps/apple
+        run: |
+          # Throwaway proof only: nothing is injected into any product or
+          # shipped binary. A compiled fixture carrying every token, and
+          # copies of the macOS binary with one token written over an
+          # existing string each, must all be rejected by the same
+          # strings/grep check the guard runs.
+          INJECT_DIR="$RUNNER_TEMP/release-guard-injection"
+          rm -rf "$INJECT_DIR"
+          mkdir -p "$INJECT_DIR"
+          # Fixture text derives from the same env list the guard checks,
+          # so a token added there is injected here automatically. Tokens
+          # contain no quote or backslash, so plain interpolation is safe.
+          joined_tokens=""
+          while IFS= read -r token; do
+            [ -n "$token" ] || continue
+            joined_tokens="${joined_tokens}${token} "
+          done <<< "$RELEASE_GUARD_TOKENS"
+          printf 'print("%s")\n' "$joined_tokens" > "$INJECT_DIR/injected.swift"
+          swiftc -O -o "$INJECT_DIR/injected" "$INJECT_DIR/injected.swift"
+          detections=0
+          while IFS= read -r token; do
+            [ -n "$token" ] || continue
+            if strings -a "$INJECT_DIR/injected" | grep -F -e "$token" >/dev/null; then
+              echo "compiled fixture: token detected: $token"
+              detections=$((detections + 1))
+            else
+              echo "::error::guard missed token in compiled fixture: $token"
+              exit 1
+            fi
+          done <<< "$RELEASE_GUARD_TOKENS"
+          MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
+          # Write each token over an existing string inside a copy.
+          # Appending past the last Mach-O segment does not work: Apple
+          # strings stops at the segment bounds, so an appended token is
+          # invisible to the very check being proven. The needle is a line
+          # strings itself printed from this binary, so its offset is in a
+          # region the check scans by construction. The copy is never
+          # executed, so overwriting neighbouring bytes is harmless.
+          needle=$(strings -a "$MAC_BIN" | awk 'length($0) >= 32 {print; exit}')
+          if [ -z "$needle" ]; then
+            echo "::error::no 32+ char string found in the macOS binary to overwrite"
             exit 1
           fi
-          SLICES=$(lipo -archs "$BIN")
-          if [ "$SLICES" != "arm64" ]; then
-            echo "::error::expected one arm64 device slice, got: $SLICES"
+          while IFS= read -r token; do
+            [ -n "$token" ] || continue
+            python3 -c 'import sys; src, dst, token, needle = sys.argv[1], sys.argv[2], sys.argv[3].encode(), sys.argv[4].encode(); data = bytearray(open(src, "rb").read()); at = data.find(needle); assert at >= 0, "needle string not found in binary"; data[at:at + len(token)] = token; open(dst, "wb").write(data)' "$MAC_BIN" "$INJECT_DIR/ReadLater.injected" "$token" "$needle"
+            if strings -a "$INJECT_DIR/ReadLater.injected" | grep -F -e "$token" >/dev/null; then
+              echo "injected copy of the macOS binary: token detected: $token"
+              detections=$((detections + 1))
+            else
+              echo "::error::guard missed injected token in a copy of the macOS binary: $token"
+              exit 1
+            fi
+            rm -f "$INJECT_DIR/ReadLater.injected"
+          done <<< "$RELEASE_GUARD_TOKENS"
+          echo "negative proof passed: $detections token detections (fixture plus injected copies)."
+      - name: Production launch with developer flags (observed subset asserted)
+        working-directory: apps/apple
+        run: |
+          # Launch the macOS Production binary once with no flags and once
+          # per handled --debug. key. The handled set is derived fail-closed
+          # below: parser values[...] keys in LaunchOptions.swift plus every
+          # "--debug." literal in Sources/App, cross-checked against
+          # LaunchOptions.knownKeys. Any handled key without a sample value
+          # in this step fails the job, and any knownKeys entry nothing
+          # handles also fails. Key extraction validates the character set
+          # ([A-Za-z0-9_-]) instead of silently dropping odd keys.
+          #
+          # Claims per key, honestly narrowed (round-1 review B2). Asserted
+          # inert by runtime observation in this step:
+          #   reset, preset (reset facet only), seedPasteboard,
+          #   seedTextB64, article, telemetryDir, storeDir, snapshot,
+          #   benchmarkExit, marker (telemetry marker.request absence after
+          #   the 2s click delay plus 1s flush; see per-key block below).
+          # Launched for aliveness/sentinel sanity only; their effects are
+          # NOT observable in a 3s no-playback macOS launch and inertness
+          # rests on token absence in both Release binaries:
+          #   voice, voice-pace (playback only), animations, appearance,
+          #   locale (pure UI pins, no readback), autoplay and frames
+          #   (iOS-only call sites; a macOS launch proves nothing about
+          #   them), and the preset facets other than reset.
+          # Owner waiver for the token-only set is tracked on #161.
+          APP="$PWD/build/release/Build/Products/Release/ReadLater.app"
+          INERT_TMP="$RUNNER_TEMP/release-guard-inert"
+          rm -rf "$INERT_TMP"
+          mkdir -p "$INERT_TMP"
+          STORE_DIR="$HOME/Library/Application Support/ReadLater"
+          STORE_DB="$STORE_DIR/store.sqlite"
+          TELEMETRY_DIR="$HOME/Library/Application Support/Telemetry"
+          STORE_INODE=""
+          cleanup() {
+            osascript -e 'tell application "ReadLater" to quit' >/dev/null 2>&1 || true
+            pkill -9 -x ReadLater >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          quit_app() {
+            osascript -e 'tell application "ReadLater" to quit' >/dev/null 2>&1 || true
+            n=0
+            while [ "$n" -lt 20 ]; do
+              pgrep -x ReadLater >/dev/null 2>&1 || return 0
+              sleep 0.5
+              n=$((n + 1))
+            done
+            pkill -9 -x ReadLater >/dev/null 2>&1 || true
+            sleep 1
+          }
+          launch() {
+            label="$1"
+            shift
+            echo "launch [$label] args: $*"
+            open -n "$APP" --args "$@" || {
+              echo "::error::open failed for $label"
+              exit 1
+            }
+            n=0
+            up=0
+            while [ "$n" -lt 30 ]; do
+              if pgrep -x ReadLater >/dev/null 2>&1; then
+                up=1
+                break
+              fi
+              sleep 0.5
+              n=$((n + 1))
+            done
+            if [ "$up" != "1" ]; then
+              echo "::error::app never started for $label"
+              exit 1
+            fi
+            # A live --debug.benchmarkExit would terminate the app well
+            # inside this window; a normal launch stays up.
+            sleep 3
+            if ! pgrep -x ReadLater >/dev/null 2>&1; then
+              echo "::error::app exited within 3s for $label; a developer flag was not inert"
+              exit 1
+            fi
+          }
+          assert_inert() {
+            label="$1"
+            for d in snapshots telemetry store; do
+              if [ -e "$INERT_TMP/$d" ]; then
+                echo "::error::$label created developer directory $INERT_TMP/$d"
+                exit 1
+              fi
+            done
+            if [ "$(defaults read app.readlater.reader inertSentinel 2>/dev/null || echo MISSING)" != "inert-sentinel" ]; then
+              echo "::error::$label cleared the defaults sentinel; reset was not inert"
+              exit 1
+            fi
+            if [ "$(pbpaste 2>/dev/null)" != "inert-board-sentinel" ]; then
+              echo "::error::$label replaced the pasteboard sentinel; seedPasteboard was not inert"
+              exit 1
+            fi
+            if [ -n "$STORE_INODE" ]; then
+              now_inode=$(stat -f %i "$STORE_DB" 2>/dev/null || echo MISSING)
+              if [ "$now_inode" != "$STORE_INODE" ]; then
+                echo "::error::$label replaced the store file; reset or seed was not inert"
+                exit 1
+              fi
+            fi
+          }
+          defaults write app.readlater.reader inertSentinel -string inert-sentinel
+          printf '%s' 'inert-board-sentinel' | pbcopy
+          launch "no flags (baseline)"
+          assert_inert "no flags (baseline)"
+          quit_app
+          if [ -f "$STORE_DB" ]; then
+            STORE_INODE=$(stat -f %i "$STORE_DB")
+            echo "store inode sentinel: $STORE_INODE ($STORE_DB)"
+          else
+            echo "::notice::no store.sqlite under $STORE_DIR after the baseline launch; inode sentinel disabled"
+          fi
+          # Fail-closed handled-key derivation (see intro comment). Keys are
+          # extracted as whole quoted strings first, then validated, so a
+          # future key with unexpected characters (dot, slash, ...) fails
+          # loudly here instead of being silently dropped by the pattern.
+          validate_key() {
+            case "$1" in
+              ""|*[!A-Za-z0-9_-]*)
+                echo "::error::developer flag key has unexpected characters: [$1]"
+                exit 1
+                ;;
+            esac
+          }
+          known_keys=$(sed -n '/knownKeys: Set<String>/,/]/p' Sources/App/LaunchOptions.swift | grep -oE '"[^"]*"' | tr -d '"')
+          parser_keys=$({ grep -oE 'values\["[^"]*"\]' Sources/App/LaunchOptions.swift; grep -oE 'forKey: "[^"]*"' Sources/App/LaunchOptions.swift; } | grep -oE '"[^"]*"' | tr -d '"' | sort -u)
+          literal_keys=$(grep -rhoE '"--debug\.[^"]*"' Sources/App | sed -E 's/^"--debug\.//; s/"$//; s/=$//' | grep -v '^$' | sort -u)
+          if [ -z "$known_keys" ] || [ -z "$parser_keys" ] || [ -z "$literal_keys" ]; then
+            echo "::error::handled-key derivation came up empty (knownKeys/parser/literal set)"
             exit 1
           fi
-          if strings -a "$BIN" | grep -F -e '--debug.'; then
-            echo "::error::the Release binary still holds the debug flag prefix"
-            exit 1
-          fi
-          echo "Release device binary ($SLICES) holds no --debug. marker."
+          for k in $known_keys $parser_keys $literal_keys; do
+            validate_key "$k"
+          done
+          handled_keys=$(printf '%s\n%s\n' "$parser_keys" "$literal_keys" | sort -u)
+          for k in $known_keys; do
+            if ! grep -qx "$k" <<< "$handled_keys"; then
+              echo "::error::knownKeys entry --debug.$k is handled by no parser branch and no --debug. literal; register or remove it"
+              exit 1
+            fi
+          done
+          keys="$handled_keys"
+          echo "handled developer flag keys under launch proof:"
+          for k in $keys; do
+            echo "  --debug.$k"
+          done
+          for key in $keys; do
+            case "$key" in
+              preset) value="e2e" ;;
+              reset) value="all" ;;
+              voice) value="scripted" ;;
+              voice-pace) value="120" ;;
+              animations) value="off" ;;
+              appearance) value="dark" ;;
+              locale) value="zh_HK" ;;
+              seedTextB64) value="aW5lcnQgc2VlZCB0ZXh0" ;;
+              seedPasteboard) value="inert-board-intruder" ;;
+              article) value="reader-presentation-fixture" ;;
+              autoplay) value="3000" ;;
+              telemetryDir) value="$INERT_TMP/telemetry" ;;
+              storeDir) value="$INERT_TMP/store" ;;
+              snapshot) value="$INERT_TMP/snapshots" ;;
+              benchmarkExit) value="firstFrame" ;;
+              marker) value="3" ;;
+              frames) value="" ;;
+              *)
+                echo "::error::no inert-proof sample value for --debug.$key; extend the release-guard inert step"
+                exit 1
+                ;;
+            esac
+            # frames is a bare flag in DebugProbes (no =value) and its call
+            # site is iOS-only; the macOS launch proves nothing about it.
+            # It stays in the launch set for aliveness sanity and is
+            # covered by token absence in the iOS binary.
+            flag_arg="--debug.$key=$value"
+            if [ "$key" = "frames" ]; then
+              flag_arg="--debug.frames"
+            fi
+            launch "$flag_arg" "$flag_arg"
+            assert_inert "$flag_arg"
+            if [ "$key" = "marker" ]; then
+              # A live marker lands its first click 2s after launch and
+              # records marker.request; telemetry flushes within ~1s of
+              # recording. Wait past both, then require no marker.request
+              # ever reached the telemetry log. No telemetry directory at
+              # all also fails: the observable is unavailable, so inertness
+              # for this key would be unproven.
+              sleep 3
+              if [ ! -d "$TELEMETRY_DIR" ]; then
+                echo "::error::no telemetry directory at $TELEMETRY_DIR; cannot prove --debug.marker inert"
+                exit 1
+              fi
+              if grep -a -r -F -e "marker.request" "$TELEMETRY_DIR" >/dev/null 2>&1; then
+                echo "::error::--debug.marker recorded marker.request telemetry; not inert"
+                exit 1
+              fi
+            fi
+            if [ "$key" = "seedTextB64" ] || [ "$key" = "article" ]; then
+              for db in "$STORE_DB" "$STORE_DB-wal"; do
+                [ -f "$db" ] || continue
+                if grep -a -F -e "inert seed text" -e "Reader Presentation Fixture" "$db" >/dev/null 2>&1; then
+                  echo "::error::$key seeded debug content into the Production store"
+                  exit 1
+                fi
+              done
+            fi
+            quit_app
+          done
+          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
 
