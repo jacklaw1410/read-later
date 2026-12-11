@@ -809,6 +809,7 @@ jobs:
           history=artifacts/benchmark/history.json
           code="$(curl -sSL -o "$history" -w '%{http_code}' \
             "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+          history_code="$code"
           case "$code" in
             200)
               if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
@@ -862,7 +863,11 @@ jobs:
             records="${records:+$records,}$target"
           done < "$record_list"
           if [ -z "$records" ]; then
-            echo "::notice::no $SUITE window records recorded yet; the baseline command reports an empty window"
+            if [ "$history_code" = "404" ]; then
+              echo "::notice::empty $SUITE window: suite never recorded (no history or latest pointer in R2); the baseline command reports an empty window"
+            else
+              echo "::notice::empty $SUITE window: history lists no downloadable records; the baseline command reports an empty window"
+            fi
           else
             echo "::notice::downloaded $count window record(s) for the Rust baseline command"
           fi
@@ -1010,6 +1015,9 @@ jobs:
         if: always() && steps.classify.outputs.retry == 'true'
         run: |
           set -euo pipefail
+          # Drop the first measurement so a retry that produces nothing
+          # cannot be reclassified as if it were the retry's measurement.
+          rm -f artifacts/benchmark/current.json
           if [ ! -d "artifacts/benchmark/$RESULT" ]; then
             echo "::warning::the retry produced no result bundle"
             exit 0
@@ -1099,7 +1107,7 @@ jobs:
             echo "::error::the performance comparison produced no classification"
             exit 1
           fi
-          if ! jq -e '(.kind | type == "string") and (.retry | type == "boolean") and (.summary | type == "string") and (.window_count | type == "number") and (.provenance | type == "object")' \
+          if ! jq -e '(.kind | type == "string") and (.retry | type == "boolean") and (.summary | type == "string") and (.window_count | type == "number") and (.provenance | type == "object") and ((.findings // []) | type == "array") and ((.findings // []) | all(type == "object" and (.kind | type == "string") and (.test | type == "string") and (.detail | type == "string")))' \
             "$classification" >/dev/null 2>&1; then
             echo "::error::the performance comparison classification is malformed"
             exit 1
@@ -1112,9 +1120,12 @@ jobs:
               exit 1
               ;;
           esac
-          # Only these finding kinds describe the window comparison itself
-          # (a median regression, a variance retry, or too little window);
-          # anything else is structural and fails the job.
+          # The shape check above validates findings before this extraction,
+          # so a non-array findings value or a finding without a string
+          # kind/test/detail fails as malformed instead of being silently
+          # dropped here. Only these finding kinds describe the window
+          # comparison itself (a median regression, a variance retry, or
+          # too little window); anything else is structural and fails.
           structural="$(jq -r '
             [.findings[]?.kind
               | select(. != "median-regression")
