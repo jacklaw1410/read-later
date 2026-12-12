@@ -186,7 +186,13 @@ targets:
     supportedDestinations: [iOS, macOS]
     bundleId: app.readlater.reader.e2etests
     sources:
+      # Support/ is listed separately, at the same path the interaction
+      # harness uses, so XcodeGen creates one E2ETests/Support group
+      # instead of putting the same group under two parents.
       - path: E2ETests
+        excludes:
+          - Support
+      - path: E2ETests/Support
     dependencies:
       - target: ReadLater
       - package: ReadLaterCore
