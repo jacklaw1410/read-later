@@ -3,7 +3,7 @@
 The native performance gate. Release XCTest performance tests measure the
 shipped stage arms over the committed corpus and the Release app launch
 interval. Main records travel through R2; CI downloads the recent records,
-and the Rust `benchmark baseline` command owns the comparison (#127, #180).
+and the Rust `benchmark baseline` command owns the comparison.
 No XCTest baseline is rendered, embedded, or loaded in the workflow.
 
 The old telemetry judge is separate: retired from pull-request and main-push
@@ -39,7 +39,7 @@ untimed warmup journey, at 50 measured iterations for every fixture. Each
 segment emits one matched signpost interval per iteration under
 `app.readlater` / `ttfw`, measured with its own `XCTOSSignpostMetric`. A
 segment that fails fails the journey test. The stage manifest carries the
-journey rows since #173/#179: one gated clock-measured `total` row per
+journey rows: one gated clock-measured `total` row per
 fixture plus one reference signpost row per segment. The report derives a
 `total` only for pre-journey records that carry no measured total.
 
@@ -90,7 +90,7 @@ not use the Debug launch exit hook. The baseline record states
   in the same native gate as stage and launch, on the Developer
   configuration. Stage and launch stay on Production Release. Tap/scrub
   frame counters are published from this run as diagnostics; see
-  "Frame counters and `XCTHitchMetric` (#126)" below.
+  "Frame counters and `XCTHitchMetric`" below.
 
 Lookup ground truth is telemetry, not the card element: the harness
 polls `lookup.start` (word) paired with the following `lookup.hit` or
@@ -109,7 +109,7 @@ class in the same target: a separate manual run on a device
 destination, skipped unless `TEST_RUNNER_LATENCY_DEVICE_RUN=1`. They
 are not part of the macOS guarded baseline.
 
-#### Frame counters and `XCTHitchMetric` (#126)
+#### Frame counters and `XCTHitchMetric`
 
 Resolution: the hard tap frames-over-budget gate is removed from the
 enforced path, and the tap and scrub frame counters are diagnostics, not
@@ -121,7 +121,7 @@ still described the tap counter as gating at
 `max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
 to match the enforced behavior.
 
-The counters **are surfaced from the native pinned run** (#174). The
+The counters **are surfaced from the native pinned run**. The
 interaction harness publishes cumulative tap/scrub (plus speed/playback)
 frames-over-budget counts after every harness method, before class
 tearDown deletes the shared telemetry directory: kept XCTest attachments
@@ -129,30 +129,29 @@ tearDown deletes the shared telemetry directory: kept XCTest attachments
 copies when forwarding delivers them. The gate job's runner-facts step
 (`suite == interaction`) recovers the latest attachments via the
 attachments `manifest.json` (by attachment-name prefix, latest
-timestamp; manifest identity, not content-grep — round-1 B1), writes the `over / n` rows into the
+timestamp; manifest identity, not content-grep), writes the `over / n` rows into the
 step summary beside the runner label, image, OS and toolchain, and
 keeps `frame-counters.json` and `interaction-telemetry.jsonl` in the
 `benchmark-interaction` artifact. The new harness emits no
 `benchmark.interaction` rows, so warm-up exclusion is per-type
 drop-first-N in file order (tap drops play+pause warm-ups) over the
 whole shared run; the counts are diagnostics and never fail a run.
-Proven values from the #174 runs on the retired harness (dispatch run
-48662911173: tap `7 / 40`, scrub `4 / 20`; final PR-head run 48665039411:
-tap `16 / 40`, scrub `1 / 20`) established the surfacing; the ported
-gate-harness counts run under the adapted definition above.
+Proven values from runs on the retired harness (tap `7 / 40`, scrub
+`4 / 20` on one run; tap `16 / 40`, scrub `1 / 20` on a later run)
+established the surfacing; the ported gate-harness counts run under the
+adapted definition above.
 
 The recorded rationale for not gating them is in the judge itself: the
 counter-row comment in `tools/telemetrybench/src/compare.rs` states that
 the window count is too small and the run-to-run spread too wide for a
-relative limit to decide a pass. The #81 spike evidence on `macos-15` is
+relative limit to decide a pass. Spike evidence on `macos-15` is
 consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
 16.7–27.1 ms across five launches). The counts are recorded on the
-`xcode-27` runner and move run to run there too (tap `7 / 40` on dispatch
-run 48662911173, tap `16 / 40` on run 48665039411); no limit is
-considered on that evidence.
+`xcode-27` runner and move run to run there too; no limit is considered
+on that evidence.
 
-`XCTHitchMetric` was explored once, off-CI, on 2026-12-10: dispatch
-runs 48662911173 and 48672399542 used a temporary in-app freeze hook to
+`XCTHitchMetric` was explored once, off-CI, on 2026-12-10: two dispatch
+runs used a temporary in-app freeze hook to
 measure it around a deliberate 250 ms main-thread block as wired, and
 it emitted its series but stayed at `[0,0]` in both hitch and no-hitch
 variants. The hook was removed after the experiment and is not part of
@@ -290,7 +289,7 @@ name. Re-running the failed job heals its own entry, but nothing lists
 history key (newest 40, `latest.json` fallback), not by listing the record
 prefix, so an orphaned record is invisible to the gate until the index
 heals. Reconciling by prefix listing remains future work; the `baseline`
-command (#152) already filters and sorts whatever files it is given, so a
+command already filters and sorts whatever files it is given, so a
 listing download can land without command changes.
 
 `regime_version` hashes declared harness values, not the Swift implementation. A
@@ -343,14 +342,16 @@ The record job runs the same suite without a baseline fetch:
 A `workflow_dispatch` from `main` with the `record_only` input set records
 one run this way and skips the gate jobs. The record job still requires
 `refs/heads/main`, so a branch dispatch with `record_only` records nothing
-and runs no gate. The #155 bootstrap seeding (twenty records on `main`,
-spread over at least two days) uses this input after the rectification
-lands; seeding follows post-merge and is not part of the rectification PR.
+and runs no gate. Bootstrap seeding (twenty records on `main`, spread
+over at least two days) uses this input after the rectification lands;
+seeding is operational follow-through after merge, not part of the
+rectification change itself.
 
 ## Thresholds
 
-Legacy fixed-percentage gate (`benchmark classify`, not the workflow path
-since #180): it compares the current mean against the median of the last
+Legacy fixed-percentage gate (`benchmark classify`, not the workflow
+path since the baseline command was wired into the workflow): it
+compares the current mean against the median of the last
 three main records under these limits:
 
 - `maxPercentRegression` = 25
@@ -359,7 +360,7 @@ three main records under these limits:
 
 The export step still stamps these values into each record's `threshold`
 block from the workflow env. The workflow gate verdict is the median/MAD
-baseline classification below (#180), whose threshold is computed from the
+baseline classification below, whose threshold is computed from the
 window scales and effect floor, not the fixed 25% limits. The legacy
 `classify` verdicts were:
 
@@ -370,7 +371,7 @@ window scales and effect floor, not the fixed 25% limits. The legacy
 - **pass** — no gated row exceeds either limit.
 - **inconclusive** — no gated row was available to classify.
 
-## Median/MAD baseline (`benchmark baseline`, #152)
+## Median/MAD baseline (`benchmark baseline`)
 
 One command takes the downloaded `main` records plus the current run and owns
 every statistical decision, so the workflow only downloads, calls, and reports:
@@ -418,23 +419,23 @@ geometric mean of the gated row medians, which keeps the command usable on
 the stage and launch suites. Each run contributes one aggregate value, made
 from its fixture medians, not from raw samples.
 
-The stage manifest carries those journey rows since #173: one gated
+The stage manifest carries those journey rows: one gated
 clock-measured `total` row per fixture (`JourneyPerformanceTests`, arm
-`total`), plus one reference signpost row per #153 segment (extract, plan,
+`total`), plus one reference signpost row per journey segment (extract, plan,
 invariant, save, record, read, library). The exporter maps both into the
 record, and the report lists the four totals as gated rows and every
 segment as a journey reference row; the derived total remains only for
 pre-journey records. Adding the rows flipped the stage manifest statistic
-from the former `median-of-means` label to `median` (#173), which
+from the former `median-of-means` label to `median`, which
 deliberately changed the stage `regime_version`: pre-journey stage records
-never pool into the new window. #155 rectified the same stale label in the
+never pool into the new window. The same stale label was rectified in the
 launch and interaction manifests: both now declare `median`, which
 deliberately changes both suites' regime versions, so pre-rectification
 launch and interaction records never pool into the new windows. No suite
 declares `median-of-means` any longer; the term survives only as this
 historical note. The export step
 also reads the xcresult summary and excludes tests it reports as failed,
-so a failed journey run's samples never enter a record (#173 N3).
+so a failed journey run's samples never enter a record.
 
 Verdicts:
 
@@ -451,8 +452,8 @@ A missing, malformed, wrong-schema, or wrong-suite record is a hard error,
 not a silent skip. The printed report states the window count, regime, both
 scales, multiplier, floor, threshold, and delta.
 
-Since #180 this classification is the workflow gate verdict on pull
-requests and dispatches (report-only; see Pull request above). The fixed
+This classification is the workflow gate verdict on pull requests and
+dispatches (report-only; see Pull request above). The fixed
 25% `classify` path above is legacy tooling, no longer wired into the
 workflow. The downloads are the caller's job: the workflow downloads the
 newest 40 history-keyed records (with the `latest.json` fallback) and
@@ -513,7 +514,7 @@ does not exist yet.
 selects every manifest row. `--summary` (the matching
 `get test-results summary` document) is required: tests it reports as failed
 are excluded before any sample is read, so a failed run fails the export as a
-missing measurement instead of publishing its samples (#173 N3). A metric selector can be the exact identifier, a
+missing measurement instead of publishing its samples. A metric selector can be the exact identifier, a
 display name such as `launch`, or the last dotted component of the identifier.
 The record stores the identifier Xcode actually reported, so a rendered
 baseline (legacy `render` path) is keyed by the same value. `render` refuses

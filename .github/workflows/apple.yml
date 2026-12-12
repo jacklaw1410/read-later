@@ -54,7 +54,7 @@ env:
   # records live under their own prefix keyed to the image and build.
   # The gate downloads the recent main records under this prefix and the
   # Rust `baseline` command owns the regime-filtered window comparison;
-  # no XCTest baseline is rendered, embedded, or loaded (#127).
+  # no XCTest baseline is rendered, embedded, or loaded.
   PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
@@ -195,7 +195,7 @@ jobs:
   # `unit` runs the invariant tests in every package already.
 
   # One Developer (Release-optimized, DEVELOPER) build per platform, built
-  # once and handed to the test jobs as a run-scoped artifact (#162). The
+  # once and handed to the test jobs as a run-scoped artifact. The
   # artifact carries the products folder only: the app, the UI-test bundle
   # inside it (macOS) or beside it (iOS simulator), and the .xctestrun that
   # points at them. Consumers extract it back into the same derivedData
@@ -465,7 +465,7 @@ jobs:
   # Core holds the three journeys that prove the product loop. It runs on a pull
   # request and on a push to main. A failure is a failure: no retries.
   # The app under test is the Developer artifact from build-developer-macos;
-  # this job never builds it (#162).
+  # this job never builds it.
   e2e-core:
     name: e2e-core (${{ matrix.platform }})
     if: >-
@@ -634,9 +634,10 @@ jobs:
       SUITE: full
       MIN_TESTS: "3"
       # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
-      # cannot run on a stock simulator, plus the iOS 27 paste journey
-      # quarantined pending #133. The device latency legs moved to the
-      # interaction harness (#160), so they no longer skip here.
+      # cannot run on a stock simulator, plus the iOS 27 paste journey,
+      # currently quarantined on stock simulators. The device latency
+      # legs live in the interaction harness as manual device-destination
+      # runs, so they no longer skip here.
       MIN_PASSED: "30"
       EXPECTED_SKIPS: "4"
     steps:
@@ -858,7 +859,7 @@ jobs:
       RESULT: ${{ matrix.result }}
       CONFIGURATION: ${{ matrix.configuration }}
       TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
-      # Frame-counter/telemetry outputs (#174, interaction suite only in
+      # Frame-counter/telemetry outputs (interaction suite only in
       # effect): the harness test copies them here before its telemetry
       # directory is deleted; the runner-facts step recovers them from
       # result-bundle attachments when the env copies never arrive.
@@ -899,7 +900,7 @@ jobs:
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
           test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
           ls build/benchmark/Build/Products/*.xctestrun
-      # Window download (#127): newest history keys first. The Rust
+      # Window download: newest history keys first. The Rust
       # `baseline` command regime-filters these records and keeps the
       # newest 20 matching runs; downloading 40 leaves room for
       # other-regime and legacy entries at the head of the history.
@@ -1051,16 +1052,16 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           fi
-      # Record the pinned-runner facts the #126 frame-gate resolution rests
-      # on, beside the tap/scrub frame counters the harness published
-      # before its telemetry directory was deleted (#174). Everything here
-      # is diagnostic: warn-only, never a gate, never a failed run.
+      # Record the pinned-runner facts beside the tap/scrub frame
+      # counters the harness published before its telemetry directory
+      # was deleted. Everything here is diagnostic: warn-only, never a
+      # gate, never a failed run.
       - name: record runner OS for the frame-gate resolution
         if: always() && matrix.suite == 'interaction'
         run: |
           set -uo pipefail
           mkdir -p artifacts/benchmark
-          # Recovery is manifest-guided (round-1 B1): the harness attaches
+          # Recovery is manifest-guided: the harness attaches
           # frame-counters/interaction-telemetry snapshots after every
           # method. Pick by suggestedHumanReadableName prefix in
           # attachments/manifest.json, latest timestamp wins; never
@@ -1098,7 +1099,7 @@ jobs:
           {
             toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
             [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame counters (#174, #126 resolution)"
+            echo "### Frame counters (diagnostics)"
             echo
             echo "- Runner label: \`xcode-27\`"
             echo "- Runner image: \`${ImageVersion:-unknown}\`"
@@ -1166,7 +1167,7 @@ jobs:
             exit 0
           fi
           # The Rust command owns the regime-filtered window, the
-          # threshold, and the verdict (#127). An empty records list is a
+          # threshold, and the verdict. An empty records list is a
           # zero-run window and classifies inconclusive.
           tools/benchmark/target/debug/benchmark baseline \
             --records "${{ steps.window.outputs.records }}" \
@@ -1337,7 +1338,7 @@ jobs:
             gate_outcome="${{ steps.retry-gate.outcome }}"
             classification=artifacts/benchmark/classification-2.json
           fi
-          # Hard failures (#127): no measurement, a missing or malformed
+          # Hard failures: no measurement, a missing or malformed
           # classification, a structural finding, or a real measured-suite
           # failure. A comparison verdict (regression, variance after its
           # retry, or inconclusive) is a warning and the job stays green.
@@ -1889,7 +1890,7 @@ jobs:
               [ -n "$token" ] || continue
               # No grep -q: -q exits on the first match and SIGPIPEs the
               # strings producer, which pipefail turns into a misleading
-              # failure (#166 lesson). Plain grep drains the pipe.
+              # failure. Plain grep drains the pipe.
               if strings -a "$bin" | grep -F -e "$token" >/dev/null; then
                 echo "::error::$label Release binary contains forbidden developer token: $token"
                 return 1
@@ -1969,7 +1970,7 @@ jobs:
           # handles also fails. Key extraction validates the character set
           # ([A-Za-z0-9_-]) instead of silently dropping odd keys.
           #
-          # Claims per key, honestly narrowed (round-1 review B2). Asserted
+          # Claims per key, honestly narrowed. Asserted
           # inert by runtime observation in this step:
           #   reset, preset (reset facet only), seedPasteboard,
           #   seedTextB64, article, telemetryDir, storeDir, snapshot,
@@ -1982,7 +1983,11 @@ jobs:
           #   locale (pure UI pins, no readback), autoplay and frames
           #   (iOS-only call sites; a macOS launch proves nothing about
           #   them), and the preset facets other than reset.
-          # Owner waiver for the token-only set is tracked on #161.
+          # Waiver (owner-accepted): for the token-only set above,
+          # inertness rests on token absence in both Release binaries
+          # rather than observed runtime effect, because a 3-second
+          # no-playback macOS launch cannot exercise playback, UI-pin,
+          # or iOS-only effects.
           APP="$PWD/build/release/Build/Products/Release/ReadLater.app"
           INERT_TMP="$RUNNER_TEMP/release-guard-inert"
           rm -rf "$INERT_TMP"
