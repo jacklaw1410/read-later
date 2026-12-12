@@ -305,7 +305,11 @@ fn journey_classification_line(label: &str, classification: &JourneyClassificati
 }
 
 fn scope(row: &Row) -> String {
-    format!("{} / {}", row.arm, row.fixture)
+    if is_journey(row) {
+        format!("journey {} / {}", row.arm, row.fixture)
+    } else {
+        format!("{} / {}", row.arm, row.fixture)
+    }
 }
 
 fn baseline_provenance(baseline: Option<&Record>) -> String {
@@ -333,21 +337,34 @@ fn classification_line(label: &str, classification: &Classification) -> String {
     text
 }
 
-/// `total` is derived, never measured. The report sums the component means and
-/// combines their variances, so a change in any component moves the total.
+/// A pre-journey record carries no measured total, so the report derives one
+/// from the stage arm rows: component means summed, variances combined, so a
+/// change in any component moves the total. A journey record carries the
+/// clock-measured `total` rows themselves (#153/#173); deriving a second
+/// total beside them would double-count, so those fixtures are left alone.
+/// Journey segment rows share arm and fixture names with the stage arm rows,
+/// so components are the non-journey rows only.
 fn with_derived_totals(record: &Record) -> Vec<Row> {
     let mut rows = record.rows.clone();
     let fixtures: BTreeSet<String> = record
         .rows
         .iter()
-        .filter(|row| TOTAL_ARMS.contains(&row.arm.as_str()))
+        .filter(|row| !is_journey(row) && TOTAL_ARMS.contains(&row.arm.as_str()))
         .map(|row| row.fixture.clone())
         .collect();
     for fixture in fixtures {
+        let measured_total = record.rows.iter().any(|row| {
+            row.fixture == fixture && row.arm == "total" && !row.test.starts_with("derived/")
+        });
+        if measured_total {
+            continue;
+        }
         let components: Vec<&Row> = record
             .rows
             .iter()
-            .filter(|row| row.fixture == fixture && TOTAL_ARMS.contains(&row.arm.as_str()))
+            .filter(|row| {
+                row.fixture == fixture && !is_journey(row) && TOTAL_ARMS.contains(&row.arm.as_str())
+            })
             .collect();
         if components.len() != TOTAL_ARMS.len() {
             continue;
@@ -375,8 +392,14 @@ fn with_derived_totals(record: &Record) -> Vec<Row> {
         left.arm
             .cmp(&right.arm)
             .then_with(|| fixture_rank(&left.fixture).cmp(&fixture_rank(&right.fixture)))
+            .then_with(|| is_journey(left).cmp(&is_journey(right)))
+            .then_with(|| left.test.cmp(&right.test))
     });
     rows
+}
+
+fn is_journey(row: &Row) -> bool {
+    row.test.starts_with("JourneyPerformanceTests/")
 }
 
 fn fixture_rank(fixture: &str) -> (u8, &str) {
@@ -479,6 +502,59 @@ mod tests {
         assert!((total.samples.mean - 0.020).abs() < 1e-12);
         assert_eq!(total.samples.count, 20);
         assert!(!total.gated);
+    }
+
+    fn journey_row(arm: &str, fixture: &str, mean: f64, gated: bool) -> Row {
+        Row {
+            test: "JourneyPerformanceTests/testJourney027Hn()".to_string(),
+            metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+            arm: arm.to_string(),
+            fixture: fixture.to_string(),
+            gated,
+            samples: samples(mean),
+        }
+    }
+
+    #[test]
+    fn journey_totals_and_segments_are_listed_without_a_derived_duplicate() {
+        let mut rows = vec![
+            journey_row("total", "027-hn", 0.030, true),
+            journey_row("extract", "027-hn", 0.010, false),
+            journey_row("library", "027-hn", 0.005, false),
+        ];
+        // Stage arm rows for the same fixture must not feed a derived total
+        // or merge with the journey segment of the same name.
+        for (arm, mean) in [
+            ("extract", 0.011),
+            ("plan", 0.002),
+            ("sha256", 0.001),
+            ("save", 0.003),
+            ("seed", 0.004),
+        ] {
+            rows.push(row(arm, "027-hn", mean, false));
+        }
+        let record = record(rows);
+        let listed = with_derived_totals(&record);
+        assert!(
+            listed
+                .iter()
+                .all(|row| row.arm != "total" || !row.test.starts_with("derived/")),
+            "no synthetic total beside the measured one: {listed:?}"
+        );
+        let text = markdown_with(&record, None, None, None, "pass");
+        assert!(
+            text.contains("| journey total / 027-hn | gated |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| journey extract / 027-hn | reference |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| journey library / 027-hn | reference |"),
+            "{text}"
+        );
+        assert!(text.contains("| extract / 027-hn | reference |"), "{text}");
     }
 
     #[test]
@@ -636,7 +712,7 @@ mod tests {
         assert!(text.contains("Moved fixture(s): `027-hn`"), "{text}");
         assert!(!text.contains("095-sciencedaily` (+"), "{text}");
         // Per-row: mean, median, n, baseline, delta, threshold, status.
-        assert!(text.contains("| total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
+        assert!(text.contains("| journey total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
         assert!(text.contains("| extract / 027-hn | reference | 50.000 ms | 50.000 ms | 2 | — | — | — | reference |"), "{text}");
     }
 

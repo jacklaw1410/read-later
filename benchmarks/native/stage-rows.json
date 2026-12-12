@@ -4,16 +4,17 @@
   "configuration": "release",
   "harness": {
     "schema": "stage-performance-harness/1",
-    "statistic": "median-of-means",
+    "statistic": "median",
     "iterations": {
       "default": 20,
       "record": 200,
       "invariant": 100,
       "sha256": 100,
       "save": 100,
-      "library": 50
+      "library": 50,
+      "journey": 50
     },
-    "warmup": "untimed-pass-for:invariant,sha256,save,library,record"
+    "warmup": "untimed-pass-for:invariant,sha256,save,library,record,journey"
   },
   "rows": [
     {
@@ -328,6 +329,230 @@
       "test": "StagePerformanceTests/testRead005GreatWork()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
       "arm": "read",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "total",
+      "fixture": "027-hn",
+      "gated": true
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-extract.duration",
+      "arm": "extract",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-plan.duration",
+      "arm": "plan",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-invariant.duration",
+      "arm": "invariant",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-save.duration",
+      "arm": "save",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-record.duration",
+      "arm": "record",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-read.duration",
+      "arm": "read",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney027Hn()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-library.duration",
+      "arm": "library",
+      "fixture": "027-hn",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "total",
+      "fixture": "095-sciencedaily",
+      "gated": true
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-extract.duration",
+      "arm": "extract",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-plan.duration",
+      "arm": "plan",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-invariant.duration",
+      "arm": "invariant",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-save.duration",
+      "arm": "save",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-record.duration",
+      "arm": "record",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-read.duration",
+      "arm": "read",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney095Sciencedaily()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-library.duration",
+      "arm": "library",
+      "fixture": "095-sciencedaily",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "total",
+      "fixture": "004-averages",
+      "gated": true
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-extract.duration",
+      "arm": "extract",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-plan.duration",
+      "arm": "plan",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-invariant.duration",
+      "arm": "invariant",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-save.duration",
+      "arm": "save",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-record.duration",
+      "arm": "record",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-read.duration",
+      "arm": "read",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney004Averages()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-library.duration",
+      "arm": "library",
+      "fixture": "004-averages",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "total",
+      "fixture": "005-great-work",
+      "gated": true
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-extract.duration",
+      "arm": "extract",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-plan.duration",
+      "arm": "plan",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-invariant.duration",
+      "arm": "invariant",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-save.duration",
+      "arm": "save",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-record.duration",
+      "arm": "record",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-read.duration",
+      "arm": "read",
+      "fixture": "005-great-work",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourney005GreatWork()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-library.duration",
+      "arm": "library",
       "fixture": "005-great-work",
       "gated": false
     }

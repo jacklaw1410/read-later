@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! benchmark export --metrics <json> --manifest <json> --runner-image <id>
-//!                  --xcode <version> [--destination <json>] --out <json>
+//!                  --xcode <version> [--destination <json>] --summary <json>
+//!                  --out <json>
 //! benchmark render --record <json> --manifest <json>
 //!                  --project <ReadLater.xcodeproj> --target <name>
 //!                  [--destination <json>]
@@ -50,7 +51,7 @@ use serde::de::DeserializeOwned;
 const USAGE: &str = "\
 usage:
   benchmark export --metrics <json> --manifest <json> --runner-image <id>
-                   --xcode <version> [--destination <json>]
+                   --xcode <version> [--destination <json>] --summary <json>
                    [--runner-os <name>] [--architecture <name>]
                    [--head-sha <sha>] [--run-id <id>]
                    [--max-percent-regression <percent>]
@@ -118,6 +119,7 @@ fn command_export(raw: &[String]) -> Result<(), String> {
             "head-sha",
             "run-id",
             "destination",
+            "summary",
             "max-percent-regression",
             "max-regression-seconds",
             "max-relative-standard-deviation",
@@ -132,9 +134,20 @@ fn command_export(raw: &[String]) -> Result<(), String> {
         return Err("the manifest has no rows".to_string());
     }
 
+    // Failed tests are excluded before any sample is read (#173 N3): a
+    // journey segment ends its interval before its assertion, so a failed
+    // run's samples sit in the metrics beside the passing ones. Excluding
+    // the test leaves it with no measurements, which fails the export as a
+    // missing measurement instead of publishing poisoned rows. The summary
+    // is required: an absent one must fail loudly, never silently skip the
+    // exclusion (round-1 review N2).
+    let summary: serde_json::Value = read_json(Path::new(args.required("summary")?))?;
+    let failed_tests = xcresult::failed_tests(&summary);
+
     let mut rows = Vec::with_capacity(manifest.rows.len());
     for row in &manifest.rows {
-        let measurement = xcresult::measurements(&metrics, &row.test, &row.metric)?;
+        let measurement =
+            xcresult::measurements_excluding(&metrics, &row.test, &row.metric, &failed_tests)?;
         rows.push(Row {
             test: row.test.clone(),
             metric: measurement.identifier,

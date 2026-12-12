@@ -1125,9 +1125,13 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
+          xcrun xcresulttool get test-results summary \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/summary.json
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
+            --summary artifacts/benchmark/summary.json \
             --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
@@ -1242,9 +1246,13 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
+          xcrun xcresulttool get test-results summary \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/summary.json
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
+            --summary artifacts/benchmark/summary.json \
             --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
@@ -1526,9 +1534,13 @@ jobs:
           xcrun xcresulttool get test-results metrics \
             --path "artifacts/benchmark/$RESULT" \
             --format json --compact > artifacts/benchmark/metrics.json
+          xcrun xcresulttool get test-results summary \
+            --path "artifacts/benchmark/$RESULT" \
+            --format json --compact > artifacts/benchmark/summary.json
           tools/benchmark/target/debug/benchmark export \
             --metrics artifacts/benchmark/metrics.json \
             --manifest "$MANIFEST" \
+            --summary artifacts/benchmark/summary.json \
             --runner-image "xcode-27-${ImageVersion:-unknown}" \
             --xcode "${{ steps.setup.outputs.xcode }}" \
             --runner-os "${ImageOS:-macos}" \
