@@ -187,11 +187,30 @@ jobs:
         run: |
           set -euo pipefail
           xcodegen generate
+          timing_file="$(mktemp)"
+          set +e
           xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
             -destination 'platform=macOS' -configuration Developer \
-            -derivedDataPath build/benchmark build \
+            -derivedDataPath build/benchmark \
+            -showBuildTimingSummary \
+            build \
             COMPILER_INDEX_STORE_ENABLE=NO \
-            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+          if [ -n "$timing" ]; then
+            {
+              echo "### benchmark-app (macos)"
+              echo
+              echo "#### Build timing summary: build the Developer app"
+              echo
+              echo '```text'
+              printf '%s\n' "$timing"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
           test -d build/benchmark/Build/Products/Developer/ReadLater.app
       - name: build the benchmark tool
         env:
