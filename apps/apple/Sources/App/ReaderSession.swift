@@ -284,6 +284,7 @@ final class ReaderSession {
         ])
         washState.move(to: index)
         playbackState.isPlaying = speech.state == .speaking
+        emitBodyCounters(segment: "scrubCommit", word: index)
 
         checkpoint(source: "scrub")
         telemetry.endInteraction("scrub")
@@ -299,6 +300,21 @@ final class ReaderSession {
         let index = wordIndex(for: fraction)
         washState.move(to: index)
         playbackState.isPlaying = false
+        emitBodyCounters(segment: "scrubPreview", word: index)
+    }
+
+    /// #184: one `body.counters` snapshot per wash event, emitted one
+    /// main-loop turn later so the bodies this move invalidated have run.
+    /// Inert unless the app enabled the counters at launch; the registry
+    /// snapshot is empty and this returns before scheduling when off.
+    private func emitBodyCounters(segment: String, word: Int?) {
+        guard BodyCounterRegistry.shared.enabled else { return }
+        let hub = telemetry
+        DispatchQueue.main.async {
+            hub.record(
+                TelemetryName.bodyCounters,
+                fields: BodyCounterRegistry.shared.snapshotFields(segment: segment, word: word))
+        }
     }
 
     private func wordIndex(for fraction: Double) -> Int {
@@ -316,6 +332,7 @@ final class ReaderSession {
         DebugFrameMonitor.shared.noteScrubBegan()
         #endif
         resumeAfterScrub = speech.state == .speaking
+        emitBodyCounters(segment: "scrubBegin", word: washState.wordIndex)
         telemetry.record(TelemetryName.scrubBegin, fields: [
             "state": String(describing: speech.state),
         ])
@@ -514,6 +531,7 @@ final class ReaderSession {
         }
         washState.move(to: index)
         playbackState.isPlaying = playbackState.isPlaying
+        emitBodyCounters(segment: "voiceTick", word: index)
         record(index, source: "tick")
     }
 

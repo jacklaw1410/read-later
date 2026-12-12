@@ -29,6 +29,7 @@ import ReadLaterUI
 ///     --debug.storeDir=/tmp/store
 ///     --debug.snapshot=/tmp/snapshots
 ///     --debug.benchmarkExit=firstFrame
+///     --debug.bodyCounters=1
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.
@@ -102,6 +103,11 @@ struct LaunchOptions: Equatable, Sendable {
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
     private(set) var benchmarkExit: BenchmarkExit?
+    /// Enables the per-view body counters (#184) in the UI package. The
+    /// parser lives here because a custom configuration does not reach
+    /// package targets; the package registry only reads the bool the app
+    /// target sets from this field. Default off, zero behaviour change.
+    private(set) var bodyCountersEnabled = false
     /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
@@ -238,6 +244,17 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["bodyCounters"] {
+            switch raw {
+            case "1", "true", "on":
+                bodyCountersEnabled = true
+            case "0", "false", "off":
+                bodyCountersEnabled = false
+            default:
+                warnings.append("ignored bodyCounters=\(raw): expected 1, true or on")
+            }
+        }
+
         for key in values.keys where !Self.knownKeys.contains(key) {
             warnings.append("ignored unknown flag \(Self.flagPrefix)\(key)")
         }
@@ -259,7 +276,7 @@ struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
+        "telemetryDir", "storeDir", "snapshot", "benchmarkExit", "bodyCounters",
     ]
 
     private static func pace(from raw: String?) -> Int? {

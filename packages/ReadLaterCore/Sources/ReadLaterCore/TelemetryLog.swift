@@ -84,6 +84,11 @@ public enum TelemetryName {
     public static let tapPause = "tap.pause"
     public static let scrubCommit = "scrub.commit"
     public static let scrubBegin = "scrub.begin"
+    /// #184 body-counter snapshot. Emitted by the app session only when the
+    /// Developer body-counter flag is on; `segment` names the wash event
+    /// that triggered the snapshot and `counts` carries every per-view
+    /// body count as `key=value` pairs.
+    public static let bodyCounters = "body.counters"
     public static let speechDidPause = "speech.did_pause"
     public static let speechDidResume = "speech.did_resume"
     public static let speechEnqueue = "speech.enqueue"

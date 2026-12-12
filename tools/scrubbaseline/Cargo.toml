@@ -1,0 +1,13 @@
+[package]
+name = "scrubbaseline"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Segment #184 body-counter telemetry snapshots by scrub/wash event and report per-view medians, worsts, and hitch counts per side."
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = true

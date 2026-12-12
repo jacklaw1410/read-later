@@ -92,6 +92,19 @@ not use the Debug launch exit hook. The baseline record states
   frame counters are published from this run as diagnostics; see
   "Frame counters and `XCTHitchMetric`" below.
 
+Body counters (#184): the harness launch passes `--debug.bodyCounters=1`,
+which enables per-view body counts in the UI package. The app session
+snapshots them into telemetry as `body.counters` events segmented by wash
+event (scrub preview, commit, voice tick, drag begin, following scroll);
+`tools/scrubbaseline` analyzes the files. These are container-body counts
+(`BlockView` and above). The wash-drawing leaf (`WashableText`) is not
+ticked, so per-block isolation at the drawing leaf is inferred from the
+per-block cursor design, not measured by these counters; child-fix
+targets from this baseline are container-body counts only. Snapshot
+emission runs one main-loop turn after each wash event, so segment
+attribution is racy at flush boundaries — drag-cycle totals
+(scrubBegin→scrubCommit) are the robust unit.
+
 Lookup ground truth is telemetry, not the card element: the harness
 polls `lookup.start` (word) paired with the following `lookup.hit` or
 `lookup.miss` event. Warm-up calibration taps bounded candidate points

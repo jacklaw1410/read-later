@@ -1,3 +1,4 @@
+import Foundation
 import ReadLaterCore
 import SwiftUI
 
@@ -106,7 +107,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     }
 
     public var body: some View {
-        ZStack {
+        BodyCounterRegistry.shared.tick("readerView")
+        return ZStack {
             VStack(spacing: 0) {
                 readerSurface
                 player()
@@ -134,7 +136,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     /// The reader body. Both platforms draw the same document and hand it to
     /// the same platform-owned scroll surface.
     private func readerDocument() -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        BodyCounterRegistry.shared.tick("readerDocument")
+        return VStack(alignment: .leading, spacing: 14) {
             Text(input.document.title)
                 .font(Theme.title())
                 .foregroundStyle(Theme.ink)
@@ -195,6 +198,21 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             washBlockID: washBlockID,
             scrollRequest: scrollRequest,
             onOffsetChange: { offset in
+                // #184: following-scroll movement is its own segment, so
+                // body counts it drives stay apart from drag/voice ticks.
+                // Inert unless the app enabled the counters at launch.
+                BodyCounterRegistry.shared.tick("scrollOffset")
+                if BodyCounterRegistry.shared.scrollEmitDue(
+                    now: ProcessInfo.processInfo.systemUptime
+                ) {
+                    let word = input.blocks.first { $0.washCursor.wordIndex != nil }?.washCursor.wordIndex
+                    let hub = telemetry
+                    DispatchQueue.main.async {
+                        hub.record(
+                            TelemetryName.bodyCounters,
+                            fields: BodyCounterRegistry.shared.snapshotFields(segment: "scroll", word: word))
+                    }
+                }
                 if holdDetector.scrollEvent(
                     offset: offset,
                     isDriving: userDriving,

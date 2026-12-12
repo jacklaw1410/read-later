@@ -74,7 +74,8 @@ public struct MissCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        BodyCounterRegistry.shared.tick("missCard")
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Text(word)
                     .font(Theme.lookupWord())
