@@ -90,6 +90,9 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ] && [ -f Config/Developer.xcconfig.example ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
+          if [ ! -f Config/Device.xcconfig ] && [ -f Config/Device.xcconfig.example ]; then
+            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          fi
       - name: install xcodegen if missing
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: generate project
