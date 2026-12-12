@@ -33,6 +33,10 @@ on:
         description: "Record a main benchmark run without running the gate jobs (main only)"
         type: boolean
         default: false
+      enforce_gate:
+        description: "Enforce the native gate for this dispatch: regression/variance verdicts fail the gate jobs (default: report-only)"
+        type: boolean
+        default: false
 
 # One concurrency group for the merged apple + benchmark workflow, keyed
 # by the head SHA a run measures. A newer push supersedes the older run.
@@ -804,10 +808,12 @@ jobs:
   # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
   # the build still proves the debug surface is compiled out.
   # Native benchmark gate, merged from the former benchmark.yml. The gate
-  # jobs are report-only on pull requests; `record` publishes baselines on
-  # main only, from its benchmark-write environment. A workflow_dispatch
-  # with `record_only` set skips the gate; the record job's own main-only
-  # condition still decides whether anything is recorded.
+  # jobs are report-only on pull requests unless enforcement is switched on
+  # (see ENFORCE_GATE in the gate job env and docs/benchmark.md "Enforcement
+  # prep"); `record` publishes baselines on main only, from its
+  # benchmark-write environment. A workflow_dispatch with `record_only` set
+  # skips the gate; the record job's own main-only condition still decides
+  # whether anything is recorded.
   gate:
     name: gate (${{ matrix.suite }})
     if: >-
@@ -852,6 +858,13 @@ jobs:
             configuration: Developer
             bench-iterations: "6"
     env:
+      # Enforcement switch (#129 prep): enforced when this dispatch sets
+      # enforce_gate or the repo variable BENCHMARK_GATE_ENFORCE is "true".
+      # Either source renders "true"; both unset/false renders "false" and
+      # the gate stays report-only, today's behavior. Flipping enforcement
+      # on or rolling back is a variable change, not a code change; see
+      # docs/benchmark.md "Enforcement prep".
+      ENFORCE_GATE: ${{ inputs.enforce_gate == true || vars.BENCHMARK_GATE_ENFORCE == 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
@@ -1340,8 +1353,11 @@ jobs:
           fi
           # Hard failures: no measurement, a missing or malformed
           # classification, a structural finding, or a real measured-suite
-          # failure. A comparison verdict (regression, variance after its
-          # retry, or inconclusive) is a warning and the job stays green.
+          # failure. A comparison verdict is a warning and the job stays
+          # green, except when ENFORCE_GATE (see the gate job env) is "true":
+          # then a regression or a variance after its retry also fails hard.
+          # An inconclusive verdict stays a warning either way: with too
+          # small a window it carries no statistical basis to block on.
           if [ ! -f "$classification" ]; then
             echo "::error::the performance comparison produced no classification"
             exit 1
@@ -1394,6 +1410,10 @@ jobs:
           fi
           case "$kind" in
             regression|variance)
+              if [ "${ENFORCE_GATE:-false}" = "true" ]; then
+                echo "::error::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
+                exit 1
+              fi
               echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; the gate is report-only"
               ;;
             inconclusive)
