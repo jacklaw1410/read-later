@@ -217,7 +217,8 @@ struct ReaderScreen: View {
     @State private var lastProgrammaticFollow = Date.distantPast
 
     var body: some View {
-        ZStack {
+        BodyCounterRegistry.shared.tick("readerScreen")
+        return ZStack {
             VStack(spacing: 0) {
                 chrome
                 if let notice {
@@ -372,7 +373,8 @@ struct ReaderScreen: View {
         @Binding var mode: Int
 
         var body: some View {
-            Button {
+            BodyCounterRegistry.shared.tick("clock")
+            return Button {
                 mode = (mode + 1) % 3
             } label: {
                 Text(session.progress.clockText(mode: mode))

@@ -91,7 +91,8 @@ public struct RailView: View {
     }
 
     public var body: some View {
-        VStack(spacing: Theme.controlGap) {
+        BodyCounterRegistry.shared.tick("rail")
+        return VStack(spacing: Theme.controlGap) {
             speedStack
             scrubTrack
         }

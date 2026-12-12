@@ -63,6 +63,10 @@ final class InteractionPerformanceTests: XCTestCase {
     private var missPoint = CGVector(dx: 0.1, dy: 0.75)
     private var speedUpNext = true
     private var scrubForwardNext = true
+    /// Per-scrubAct drag-delivery evidence (#184), published in tearDown
+    /// beside the frame counters so a venue where drag synthesis fails
+    /// shows up in the artifacts instead of vanishing from the numbers.
+    private var dragReport: [DragIteration] = []
 
     /// The one shared launch for the whole class. The latency legs
     /// terminate the app by bundle id in their own runs, so reuse is
@@ -113,6 +117,9 @@ final class InteractionPerformanceTests: XCTestCase {
                 "--debug.voice-pace=\(pace)",
                 "--debug.telemetryDir=\(directory.path)",
                 "--debug.storeDir=\(store.path)",
+                // #184: per-view body counters ride the same telemetry
+                // file the frame counters already publish.
+                "--debug.bodyCounters=1",
             ])
             Self.sharedApp = app
             Self.sharedDirectory = directory
@@ -325,29 +332,78 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
+    /// #184 stepwise scrub: repeated vertical drags on `readerProgress`
+    /// sweep across block boundaries, so preview ticks fire like a real
+    /// user drag (the M4 latency driver's shape) instead of one tap-to-seek
+    /// commit. Each drag releases into one commit; the preview segments
+    /// between `scrub.begin` and that commit are the measured wash ticks.
+    /// If the first drag delivers no commit (synthesis unreliable on this
+    /// venue), the act falls back to the old tap-to-seek once and records
+    /// the fallback in the drag report, so the failure is evidence in the
+    /// run artifacts rather than a silently lost measurement. The signpost
+    /// sample still comes from exactly the commits the act lands.
     private func scrubAct(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         XCTAssertTrue(
             progress.waitForExistence(timeout: Waits.screen),
             "the reading progress element is missing"
         )
-        let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
-        let dy: CGFloat = scrubForwardNext ? 0.6 : 0.3
+        let eventsBefore = telemetryEvents()
+        let commitsBefore = eventsBefore.filter { $0.event == TelemetryName.scrubCommit }.count
+        let beginsBefore = eventsBefore.filter { $0.event == TelemetryName.scrubBegin }.count
+        let previewsBefore = eventsBefore.filter {
+            $0.event == TelemetryName.bodyCounters && $0.fields["segment"] == "scrubPreview"
+        }.count
+        let sweep: [CGFloat] = scrubForwardNext ? [0.08, 0.24, 0.40, 0.56, 0.72] : [0.72, 0.56, 0.40, 0.24, 0.08]
         scrubForwardNext.toggle()
-        // The rail's drag gesture has minimum distance zero, so a tap on
-        // the track commits a scrub to the tapped fraction (the M10 seek
-        // shape), and playback resumes from it.
         JourneySteps.front(app)
-        let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy))
-        #if os(macOS)
-        coordinate.click()
-        #else
-        coordinate.tap()
-        #endif
+        var dragsLanded = 0
+        var fellBackToTap = false
+        for index in 0 ..< (sweep.count - 1) {
+            let start = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[index]))
+            let end = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[index + 1]))
+            #if os(macOS)
+            start.click(forDuration: 0.1, thenDragTo: end)
+            #else
+            start.press(forDuration: 0.1, thenDragTo: end)
+            #endif
+            let landed = pollTelemetry(timeout: 3) {
+                $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore + dragsLanded
+            }
+            if landed {
+                dragsLanded += 1
+            } else if dragsLanded == 0 {
+                // No drag delivered: tap-to-seek at the sweep end, exactly
+                // the pre-#184 act, and stop dragging this iteration.
+                fellBackToTap = true
+                let coordinate = progress.coordinate(
+                    withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[sweep.count - 1]))
+                #if os(macOS)
+                coordinate.click()
+                #else
+                coordinate.tap()
+                #endif
+                _ = pollTelemetry(timeout: Waits.state) {
+                    $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
+                }
+                break
+            } else {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        let eventsAfter = telemetryEvents()
+        dragReport.append(DragIteration(
+            iteration: dragReport.count,
+            dragsAttempted: fellBackToTap ? 1 : (dragsLanded == sweep.count - 1 ? dragsLanded : dragsLanded + 1),
+            dragsCommitted: eventsAfter.filter { $0.event == TelemetryName.scrubCommit }.count - commitsBefore,
+            scrubBegins: eventsAfter.filter { $0.event == TelemetryName.scrubBegin }.count - beginsBefore,
+            previewSnapshots: eventsAfter.filter {
+                $0.event == TelemetryName.bodyCounters && $0.fields["segment"] == "scrubPreview"
+            }.count - previewsBefore,
+            fellBackToTap: fellBackToTap))
         XCTAssertTrue(
-            pollTelemetry(timeout: Waits.state) {
-                $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
-            },
+            eventsAfter.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore,
             "the scrub did not commit"
         )
     }
@@ -794,6 +850,20 @@ final class InteractionPerformanceTests: XCTestCase {
         XCTContext.runActivity(named: "frame counters") { activity in
             activity.add(attachment)
         }
+        if !dragReport.isEmpty, let dragData = try? encoder.encode(dragReport) {
+            let dragAttachment = XCTAttachment(data: dragData, uniformTypeIdentifier: "public.json")
+            dragAttachment.name = "scrub-drag-report.json"
+            dragAttachment.lifetime = .keepAlways
+            XCTContext.runActivity(named: "scrub drag report") { activity in
+                activity.add(dragAttachment)
+            }
+            if let out = Self.environment("READ_LATER_BENCH_DRAG_REPORT_OUT") {
+                let url = URL(fileURLWithPath: out)
+                try? FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? dragData.write(to: url)
+            }
+        }
         if let out = Self.environment("READ_LATER_BENCH_FRAME_COUNTERS_OUT") {
             let url = URL(fileURLWithPath: out)
             try? FileManager.default.createDirectory(
@@ -816,6 +886,15 @@ final class InteractionPerformanceTests: XCTestCase {
                 try? telemetry.write(to: url)
             }
         }
+    }
+
+    private struct DragIteration: Codable {
+        var iteration: Int
+        var dragsAttempted: Int
+        var dragsCommitted: Int
+        var scrubBegins: Int
+        var previewSnapshots: Int
+        var fellBackToTap: Bool
     }
 
     private struct FrameCounterReport: Codable {

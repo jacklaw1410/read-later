@@ -202,6 +202,7 @@ A journey can override one field of the preset:
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 | `--debug.snapshot` | a directory for the snapshot harness (§7) |
+| `--debug.bodyCounters` | `1`, `true`, `on` (#184: per-view body counts ride telemetry as `body.counters` snapshots) |
 
 `--debug.snapshot` starts the harness; the rows above override a preset field.
 

@@ -1968,7 +1968,9 @@ jobs:
           #   voice, voice-pace (playback only), animations, appearance,
           #   locale (pure UI pins, no readback), autoplay and frames
           #   (iOS-only call sites; a macOS launch proves nothing about
-          #   them), and the preset facets other than reset.
+          #   them), bodyCounters (counters move only under Reader wash
+          #   events a launch never fires), and the preset facets other
+          #   than reset.
           # Owner waiver for the token-only set is tracked on #161.
           APP="$PWD/build/release/Build/Products/Release/ReadLater.app"
           INERT_TMP="$RUNNER_TEMP/release-guard-inert"
@@ -2110,6 +2112,7 @@ jobs:
               storeDir) value="$INERT_TMP/store" ;;
               snapshot) value="$INERT_TMP/snapshots" ;;
               benchmarkExit) value="firstFrame" ;;
+              bodyCounters) value="1" ;;
               marker) value="3" ;;
               frames) value="" ;;
               *)
@@ -2155,5 +2158,5 @@ jobs:
             fi
             quit_app
           done
-          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
+          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames bodyCounters."
 
