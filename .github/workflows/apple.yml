@@ -28,6 +28,11 @@ on:
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
+    inputs:
+      record_only:
+        description: "Record a main benchmark run without running the gate jobs (main only)"
+        type: boolean
+        default: false
 
 # One concurrency group for the merged apple + benchmark workflow, keyed
 # by the head SHA a run measures. A newer push supersedes the older run.
@@ -799,10 +804,15 @@ jobs:
   # the build still proves the debug surface is compiled out.
   # Native benchmark gate, merged from the former benchmark.yml. The gate
   # jobs are report-only on pull requests; `record` publishes baselines on
-  # main only, from its benchmark-write environment.
+  # main only, from its benchmark-write environment. A workflow_dispatch
+  # with `record_only` set skips the gate; the record job's own main-only
+  # condition still decides whether anything is recorded.
   gate:
     name: gate (${{ matrix.suite }})
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch') &&
+      inputs.record_only != true
     runs-on: xcode-27
     # 60: a variance verdict re-measures once, and the interaction
     # suite's nine methods take ~20 min per run.

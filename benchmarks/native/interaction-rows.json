@@ -4,7 +4,7 @@
   "configuration": "developer",
   "harness": {
     "schema": "interaction-performance-harness/1",
-    "statistic": "median-of-means",
+    "statistic": "median",
     "iterations": {
       "default": 10
     },

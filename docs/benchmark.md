@@ -374,6 +374,13 @@ The record job runs the same suite without a baseline fetch:
 4. Publish `history.json` with the new entry first.
 5. Publish `latest.json` last.
 
+A `workflow_dispatch` from `main` with the `record_only` input set records
+one run this way and skips the gate jobs. The record job still requires
+`refs/heads/main`, so a branch dispatch with `record_only` records nothing
+and runs no gate. The #155 bootstrap seeding (twenty records on `main`,
+spread over at least two days) uses this input after the rectification
+lands; seeding follows post-merge and is not part of the rectification PR.
+
 ## Thresholds
 
 The Rust gate applies these comparison thresholds:
@@ -426,6 +433,12 @@ the most recent 20 runs newest first, and writes two files:
 
 Statistics, per gated row and for the gated aggregate:
 
+The gated statistic is the median of the window's run medians
+(median-of-medians) for every suite — stage, launch, and interaction alike.
+Each suite manifest declares `"statistic": "median"` in its `harness` block,
+and that declaration is part of the regime hash, so a record only pools into
+a window whose computation matches its metadata.
+
 - Center of one run: median of its samples. Baseline center: median of the
   window's run medians. The mean is never the center statistic.
 - Within-run scale `s_w = 1.4826 * MAD` of all samples around their own run
@@ -449,9 +462,14 @@ invariant, save, record, read, library). The exporter maps both into the
 record, and the report lists the four totals as gated rows and every
 segment as a journey reference row; the derived total remains only for
 pre-journey records. Adding the rows flipped the stage manifest statistic
-from `median-of-means` to `median`, which deliberately changes the stage
-`regime_version`: pre-journey stage records never pool into the new window.
-The launch manifest is unchanged and keeps its regime. The export step
+from the former `median-of-means` label to `median` (#173), which
+deliberately changed the stage `regime_version`: pre-journey stage records
+never pool into the new window. #155 rectified the same stale label in the
+launch and interaction manifests: both now declare `median`, which
+deliberately changes both suites' regime versions, so pre-rectification
+launch and interaction records never pool into the new windows. No suite
+declares `median-of-means` any longer; the term survives only as this
+historical note. The export step
 also reads the xcresult summary and excludes tests it reports as failed,
 so a failed journey run's samples never enter a record (#173 N3).
 

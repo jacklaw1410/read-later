@@ -90,7 +90,10 @@ mod tests {
             configuration: "release".to_string(),
             harness: HarnessRegime {
                 schema: "stage-performance-harness/1".to_string(),
-                statistic: "median-of-means".to_string(),
+                // Synthetic fixture value: any string other than "median"
+                // proves the statistic feeds the regime hash. Not a real
+                // manifest declaration.
+                statistic: "synthetic-other-statistic".to_string(),
                 iterations: BTreeMap::from([
                     ("default".to_string(), 20),
                     ("record".to_string(), 200),
