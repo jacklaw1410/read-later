@@ -55,6 +55,16 @@ on:
         required: false
         default: "ReadLaterInteractionPerformanceTests"
         type: string
+      scrubTestOnlyTesting:
+        description: "Scrub job test -only-testing value"
+        required: false
+        default: "ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testScrubPerformance"
+        type: string
+      scrubDestination:
+        description: "Scrub job test destination"
+        required: false
+        default: "platform=macOS,arch=arm64"
+        type: string
 jobs:
   scrub-baseline:
     name: scrub-baseline (${{ inputs.scrubLabel }})
