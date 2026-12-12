@@ -43,7 +43,8 @@ public struct PlayerBar: View {
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
+        BodyCounterRegistry.shared.tick("playerBar")
+        return HStack(spacing: 10) {
             if playOnTrailing {
                 scrubTrack
                 speedButton

@@ -84,6 +84,8 @@ public enum TelemetryName {
     public static let tapPause = "tap.pause"
     public static let scrubCommit = "scrub.commit"
     public static let scrubBegin = "scrub.begin"
+    /// #184 body-counter snapshot (measurement port on this branch).
+    public static let bodyCounters = "body.counters"
     public static let speechDidPause = "speech.did_pause"
     public static let speechDidResume = "speech.did_resume"
     public static let speechEnqueue = "speech.enqueue"

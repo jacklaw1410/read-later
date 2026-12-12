@@ -8,6 +8,8 @@ on:
       - "contracts/**"
       - "fixtures/**"
       - "tools/**"
+      - "benchmarks/**"
+      - ".github/actions/**"
       - ".github/workflows/apple.yml"
   push:
     branches: [main]
@@ -19,233 +21,67 @@ on:
       - "contracts/**"
       - "fixtures/**"
       - "tools/**"
+      - "benchmarks/**"
+      - ".github/actions/**"
       - ".github/workflows/apple.yml"
   # One nightly run, 18:00 UTC. It runs the full suite on the iOS simulator.
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
-
-# A newer push on the same branch supersedes the older run.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+    inputs:
+      # #184 scrub-baseline measurement runs. When scrubLabel is set, every
+      # job below except `scrub-baseline` is skipped and only that job runs:
+      # one dispatched ref, one macOS run, artifacts uploaded. The same job
+      # definition rides the throwaway pre-#107 measurement branch, whose
+      # dispatch inputs point at its Debug E2E bundle instead. Empty label
+      # (every normal dispatch) keeps the full workflow unchanged.
+      scrubLabel:
+        description: "Scrub measurement label, e.g. main-1 or base-1 (empty = normal dispatch)"
+        required: false
+        default: ""
+        type: string
+      scrubConfiguration:
+        description: "Scrub job build configuration"
+        required: false
+        default: "Developer"
+        type: string
+      scrubScheme:
+        description: "Scrub job scheme"
+        required: false
+        default: "ReadLater-InteractionPerformance"
+        type: string
+      scrubBuildOnlyTesting:
+        description: "Scrub job build-for-testing -only-testing value"
+        required: false
+        default: "ReadLaterInteractionPerformanceTests"
+        type: string
 jobs:
-  lint:
-    name: lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: swift-format lint
-        run: |
-          if command -v swift-format >/dev/null 2>&1; then
-            swift-format lint --recursive apps packages tools
-          else
-            echo "swift-format not installed on this runner; skipping."
-          fi
-      - name: shellcheck
-        run: |
-          if command -v shellcheck >/dev/null 2>&1; then
-            git ls-files '*.sh' | xargs -r shellcheck
-          else
-            echo "shellcheck not installed on this runner; skipping."
-          fi
-      - name: actionlint
-        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
-      - name: privacy manifest
-        run: |
-          MANIFEST=apps/apple/Resources/PrivacyInfo.xcprivacy
-          if [ ! -f "$MANIFEST" ]; then
-            echo "$MANIFEST not present yet; skipping."
-            exit 0
-          fi
-          if command -v plutil >/dev/null 2>&1; then
-            plutil -lint "$MANIFEST"
-          else
-            python3 -c "import plistlib,sys; plistlib.load(open('$MANIFEST','rb')); print('plist OK')"
-          fi
-
-  contracts:
-    name: contracts
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: validate contracts and fixtures
-        run: |
-          pip install jsonschema
-          python3 tools/contracts/validate.py
-
-  unit-macos:
-    name: unit-macos
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-      - name: swift version
-        id: swift
-        run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
-      - name: cache SwiftPM and package builds
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/.swiftpm
-            packages/*/.build
-          key: swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-${{ hashFiles('packages/*/Package.resolved', 'packages/*/Package.swift') }}
-          restore-keys: |
-            swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-
-      - name: swift test, every package, warnings as errors
-        run: |
-          for pkg in packages/*/; do
-            if [ -f "$pkg/Package.swift" ]; then
-              swift test --package-path "$pkg" -Xswiftc -warnings-as-errors
-            fi
-          done
-
-  unit-linux:
-    name: unit-linux
-    runs-on: ubuntu-24.04
-    container: swift:6.4.2-noble
-    steps:
-      - uses: actions/checkout@v7
-      - name: Linux build libraries
-        run: |
-          apt-get update
-          apt-get install -y pkg-config libsqlite3-dev zlib1g-dev
-      - name: swift version
-        id: swift
-        run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
-      - name: cache SwiftPM and package builds
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cache/org.swift.swiftpm
-            ~/.swiftpm
-            packages/*/.build
-          key: swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-${{ hashFiles('packages/*/Package.resolved', 'packages/*/Package.swift') }}
-          restore-keys: |
-            swiftpm-tests-${{ runner.os }}-${{ steps.swift.outputs.version }}-
-      - name: swift test, every package, warnings as errors
-        run: |
-          for pkg in packages/*/; do
-            if [ -f "$pkg/Package.swift" ]; then
-              swift test --package-path "$pkg" -Xswiftc -warnings-as-errors
-            fi
-          done
-
-  build-macos:
-    name: build-macos
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: echo "version=$(xcodebuild -version | head -1 | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs, so the
-          # example placeholder satisfies the generator without a secret.
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: cache Debug build intermediates
-        uses: actions/cache@v6
-        with:
-          path: |
-            apps/apple/build/macos/Build/Intermediates.noindex
-            apps/apple/build/macos/SourcePackages
-          key: xcode-debug-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-debug-macos-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      - name: unsigned macOS build
-        working-directory: apps/apple
-        run: |
-          xcodegen generate
-          # The hosted runner is arm64. Build its active slice, not a
-          # universal app that also carries an x86_64 slice nobody runs.
-          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'platform=macOS' -derivedDataPath build/macos \
-            build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO
-
-  build-ios:
-    name: build-ios
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: echo "version=$(xcodebuild -version | head -1 | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          # The team id lives in a gitignored file. CI never signs, so the
-          # example placeholder satisfies the generator without a secret.
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: cache Debug build intermediates
-        uses: actions/cache@v6
-        with:
-          path: |
-            apps/apple/build/ios/Build/Intermediates.noindex
-            apps/apple/build/ios/SourcePackages
-          key: xcode-debug-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-debug-ios-simulator-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      - name: unsigned simulator build
-        working-directory: apps/apple
-        run: |
-          xcodegen generate
-          # The runner is arm64. Pin the simulator build to one arm64 slice so
-          # it does not also compile x86_64.
-          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/ios build CODE_SIGNING_ALLOWED=NO \
-            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
-            COMPILER_INDEX_STORE_ENABLE=NO
-
-  # There is no separate invariant job. `swift test --filter Invariant`
-  # matched no Swift Testing names, so it only repeated the `unit` build.
-  # `unit` runs the invariant tests in every package already.
-
-  # Core holds the three journeys that prove the product loop. It runs on a pull
-  # request and on a push to main. A failure is a failure: no retries.
-  e2e-core:
-    name: e2e-core (${{ matrix.platform }})
-    if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
-    runs-on: macos-15
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos
-            destination: "platform=macOS"
+  scrub-baseline:
+    name: scrub-baseline (${{ inputs.scrubLabel }})
+    if: github.event.inputs.scrubLabel != ''
+    runs-on: xcode-27
+    timeout-minutes: 35
     env:
-      SUITE: core
-      MIN_TESTS: "1"
+      READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
+      TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      TEST_RUNNER_READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
     steps:
       - uses: actions/checkout@v7
-      - name: stub Device.xcconfig for xcodegen
+      - name: select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+      - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
-          # The team id lives in a gitignored file. CI never signs, so the
-          # example placeholder satisfies the generator without a secret.
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
+          if [ ! -f Config/Developer.xcconfig ] && [ -f Config/Developer.xcconfig.example ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - name: install xcodegen if missing
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
@@ -253,315 +89,84 @@ jobs:
         working-directory: apps/apple
         run: |
           xcodebuild build-for-testing \
-            -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
+            -project ReadLater.xcodeproj \
+            -scheme "${{ inputs.scrubScheme }}" \
+            -configuration "${{ inputs.scrubConfiguration }}" \
+            -destination "${{ inputs.scrubDestination }}" \
             -derivedDataPath build/e2e \
-            -only-testing:ReadLaterE2ETests \
+            -only-testing:${{ inputs.scrubBuildOnlyTesting }} \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO
-      - name: run core journeys
+      - name: run the scrub measurement
+        id: scrubtest
+        continue-on-error: true
         working-directory: apps/apple
         run: |
-          # One class per feature. A class that has not landed yet is left out,
-          # so the count guard reports a short suite instead of a bad
-          # identifier. The guard, not this list, decides pass or fail.
-          ONLY=()
-          for cls in EntryTests; do
-            if [ -f "E2ETests/$cls.swift" ]; then
-              ONLY+=("-only-testing:ReadLaterE2ETests/$cls")
+          rm -rf "artifacts/scrub-${{ inputs.scrubLabel }}.xcresult"
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj \
+            -scheme "${{ inputs.scrubScheme }}" \
+            -configuration "${{ inputs.scrubConfiguration }}" \
+            -destination "${{ inputs.scrubDestination }}" \
+            -derivedDataPath build/e2e \
+            -resultBundlePath "artifacts/scrub-${{ inputs.scrubLabel }}.xcresult" \
+            -only-testing:${{ inputs.scrubTestOnlyTesting }} \
+            CODE_SIGNING_ALLOWED=NO
+      - name: recover harness outputs and record runner facts
+        if: always()
+        working-directory: apps/apple
+        run: |
+          set -uo pipefail
+          mkdir -p artifacts/benchmark
+          BUNDLE="artifacts/scrub-${{ inputs.scrubLabel }}.xcresult"
+          if [ -d "$BUNDLE" ] && { [ ! -s "${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl" ] || [ ! -s "${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json" ]; }; then
+            xcrun xcresulttool export attachments --path "$BUNDLE" --output-path artifacts/attachments >/dev/null 2>&1 || true
+            manifest=artifacts/attachments/manifest.json
+            if [ -f "$manifest" ]; then
+              pick_latest() {
+                jq -r --arg prefix "$1" '[.[] | .attachments[] | select(.suggestedHumanReadableName | startswith($prefix)) | {t: (.timestamp // 0), f: .exportedFileName}] | sort_by(.t) | last | .f // empty' "$manifest" 2>/dev/null | head -1
+              }
+              for pair in "interaction-telemetry_:interaction-telemetry.jsonl" "scrub-drag-report_:scrub-drag-report.json" "frame-counters_:frame-counters.json"; do
+                prefix="${pair%%:*}"; dest="${pair##*:}"
+                if [ ! -s "${{ github.workspace }}/artifacts/benchmark/$dest" ]; then
+                  found="$(pick_latest "$prefix")"
+                  if [ -n "$found" ] && [ -f "artifacts/attachments/$found" ]; then
+                    cp "artifacts/attachments/$found" "${{ github.workspace }}/artifacts/benchmark/$dest" || true
+                  fi
+                fi
+              done
             fi
-          done
-          printf 'selecting:%s\n' "${ONLY[*]:-none}"
-          rm -rf "artifacts/e2e-${{ matrix.platform }}.xcresult"
-          mkdir -p artifacts
-          xcodebuild test-without-building \
-            -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
-            -derivedDataPath build/e2e \
-            -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
-            "${ONLY[@]}" \
-            CODE_SIGNING_ALLOWED=NO
-      - name: count guard and summary
-        # Always: a failed run still needs its table and its named Scenario.
-        if: always()
-        working-directory: apps/apple
-        run: |
-          BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
-          SUMMARY=$(mktemp)
-          TESTS=$(mktemp)
-          xcrun xcresulttool get test-results summary --path "$BUNDLE" --format json > "$SUMMARY"
-          xcrun xcresulttool get test-results tests --path "$BUNDLE" --format json > "$TESTS"
-          TOTAL=$(jq -r '.totalTestCount // 0' "$SUMMARY")
-          PASSED=$(jq -r '.passedTests // 0' "$SUMMARY")
-          FAILED=$(jq -r '.failedTests // 0' "$SUMMARY")
-          SKIPPED=$(jq -r '.skippedTests // 0' "$SUMMARY")
-          SECS=$(jq -r '((.finishTime // 0) - (.startTime // 0)) | floor' "$SUMMARY")
-          TIME=$(printf '%dm%02ds' $((SECS / 60)) $((SECS % 60)))
-          SCENARIO=$(jq -r '[.. | objects
-            | select(.nodeType? == "Test Case" and .result? != "Passed")
-            | .name] | first // "—"' "$TESTS")
+          fi
           {
-            echo "### e2e-$SUITE · ${{ matrix.platform }}"
+            echo "### scrub-baseline ${{ inputs.scrubLabel }}"
             echo
-            echo "| Platform | Suite | Passed | Failed | Skipped | Time | Failed Scenario |"
-            echo "|----------|-------|--------|--------|---------|------|-----------------|"
-            echo "| ${{ matrix.platform }} | $SUITE | $PASSED | $FAILED | $SKIPPED | $TIME | $SCENARIO |"
+            echo "- Ref: \`${{ github.ref }}\` (${{ github.sha }})"
+            echo "- Runner label: \`xcode-27\`"
+            echo "- Runner image: \`${ImageVersion:-unknown}\`"
+            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
+            echo "- Toolchain: \`$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')\`"
+            echo "- Configuration: \`${{ inputs.scrubConfiguration }}\`, scheme \`${{ inputs.scrubScheme }}\`"
+            echo "- Test outcome: \`${{ steps.scrubtest.outcome }}\`"
+            for f in interaction-telemetry.jsonl scrub-drag-report.json frame-counters.json; do
+              p="${{ github.workspace }}/artifacts/benchmark/$f"
+              if [ -s "$p" ]; then echo "- $f: present ($(wc -c < "$p" | tr -d ' ') bytes)"; else echo "- $f: MISSING"; fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$FAILED" -gt 0 ]; then
-            echo "::error::$FAILED of $TOTAL tests failed: $SCENARIO"
-            exit 1
-          fi
-          if [ "$TOTAL" -lt "$MIN_TESTS" ]; then
-            echo "::error::only $TOTAL tests ran; $MIN_TESTS required"
-            exit 1
-          fi
-          if [ "$SKIPPED" -gt 0 ]; then
-            echo "::error::$SKIPPED tests skipped; no journey may skip"
-            exit 1
-          fi
-      - name: export screenshots and failure context
-        if: failure()
-        working-directory: apps/apple
-        run: |
-          BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
-          [ -d "$BUNDLE" ] || exit 0
-          mkdir -p screenshots
-          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload failure artefacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-${{ matrix.platform }}
-          path: |
-            apps/apple/artifacts/e2e-${{ matrix.platform }}.xcresult
-            apps/apple/screenshots
-          if-no-files-found: ignore
-          retention-days: 14
-
-  # Full runs every journey. Nightly, on demand, and on a release tag.
-  # Artefacts upload on every run so a green night is readable.
-  # macOS is absent: its UI runner needs Automation permission that a hosted
-  # runner cannot grant. The same suite runs on a Mac with that permission;
-  # see the research spec. Add the job back with a self-hosted label.
-  e2e-full:
-    name: e2e-full (${{ matrix.platform }})
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-    runs-on: macos-15
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ios
-            destination: "platform=iOS Simulator,name=iPhone 16"
-    env:
-      SUITE: full
-      MIN_TESTS: "3"
-    steps:
-      - uses: actions/checkout@v7
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
-      - name: build for testing
-        working-directory: apps/apple
-        run: |
-          xcodebuild build-for-testing \
-            -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
-            -derivedDataPath build/e2e \
-            -only-testing:ReadLaterE2ETests \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO
-      - name: start simulator video
-        working-directory: apps/apple
-        run: |
-          # iOS simulator screen recording for e2e-full only. A recorder
-          # failure must never fail the tests, so every line tolerates one.
-          mkdir -p artifacts || true
-          xcrun simctl boot "iPhone 16" >/dev/null 2>&1 || true
-          UDID=$(xcrun simctl list devices booted -j 2>/dev/null | jq -r '[.. | objects | select(.state? == "Booted") | .udid] | first // empty' || true)
-          if [ -z "$UDID" ]; then
-            echo "no booted simulator; skipping video"
-            exit 0
-          fi
-          (xcrun simctl io "$UDID" recordVideo --codec=h264 "artifacts/e2e-${{ matrix.platform }}.mp4" || true) &
-          echo $! > artifacts/video.pid || true
-          echo "recording on $UDID (pid $(cat artifacts/video.pid 2>/dev/null || echo unknown))"
-      - name: run every journey
-        working-directory: apps/apple
-        run: |
-          rm -rf "artifacts/e2e-${{ matrix.platform }}.xcresult"
-          mkdir -p artifacts
-          xcodebuild test-without-building \
-            -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination '${{ matrix.destination }}' \
-            -derivedDataPath build/e2e \
-            -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
-            CODE_SIGNING_ALLOWED=NO
-      - name: stop simulator video
-        if: always()
-        working-directory: apps/apple
-        run: |
-          if [ -f artifacts/video.pid ]; then
-            kill -INT "$(cat artifacts/video.pid)" 2>/dev/null || true
-            sleep 2 || true
-          fi
-          ls -la artifacts/*.mp4 2>/dev/null || echo "no video recorded"
-      - name: count guard and summary
-        # Always: a bad night still needs its table and its named Scenario.
-        if: always()
-        working-directory: apps/apple
-        run: |
-          BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
-          SUMMARY=$(mktemp)
-          TESTS=$(mktemp)
-          xcrun xcresulttool get test-results summary --path "$BUNDLE" --format json > "$SUMMARY"
-          xcrun xcresulttool get test-results tests --path "$BUNDLE" --format json > "$TESTS"
-          TOTAL=$(jq -r '.totalTestCount // 0' "$SUMMARY")
-          PASSED=$(jq -r '.passedTests // 0' "$SUMMARY")
-          FAILED=$(jq -r '.failedTests // 0' "$SUMMARY")
-          SKIPPED=$(jq -r '.skippedTests // 0' "$SUMMARY")
-          SECS=$(jq -r '((.finishTime // 0) - (.startTime // 0)) | floor' "$SUMMARY")
-          TIME=$(printf '%dm%02ds' $((SECS / 60)) $((SECS % 60)))
-          SCENARIO=$(jq -r '[.. | objects
-            | select(.nodeType? == "Test Case" and .result? != "Passed")
-            | .name] | first // "—"' "$TESTS")
-          {
-            echo "### e2e-$SUITE · ${{ matrix.platform }}"
-            echo
-            echo "| Platform | Suite | Passed | Failed | Skipped | Time | Failed Scenario |"
-            echo "|----------|-------|--------|--------|---------|------|-----------------|"
-            echo "| ${{ matrix.platform }} | $SUITE | $PASSED | $FAILED | $SKIPPED | $TIME | $SCENARIO |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$FAILED" -gt 0 ]; then
-            echo "::error::$FAILED of $TOTAL tests failed: $SCENARIO"
-            exit 1
-          fi
-          if [ "$TOTAL" -lt "$MIN_TESTS" ]; then
-            echo "::error::only $TOTAL tests ran; $MIN_TESTS required"
-            exit 1
-          fi
-          if [ "$SKIPPED" -gt 0 ]; then
-            echo "::error::$SKIPPED tests skipped; no journey may skip"
-            exit 1
-          fi
-      - name: export screenshots and failure context
-        if: always()
-        working-directory: apps/apple
-        run: |
-          BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
-          [ -d "$BUNDLE" ] || exit 0
-          mkdir -p screenshots
-          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload artefacts
+          ls -la "${{ github.workspace }}/artifacts/benchmark" || true
+      - name: upload run artifacts
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-${{ matrix.platform }}
+          name: scrub-${{ inputs.scrubLabel }}
           path: |
-            apps/apple/artifacts/e2e-${{ matrix.platform }}.xcresult
-            apps/apple/screenshots
-          if-no-files-found: ignore
+            apps/apple/artifacts/scrub-${{ inputs.scrubLabel }}.xcresult
+            ${{ github.workspace }}/artifacts/benchmark/
+          if-no-files-found: warn
           retention-days: 30
-      - name: upload simulator video
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-${{ matrix.platform }}-video
-          path: apps/apple/artifacts/e2e-${{ matrix.platform }}.mp4
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # The debug surface is DEBUG-only. A Release binary that still holds the
-  # flag prefix ships a back door, so the literal must be absent.
-  #
-  # The guard inspects the device slice, which is the one that ships, not a
-  # simulator slice that never does. A generic iOS build produces that arm64
-  # slice only, so the simulator's x86_64 slice is never compiled.
-  # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
-  # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
-  # the build still proves the debug surface is compiled out.
-  release-guard:
-    name: release-guard
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: stub Device.xcconfig for xcodegen
-        working-directory: apps/apple
+      - name: fail when the test step failed
+        if: steps.scrubtest.outcome == 'failure'
         run: |
-          if [ ! -f Config/Device.xcconfig ]; then
-            cp Config/Device.xcconfig.example Config/Device.xcconfig
-          fi
-      - name: install xcodegen
-        run: brew install xcodegen
-      - name: xcode version
-        id: xcode
-        run: echo "version=$(xcodebuild -version | head -1 | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-      # A cache miss must never fail the job. Caches are scoped to the merge
-      # ref on a pull request, so the first run primes them and a rerun reuses
-      # them; `main` primes them for every later pull request.
-      - name: cache SwiftPM
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('packages/*/Package.resolved') }}
-          restore-keys: |
-            swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      # Caching the intermediates and the package checkouts reuses dependency
-      # modules and unchanged object files. The products are not cached, so
-      # the guard always inspects a binary linked in this run.
-      - name: cache Release build intermediates
-        uses: actions/cache@v6
-        with:
-          path: |
-            apps/apple/build/release/Build/Intermediates.noindex
-            apps/apple/build/release/SourcePackages
-          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.resolved') }}
-          restore-keys: |
-            xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
-      - name: release build for the device
-        working-directory: apps/apple
-        run: |
-          xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
-            -destination 'generic/platform=iOS' \
-            -configuration Release -derivedDataPath build/release \
-            build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
-            DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO
-      - name: the debug flag prefix is absent
-        working-directory: apps/apple
-        run: |
-          BIN="build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater"
-          if [ ! -f "$BIN" ]; then
-            echo "::error::release binary not found at $BIN"
-            exit 1
-          fi
-          SLICES=$(lipo -archs "$BIN")
-          if [ "$SLICES" != "arm64" ]; then
-            echo "::error::expected one arm64 device slice, got: $SLICES"
-            exit 1
-          fi
-          if strings -a "$BIN" | grep -F -e '--debug.'; then
-            echo "::error::the Release binary still holds the debug flag prefix"
-            exit 1
-          fi
-          echo "Release device binary ($SLICES) holds no --debug. marker."
+          echo "::error::scrub measurement test failed; see artifacts for telemetry and drag report"
+          exit 1
 

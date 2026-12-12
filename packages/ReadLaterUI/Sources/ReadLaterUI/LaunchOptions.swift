@@ -87,6 +87,8 @@ public struct LaunchOptions: Equatable, Sendable {
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
     public private(set) var benchmarkExit: BenchmarkExit?
+    /// #184: enables per-view body counters in this package. Default off.
+    public private(set) var bodyCountersEnabled = false
     /// True when at least one `--debug.` flag was present.
     public private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
@@ -215,6 +217,17 @@ public struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["bodyCounters"] {
+            switch raw {
+            case "1", "true", "on":
+                bodyCountersEnabled = true
+            case "0", "false", "off":
+                bodyCountersEnabled = false
+            default:
+                warnings.append("ignored bodyCounters=\(raw): expected 1, true or on")
+            }
+        }
+
         for key in values.keys where !Self.knownKeys.contains(key) {
             warnings.append("ignored unknown flag \(Self.flagPrefix)\(key)")
         }
@@ -236,7 +249,7 @@ public struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "interactions", "telemetryDir", "benchmarkExit",
+        "interactions", "telemetryDir", "benchmarkExit", "bodyCounters",
     ]
 
     private static func pace(from raw: String?) -> Int? {

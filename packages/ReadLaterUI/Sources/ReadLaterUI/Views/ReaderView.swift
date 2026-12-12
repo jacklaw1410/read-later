@@ -112,7 +112,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     }
 
     public var body: some View {
-        ZStack {
+        BodyCounterRegistry.shared.tick("readerView")
+        BodyCounterRegistry.shared.tick("readerDocument")
+        BodyCounterRegistry.shared.tick("scrollSurface")
+        return ZStack {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {

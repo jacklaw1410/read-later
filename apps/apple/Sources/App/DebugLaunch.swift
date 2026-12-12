@@ -17,6 +17,7 @@ enum DebugLaunch {
     /// Runs before `StoreBootstrap` opens the store. A reset after that point
     /// would leave the open store pointing at a deleted file.
     static func prepare() {
+        BodyCounterRegistry.shared.enabled = options.bodyCountersEnabled
         guard options.isActive else { return }
         for warning in options.warnings {
             FileHandle.standardError.write(Data("launch: \(warning)\n".utf8))

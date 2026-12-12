@@ -31,7 +31,8 @@ public struct BottomTransport: View, Equatable {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
+        BodyCounterRegistry.shared.tick("transport")
+        return HStack(spacing: 0) {
             IconButton(systemName: "chevron.left", label: "Previous sentence") { onStepUtterance(-1) }
                 .accessibilityIdentifier(AccessibilityID.railPrevSentence)
             IconButton(systemName: playGlyph, label: playLabel, variant: .circle, action: onPlayPause)
