@@ -23,6 +23,16 @@ final class BodyCountersTests: XCTestCase {
         XCTAssertEqual(registry.snapshot(), ["readerScreen": 2, "block.3": 1])
     }
 
+    func testBlockIDTickBuildsKeyOnlyWhenEnabled() {
+        let registry = BodyCounterRegistry()
+        registry.tick(blockID: 3)
+        XCTAssertTrue(registry.snapshot().isEmpty)
+        registry.enabled = true
+        registry.tick(blockID: 3)
+        registry.tick(blockID: 10)
+        XCTAssertEqual(registry.snapshot(), ["block.3": 1, "block.10": 1])
+    }
+
     func testSnapshotFieldsCarrySegmentWordAndSortedCounts() {
         let registry = BodyCounterRegistry()
         registry.enabled = true

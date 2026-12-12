@@ -48,7 +48,7 @@ public struct BlockView: View {
     }
 
     public var body: some View {
-        BodyCounterRegistry.shared.tick("block.\(block.id)")
+        BodyCounterRegistry.shared.tick(blockID: block.id)
         return blockContent
     }
 

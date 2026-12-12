@@ -5,9 +5,12 @@ import Foundation
 /// Inert unless the app target enables them from a launch flag: package
 /// targets cannot see the app target's launch parser, so the app sets
 /// `enabled` once at launch and every `tick` is a single quiet branch when
-/// it is off. No taken action in any view depends on these counts; they
-/// only accumulate numbers that the app-side emitter snapshots into
-/// telemetry (`body.counters` events) for the Rust analysis tool.
+/// it is off: no lock, no dictionary write, and no string allocation,
+/// because per-block keys are built inside the registry after the check
+/// (`tick(blockID:)`). No taken action in any view depends on these
+/// counts; they only accumulate numbers that the app-side emitter
+/// snapshots into telemetry (`body.counters` events) for the Rust
+/// analysis tool.
 ///
 /// Keys are stable view names (`readerScreen`, `readerView`, `rail`,
 /// `clock`, `transport`, `lookupCard`, `scrollSurface`, ...) plus one key
@@ -28,13 +31,21 @@ public final class BodyCounterRegistry: @unchecked Sendable {
     public init() {}
 
     /// Records one body evaluation of the named view. When disabled this
-    /// is one branch and nothing else, so instrumented views pay no
-    /// allocation and no lock in production.
+    /// is one branch and nothing else: no lock and no dictionary write.
+    /// Call sites pass literal keys, so nothing is allocated either.
     public func tick(_ key: String) {
         guard enabled else { return }
         lock.withLock {
             counts[key, default: 0] += 1
         }
+    }
+
+    /// Records one body evaluation of the block view for `blockID`. The
+    /// `block.<id>` key is built here, after the enabled check, so a
+    /// disabled registry never pays for the interpolation.
+    public func tick(blockID: Int) {
+        guard enabled else { return }
+        tick("block.\(blockID)")
     }
 
     /// Cumulative counts since launch (or the last `reset()`), oldest key

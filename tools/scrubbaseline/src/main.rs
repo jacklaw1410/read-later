@@ -46,6 +46,11 @@ const SEGMENTS: &[&str] = &["scrubPreview", "scrubCommit", "voiceTick", "scroll"
 struct Run {
     /// segment -> view -> per-tick deltas, in file order.
     ticks: BTreeMap<String, BTreeMap<String, Vec<i64>>>,
+    /// One entry per drag cycle (scrubBegin snapshot through its
+    /// scrubCommit snapshot, inclusive): summed per-view deltas.
+    /// Cycle totals survive the snapshot-flush race that segment
+    /// attribution does not.
+    cycles: Vec<BTreeMap<String, i64>>,
     snapshots_per_segment: BTreeMap<String, usize>,
     scrub_begins: usize,
     scrub_commits: usize,
@@ -130,6 +135,7 @@ fn over_budget(event: &serde_json::Value, budget_ms: f64) -> usize {
 fn analyze(text: &str, budget_ms: f64) -> Run {
     let mut run = Run::default();
     let mut previous: Option<BTreeMap<String, i64>> = None;
+    let mut cycle: Option<BTreeMap<String, i64>> = None;
     for line in text.lines() {
         let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -154,9 +160,27 @@ fn analyze(text: &str, budget_ms: f64) -> Run {
                 );
                 if let Some(prev) = &previous {
                     let deltas = delta_views(prev, &counts);
-                    let segment_ticks = run.ticks.entry(segment).or_default();
-                    for (view, delta) in deltas {
-                        segment_ticks.entry(view).or_default().push(delta);
+                    let segment_ticks = run.ticks.entry(segment.clone()).or_default();
+                    for (view, delta) in &deltas {
+                        segment_ticks.entry(view.clone()).or_default().push(*delta);
+                    }
+                    match segment.as_str() {
+                        "scrubBegin" => cycle = Some(deltas),
+                        "scrubCommit" => {
+                            if let Some(mut acc) = cycle.take() {
+                                for (view, delta) in &deltas {
+                                    *acc.entry(view.clone()).or_default() += *delta;
+                                }
+                                run.cycles.push(acc);
+                            }
+                        }
+                        _ => {
+                            if let Some(acc) = &mut cycle {
+                                for (view, delta) in &deltas {
+                                    *acc.entry(view.clone()).or_default() += *delta;
+                                }
+                            }
+                        }
                     }
                 }
                 previous = Some(counts);
@@ -206,6 +230,22 @@ impl Side {
                     .unwrap_or(0)
             })
             .sum()
+    }
+
+    fn pooled_cycles(&self, view: &str) -> Vec<i64> {
+        self.runs
+            .iter()
+            .flat_map(|run| {
+                run.cycles
+                    .iter()
+                    .map(|cycle| cycle.get(view).copied().unwrap_or(0))
+                    .collect::<Vec<i64>>()
+            })
+            .collect()
+    }
+
+    fn cycle_count(&self) -> usize {
+        self.runs.iter().map(|run| run.cycles.len()).sum()
     }
 
     fn snapshots(&self, segment: &str) -> usize {
@@ -277,12 +317,17 @@ fn segment_table(main: &Side, base: &Side, segment: &str, views: &[String]) -> S
     for view in views {
         let main_values = main.pooled(segment, view);
         let base_values = base.pooled(segment, view);
+        let cell = |values: &[i64]| -> (String, String) {
+            if values.is_empty() {
+                ("absent".to_string(), "absent".to_string())
+            } else {
+                (fmt_median(median(values)), worst(values).to_string())
+            }
+        };
+        let (main_med, main_worst) = cell(&main_values);
+        let (base_med, base_worst) = cell(&base_values);
         out.push_str(&format!(
-            "| {view} | {} | {} | {} | {} |\n",
-            fmt_median(median(&main_values)),
-            worst(&main_values),
-            fmt_median(median(&base_values)),
-            worst(&base_values)
+            "| {view} | {main_med} | {main_worst} | {base_med} | {base_worst} |\n"
         ));
     }
     out.push('\n');
@@ -301,12 +346,100 @@ fn report(main: &Side, base: &Side, budget_ms: f64) -> String {
         base.runs.len(),
         budget_ms
     ));
+    out.push_str(
+        "Counting: warmup-inclusive — every snapshot after the first in each file, \
+         warmup iterations included; the harness's drop-first frame convention is \
+         not applied. Segment attribution is racy at flush boundaries (bodies that \
+         run after a snapshot's async emit land in the next segment), so \
+         drag-cycle totals below are the robust unit, not single-segment medians. \
+         `readerDocument` duplicates `readerView` deltas (the helper is called \
+         from `ReaderView.body`); `scrollSurface`/`scrollSurfaceUpdate`/`scrollOffset` \
+         are ticked at different sites per side and are not like-for-like. \
+         `absent` means the key never appeared on that side, not zero samples.\n\n",
+    );
     for segment in SEGMENTS {
         if main.snapshots(segment) == 0 && base.snapshots(segment) == 0 {
             continue;
         }
         out.push_str(&segment_table(main, base, segment, &views));
     }
+
+    // Drag-cycle totals: the race-surviving unit (B1).
+    out.push_str("## Drag-cycle totals (scrubBegin→scrubCommit, inclusive sums)\n\n");
+    out.push_str(&format!(
+        "Cycles: main {}, base {} (one per drag). Per-cycle values are sums of \
+         per-tick deltas across the cycle, so begin/commit boundary flush timing \
+         cannot move work between cycles.\n\n",
+        main.cycle_count(),
+        base.cycle_count()
+    ));
+    out.push_str("| View | main median | main worst | base median | base worst |\n");
+    out.push_str("|---|---:|---:|---:|---:|\n");
+    for view in [
+        "readerScreen",
+        "readerView",
+        "blockTotal",
+        "rail",
+        "clock",
+        "transport",
+    ] {
+        let main_values = main.pooled_cycles(view);
+        let base_values = base.pooled_cycles(view);
+        out.push_str(&format!(
+            "| {view} | {} | {} | {} | {} |\n",
+            fmt_median(median(&main_values)),
+            worst(&main_values),
+            fmt_median(median(&base_values)),
+            worst(&base_values)
+        ));
+    }
+    out.push('\n');
+    for (name, side) in [("main", main), ("base", base)] {
+        let cycles = side.pooled_cycles("blockTotal");
+        let at_20 = cycles.iter().filter(|value| **value == 20).count();
+        let at_10 = cycles.iter().filter(|value| **value == 10).count();
+        out.push_str(&format!(
+            "{name} blockTotal per cycle: exactly 20 in {at_20}/{} cycles, \
+             exactly 10 in {at_10}, other values in {}.\n\n",
+            cycles.len(),
+            cycles.len() - at_20 - at_10
+        ));
+    }
+
+    // Per-run blockTotal medians by segment (pooled medians can hide
+    // knife-edge splits; see B1).
+    out.push_str("## Per-run blockTotal medians by segment\n\n");
+    out.push_str("| Run |");
+    for segment in SEGMENTS {
+        out.push_str(&format!(" {segment} |"));
+    }
+    out.push('\n');
+    out.push_str("|---|");
+    for _ in SEGMENTS {
+        out.push_str("---:|");
+    }
+    out.push('\n');
+    for (name, side) in [("main", main), ("base", base)] {
+        for (index, run) in side.runs.iter().enumerate() {
+            out.push_str(&format!("| {name}-{} |", index + 1));
+            for segment in SEGMENTS {
+                let values = run
+                    .ticks
+                    .get(*segment)
+                    .and_then(|views| views.get("blockTotal"))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let cell = if values.is_empty() {
+                    "absent".to_string()
+                } else {
+                    fmt_median(median(values))
+                };
+                out.push_str(&format!(" {cell} |"));
+            }
+            out.push('\n');
+        }
+    }
+    out.push('\n');
 
     let blocks = block_ids(main, base);
     if !blocks.is_empty() {
@@ -316,13 +449,18 @@ fn report(main: &Side, base: &Side, budget_ms: f64) -> String {
         for view in &blocks {
             let main_values = main.pooled("scrubPreview", view);
             let base_values = base.pooled("scrubPreview", view);
+            let cell = |values: &[i64]| -> (String, String) {
+                if values.is_empty() {
+                    ("absent".to_string(), "absent".to_string())
+                } else {
+                    (fmt_median(median(values)), worst(values).to_string())
+                }
+            };
+            let (main_med, main_worst) = cell(&main_values);
+            let (base_med, base_worst) = cell(&base_values);
             out.push_str(&format!(
-                "| {} | {} | {} | {} | {} |\n",
+                "| {} | {main_med} | {main_worst} | {base_med} | {base_worst} |\n",
                 view.trim_start_matches("block."),
-                fmt_median(median(&main_values)),
-                worst(&main_values),
-                fmt_median(median(&base_values)),
-                worst(&base_values)
             ));
         }
         out.push('\n');
@@ -410,59 +548,113 @@ fn report(main: &Side, base: &Side, budget_ms: f64) -> String {
     out
 }
 
-fn load_side(paths: &[String], budget_ms: f64) -> Side {
+const USAGE: &str =
+    "usage: scrubbaseline --main <telemetry.jsonl>... --base <telemetry.jsonl>... [--budget-ms N] \
+     (each of --main/--base consumes every following path up to the next flag)";
+
+#[derive(Default, Debug, PartialEq)]
+struct Cli {
+    main_paths: Vec<String>,
+    base_paths: Vec<String>,
+    budget_ms: f64,
+    help: bool,
+}
+
+/// Parses argv (without program name). `--main`/`--base` consume every
+/// following non-flag argument; a bare path elsewhere, an unknown flag,
+/// or a missing value is an error, never a silent drop.
+fn parse_args(args: &[String]) -> Result<Cli, String> {
+    let mut cli = Cli {
+        budget_ms: DEFAULT_BUDGET_MS,
+        ..Cli::default()
+    };
+    let mut iter = args.iter().peekable();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--main" | "--base" => {
+                let target = if arg == "--main" {
+                    &mut cli.main_paths
+                } else {
+                    &mut cli.base_paths
+                };
+                let flag = arg.clone();
+                while let Some(next) = iter.peek() {
+                    if next.starts_with("--") {
+                        break;
+                    }
+                    target.push(iter.next().unwrap().clone());
+                }
+                if target.is_empty() {
+                    return Err(format!("{flag} needs at least one path"));
+                }
+            }
+            "--budget-ms" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--budget-ms needs a value".to_string())?;
+                cli.budget_ms = value
+                    .parse()
+                    .map_err(|_| format!("--budget-ms value {value} is not a number"))?;
+            }
+            "-h" | "--help" => cli.help = true,
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(cli)
+}
+
+fn load_side(paths: &[String], budget_ms: f64) -> Result<Side, String> {
     let mut side = Side::default();
     for path in paths {
-        let text = fs::read_to_string(path).unwrap_or_else(|error| {
-            eprintln!("scrubbaseline: cannot read {path}: {error}");
-            String::new()
-        });
+        let text = fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {path}: {error}"))?;
         side.runs.push(analyze(&text, budget_ms));
     }
-    side
+    Ok(side)
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let mut main_paths: Vec<String> = Vec::new();
-    let mut base_paths: Vec<String> = Vec::new();
-    let mut budget_ms = DEFAULT_BUDGET_MS;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        match arg.as_str() {
-            "--main" => {
-                if let Some(path) = iter.next() {
-                    main_paths.push(path.clone());
-                }
-            }
-            "--base" => {
-                if let Some(path) = iter.next() {
-                    base_paths.push(path.clone());
-                }
-            }
-            "--budget-ms" => {
-                if let Some(value) = iter.next() {
-                    budget_ms = value.parse().unwrap_or(DEFAULT_BUDGET_MS);
-                }
-            }
-            "-h" | "--help" => {
-                println!("usage: scrubbaseline --main <telemetry.jsonl>... --base <telemetry.jsonl>... [--budget-ms N]");
-                return ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("scrubbaseline: ignoring unknown argument {other}");
-            }
+    let cli = match parse_args(&args) {
+        Ok(cli) => cli,
+        Err(error) => {
+            eprintln!("scrubbaseline: {error}");
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
         }
+    };
+    if cli.help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
     }
+    let Cli {
+        main_paths,
+        base_paths,
+        budget_ms,
+        ..
+    } = cli;
     if main_paths.is_empty() || base_paths.is_empty() {
-        eprintln!("usage: scrubbaseline --main <telemetry.jsonl>... --base <telemetry.jsonl>... [--budget-ms N]");
+        eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     }
-    let main = load_side(&main_paths, budget_ms);
-    let base = load_side(&base_paths, budget_ms);
+    let main = match load_side(&main_paths, budget_ms) {
+        Ok(side) => side,
+        Err(error) => {
+            eprintln!("scrubbaseline: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let base = match load_side(&base_paths, budget_ms) {
+        Ok(side) => side,
+        Err(error) => {
+            eprintln!("scrubbaseline: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     print!("{}", report(&main, &base, budget_ms));
     ExitCode::SUCCESS
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -539,5 +731,49 @@ mod tests {
         assert!(rendered.contains("readerScreen"));
         assert!(rendered.contains("Segment `voiceTick`"));
         assert!(rendered.contains("| main | 1 |"));
+    }
+
+    #[test]
+    fn parse_args_consumes_all_following_paths_per_flag() {
+        let args: Vec<String> = [
+            "--main", "m1.jsonl", "m2.jsonl", "m3.jsonl", "--base", "b1.jsonl", "b2.jsonl",
+        ]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+        let cli = parse_args(&args).expect("multi-path parse");
+        assert_eq!(cli.main_paths, vec!["m1.jsonl", "m2.jsonl", "m3.jsonl"]);
+        assert_eq!(cli.base_paths, vec!["b1.jsonl", "b2.jsonl"]);
+    }
+
+    #[test]
+    fn parse_args_rejects_unknown_and_bare_arguments() {
+        assert!(parse_args(&["--main".into(), "m.jsonl".into(), "--bogus".into()]).is_err());
+        assert!(parse_args(&["m.jsonl".into()]).is_err());
+        assert!(parse_args(&["--main".into()]).is_err());
+        assert!(parse_args(&["--budget-ms".into()]).is_err());
+        assert!(parse_args(&["--budget-ms".into(), "soon".into()]).is_err());
+    }
+
+    #[test]
+    fn drag_cycle_sums_begin_preview_commit() {
+        let text = [
+            snapshot("voiceTick", "block.1=0"),
+            snapshot("scrubBegin", "block.1=10"),
+            snapshot("scrubPreview", "block.1=10"),
+            snapshot("scrubCommit", "block.1=20"),
+            snapshot("scrubBegin", "block.1=21"),
+            snapshot("scrubCommit", "block.1=22"),
+        ]
+        .join("\n");
+        let run = analyze(&text, DEFAULT_BUDGET_MS);
+        assert_eq!(run.cycles.len(), 2);
+        assert_eq!(run.cycles[0]["blockTotal"], 20);
+        assert_eq!(run.cycles[1]["blockTotal"], 2);
+    }
+
+    #[test]
+    fn unreadable_input_is_an_error_not_an_empty_run() {
+        assert!(load_side(&["/nonexistent/scrubbaseline-run.jsonl".to_string()], DEFAULT_BUDGET_MS).is_err());
     }
 }
