@@ -4,11 +4,11 @@
   "configuration": "developer",
   "harness": {
     "schema": "interaction-performance-harness/1",
-    "statistic": "median-of-means",
+    "statistic": "median",
     "iterations": {
       "default": 10
     },
-    "warmup": "untimed-calibration-and-rounds-before-manualStart"
+    "warmup": "untimed-calibration-and-2-warmup-rounds-before-manualStart"
   },
   "rows": [
     {

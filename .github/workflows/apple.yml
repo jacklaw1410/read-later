@@ -65,6 +65,10 @@ on:
         required: false
         default: "platform=macOS,arch=arm64"
         type: string
+      record_only:
+        description: "Record a main benchmark run without running the gate jobs (main only)"
+        type: boolean
+        default: false
 
 # One concurrency group for the merged apple + benchmark workflow, keyed
 # by the head SHA a run measures. A newer push supersedes the older run.
@@ -78,7 +82,7 @@ permissions:
 
 env:
   # Native benchmark gate settings, merged from the former benchmark.yml.
-  # The `record` job is the only job that can write the baseline prefix;
+  # The `record` job is the only job that can write the R2 record prefix;
   # it reads its R2 credentials from its own environment, never here.
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
@@ -86,7 +90,7 @@ env:
   # records live under their own prefix keyed to the image and build.
   # The gate downloads the recent main records under this prefix and the
   # Rust `baseline` command owns the regime-filtered window comparison;
-  # no XCTest baseline is rendered, embedded, or loaded (#127).
+  # no XCTest baseline is rendered, embedded, or loaded.
   PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
@@ -231,7 +235,7 @@ jobs:
   # `unit` runs the invariant tests in every package already.
 
   # One Developer (Release-optimized, DEVELOPER) build per platform, built
-  # once and handed to the test jobs as a run-scoped artifact (#162). The
+  # once and handed to the test jobs as a run-scoped artifact. The
   # artifact carries the products folder only: the app, the UI-test bundle
   # inside it (macOS) or beside it (iOS simulator), and the .xctestrun that
   # points at them. Consumers extract it back into the same derivedData
@@ -503,7 +507,7 @@ jobs:
   # Core holds the three journeys that prove the product loop. It runs on a pull
   # request and on a push to main. A failure is a failure: no retries.
   # The app under test is the Developer artifact from build-developer-macos;
-  # this job never builds it (#162).
+  # this job never builds it.
   e2e-core:
     name: e2e-core (${{ matrix.platform }})
     if: >-
@@ -674,9 +678,10 @@ jobs:
       SUITE: full
       MIN_TESTS: "3"
       # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
-      # cannot run on a stock simulator, plus the iOS 27 paste journey
-      # quarantined pending #133. The device latency legs moved to the
-      # interaction harness (#160), so they no longer skip here.
+      # cannot run on a stock simulator, plus the iOS 27 paste journey,
+      # currently quarantined on stock simulators. The device latency
+      # legs live in the interaction harness as manual device-destination
+      # runs, so they no longer skip here.
       MIN_PASSED: "30"
       EXPECTED_SKIPS: "4"
     steps:
@@ -844,10 +849,16 @@ jobs:
   # the build still proves the debug surface is compiled out.
   # Native benchmark gate, merged from the former benchmark.yml. The gate
   # jobs are report-only on pull requests; `record` publishes baselines on
-  # main only, from its benchmark-write environment.
+  # main only, from its benchmark-write environment. A workflow_dispatch
+  # with `record_only` set skips the gate; the record job's own main-only
+  # condition still decides whether anything is recorded.
   gate:
     name: gate (${{ matrix.suite }})
-    if: github.event.inputs.scrubLabel == '' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    if: >-
+      github.event.inputs.scrubLabel == '' &&
+      (github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch') &&
+      inputs.record_only != true
     runs-on: xcode-27
     # 60: a variance verdict re-measures once, and the interaction
     # suite's nine methods take ~20 min per run.
@@ -874,8 +885,11 @@ jobs:
           # Interaction runs on Developer (the Release-optimized build
           # carrying the `--debug.` surface), with fewer iterations in
           # the gate because a variance retry measures twice; the main
-          # record job keeps the harness default. Stage and launch
-          # ignore the iteration env var.
+          # record job keeps the harness default (the manifest's declared
+          # count). Stage and launch ignore the iteration env var. The
+          # manifest iterations map declares arm counts for the record
+          # protocol; this gate-only override is a workflow probe deviation
+          # documented in docs/benchmark.md, not a regime input.
           - suite: interaction
             scheme: ReadLater-InteractionPerformance
             manifest: benchmarks/native/interaction-rows.json
@@ -890,7 +904,7 @@ jobs:
       RESULT: ${{ matrix.result }}
       CONFIGURATION: ${{ matrix.configuration }}
       TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
-      # Frame-counter/telemetry outputs (#174, interaction suite only in
+      # Frame-counter/telemetry outputs (interaction suite only in
       # effect): the harness test copies them here before its telemetry
       # directory is deleted; the runner-facts step recovers them from
       # result-bundle attachments when the env copies never arrive.
@@ -931,7 +945,7 @@ jobs:
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
           test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
           ls build/benchmark/Build/Products/*.xctestrun
-      # Window download (#127): newest history keys first. The Rust
+      # Window download: newest history keys first. The Rust
       # `baseline` command regime-filters these records and keeps the
       # newest 20 matching runs; downloading 40 leaves room for
       # other-regime and legacy entries at the head of the history.
@@ -1036,8 +1050,8 @@ jobs:
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
             # Split build/test: Xcode 27.2 emits no build timing summary
-            # for the `test` action, so build first (the baseline render
-            # above embeds at build time), then test the built products.
+            # for the `test` action, so build first for timing, then test
+            # the built products.
             # Build timing lands in the step summary; test time stays in
             # the result-bundle report, separately attributable.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
@@ -1083,16 +1097,16 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           fi
-      # Record the pinned-runner facts the #126 frame-gate resolution rests
-      # on, beside the tap/scrub frame counters the harness published
-      # before its telemetry directory was deleted (#174). Everything here
-      # is diagnostic: warn-only, never a gate, never a failed run.
+      # Record the pinned-runner facts beside the tap/scrub frame
+      # counters the harness published before its telemetry directory
+      # was deleted. Everything here is diagnostic: warn-only, never a
+      # gate, never a failed run.
       - name: record runner OS for the frame-gate resolution
         if: always() && matrix.suite == 'interaction'
         run: |
           set -uo pipefail
           mkdir -p artifacts/benchmark
-          # Recovery is manifest-guided (round-1 B1): the harness attaches
+          # Recovery is manifest-guided: the harness attaches
           # frame-counters/interaction-telemetry snapshots after every
           # method. Pick by suggestedHumanReadableName prefix in
           # attachments/manifest.json, latest timestamp wins; never
@@ -1130,7 +1144,7 @@ jobs:
           {
             toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
             [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame counters (#174, #126 resolution)"
+            echo "### Frame counters (diagnostics)"
             echo
             echo "- Runner label: \`xcode-27\`"
             echo "- Runner image: \`${ImageVersion:-unknown}\`"
@@ -1198,7 +1212,7 @@ jobs:
             exit 0
           fi
           # The Rust command owns the regime-filtered window, the
-          # threshold, and the verdict (#127). An empty records list is a
+          # threshold, and the verdict. An empty records list is a
           # zero-run window and classifies inconclusive.
           tools/benchmark/target/debug/benchmark baseline \
             --records "${{ steps.window.outputs.records }}" \
@@ -1369,7 +1383,7 @@ jobs:
             gate_outcome="${{ steps.retry-gate.outcome }}"
             classification=artifacts/benchmark/classification-2.json
           fi
-          # Hard failures (#127): no measurement, a missing or malformed
+          # Hard failures: no measurement, a missing or malformed
           # classification, a structural finding, or a real measured-suite
           # failure. A comparison verdict (regression, variance after its
           # retry, or inconclusive) is a warning and the job stays green.
@@ -1449,7 +1463,7 @@ jobs:
     # interaction leg consumes its artifact here too.
     needs: build-developer-macos
     environment:
-      # The only place that can write the XCTest baseline prefix.
+      # The only place that can write the R2 record prefix.
       name: benchmark-write
     strategy:
       fail-fast: false
@@ -1922,7 +1936,7 @@ jobs:
               [ -n "$token" ] || continue
               # No grep -q: -q exits on the first match and SIGPIPEs the
               # strings producer, which pipefail turns into a misleading
-              # failure (#166 lesson). Plain grep drains the pipe.
+              # failure. Plain grep drains the pipe.
               if strings -a "$bin" | grep -F -e "$token" >/dev/null; then
                 echo "::error::$label Release binary contains forbidden developer token: $token"
                 return 1
@@ -2002,7 +2016,7 @@ jobs:
           # handles also fails. Key extraction validates the character set
           # ([A-Za-z0-9_-]) instead of silently dropping odd keys.
           #
-          # Claims per key, honestly narrowed (round-1 review B2). Asserted
+          # Claims per key, honestly narrowed. Asserted
           # inert by runtime observation in this step:
           #   reset, preset (reset facet only), seedPasteboard,
           #   seedTextB64, article, telemetryDir, storeDir, snapshot,
@@ -2017,7 +2031,11 @@ jobs:
           #   them), bodyCounters (counters move only under Reader wash
           #   events a launch never fires), and the preset facets other
           #   than reset.
-          # Owner waiver for the token-only set is tracked on #161.
+          # Waiver (owner-accepted): for the token-only set above,
+          # inertness rests on token absence in both Release binaries
+          # rather than observed runtime effect, because a 3-second
+          # no-playback macOS launch cannot exercise playback, UI-pin,
+          # or iOS-only effects.
           APP="$PWD/build/release/Build/Products/Release/ReadLater.app"
           INERT_TMP="$RUNNER_TEMP/release-guard-inert"
           rm -rf "$INERT_TMP"
