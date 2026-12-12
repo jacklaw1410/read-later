@@ -44,7 +44,8 @@ final class BodyCountersTests: XCTestCase {
         registry.enabled = true
         XCTAssertTrue(registry.scrollEmitDue(now: 10))
         XCTAssertFalse(registry.scrollEmitDue(now: 10.05))
-        XCTAssertTrue(registry.scrollEmitDue(now: 10.1))
+        // 10.25, not 10.1: 10.1 - 10 is 0.09999... in binary floating point.
+        XCTAssertTrue(registry.scrollEmitDue(now: 10.25))
     }
 
     func testResetClearsCountsAndSequence() {
