@@ -329,6 +329,98 @@ A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
 
+## Enforcement prep (#129)
+
+The gate is report-only by default. This section is the switch, the flip,
+and the rollback. It changes nothing until someone flips it: the final flip
+remains gated on #155 seeding completion and an owner action (below).
+
+### The switch
+
+The `gate` job's `ENFORCE_GATE` env is the switch. It renders `true` when
+either source is on, and `false` otherwise:
+
+- the `enforce_gate` input on a `workflow_dispatch` run, or
+- the repository variable `BENCHMARK_GATE_ENFORCE` set to `true`
+  (Settings → Secrets and variables → Actions → Variables). This is the
+  source that reaches pull-request runs, which have no dispatch inputs.
+
+Default (both unset or false) is today's behavior, unchanged: a
+`regression`, a `variance` after its retry, or an `inconclusive` verdict is
+a warning annotation and a green job. Hard failures are the same in both
+modes — no measurement, a missing or malformed classification, an
+unexpected classification kind, a structural finding, or a failed measured
+suite.
+
+When the switch is on, a `regression` or a `variance` after its retry fails
+the gate job hard. An `inconclusive` verdict stays a warning even then: a
+window under 10 regime-matching runs carries no statistical basis to block
+on, and blocking would deadlock recovery after a regime change. The flip
+therefore requires a seeded window first (below).
+
+Note the OR semantics: a dispatch with `enforce_gate` false is still
+enforced while the variable is `true`. Rolling back means turning the
+variable off; the dispatch input alone cannot override it.
+
+### How to flip (final step, owner/admin — not done by the prep change)
+
+1. Confirm #155 seeding is complete and collect the two-clean-runs
+   evidence (below).
+2. Decide the native acceptance path (see "Acceptance gap" below) or
+   explicitly accept the rollback-only escape.
+3. Set the repository variable `BENCHMARK_GATE_ENFORCE` to `true`. No code
+   change or merge is needed; the next pull-request gate run is enforced.
+4. Add the gate jobs as required status checks in branch protection (or a
+   ruleset) for `main`, with these exact job names from `apple.yml`:
+   - `gate (stage)`
+   - `gate (launch)`
+   - `gate (interaction)`
+
+   The gate jobs run only when the workflow triggers (path-filtered), so
+   decide path-filter handling at flip time: a required check that a
+   given pull request never triggers can wait indefinitely.
+
+Removing the report-only warnings from the workflow is a later cleanup
+once enforcement has soaked; it is not part of the flip itself.
+
+### How to roll back
+
+Set `BENCHMARK_GATE_ENFORCE` to `false` or delete the variable. The next
+gate run is report-only again; runs and jobs already in progress are
+unaffected. No revert or merge is needed. (If a future cleanup removes the
+switch, rollback becomes reverting that commit instead.)
+
+Rollback proof (prep): on the throwaway deliberate-regression branch, the
+same head SHA dispatched with `enforce_gate` true ran red in `gate (stage)`
+and dispatched with `enforce_gate` false ran green — report-only resumed
+with no code change. Run links are recorded in the #129 pull request.
+
+### Two clean main runs: what the evidence looks like
+
+Not yet claimed. Blocked on #155 seeding completion. The evidence is two
+consecutive `main` runs (push or `record_only` dispatch), after the regime
+stabilizes, where for every suite (`stage`, `launch`, `interaction`):
+
+- the `record (<suite>)` job succeeds and publishes
+  `records/main/<sha>-<run_id>.json`;
+- `history.json` gains an entry with that record's key and the current
+  `regime_version`; and
+- a gate classification against that window reports a `window_count` of at
+  least 10 regime-matching runs for the suite.
+
+Quote the two run URLs and the six history entries (key, `recorded_at`,
+`regime_version`) in the flip pull request.
+
+### Acceptance gap (must be resolved or waived at flip time)
+
+The #128 acceptance mechanism does not unblock the native gate today.
+`.github/workflows/benchmark-accept.yml` writes
+`benchmarks/v1/records/accepted/<sha>.json` after re-judging a
+`benchmark-telemetry.yml` run with the legacy `telemetrybench` judge; the
+native gate jobs in `apple.yml` never read any `records/accepted/*`
+record. Under enforcement, an accepted SHA therefore still blocks until
+the switch is turned off. Native acceptance wiring is tracked as #187.
+
 ## Main
 
 The record job runs the same suite without a baseline fetch:
