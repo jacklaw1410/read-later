@@ -712,7 +712,7 @@ mod tests {
         assert!(text.contains("Moved fixture(s): `027-hn`"), "{text}");
         assert!(!text.contains("095-sciencedaily` (+"), "{text}");
         // Per-row: mean, median, n, baseline, delta, threshold, status.
-        assert!(text.contains("| total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
+        assert!(text.contains("| journey total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
         assert!(text.contains("| extract / 027-hn | reference | 50.000 ms | 50.000 ms | 2 | — | — | — | reference |"), "{text}");
     }
 
