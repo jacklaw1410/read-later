@@ -839,8 +839,11 @@ jobs:
           # Interaction runs on Developer (the Release-optimized build
           # carrying the `--debug.` surface), with fewer iterations in
           # the gate because a variance retry measures twice; the main
-          # record job keeps the harness default. Stage and launch
-          # ignore the iteration env var.
+          # record job keeps the harness default (the manifest's declared
+          # count). Stage and launch ignore the iteration env var. The
+          # manifest iterations map declares arm counts for the record
+          # protocol; this gate-only override is a workflow probe deviation
+          # documented in docs/benchmark.md, not a regime input.
           - suite: interaction
             scheme: ReadLater-InteractionPerformance
             manifest: benchmarks/native/interaction-rows.json

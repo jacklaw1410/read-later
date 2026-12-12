@@ -9,9 +9,10 @@ import XCTest
 
 /// Release stage gate over the committed corpus.
 ///
-/// One aggregate test per gated arm is rendered into the XCTest baseline. The
-/// per-article tests and the reference-only arms are exported for the report
-/// but are not rendered, so they never fail the native gate.
+/// One aggregate test per gated arm carries the gated rows; the Rust
+/// `benchmark baseline` command classifies them against the main-record
+/// window. The per-article tests and the reference-only arms are exported
+/// for the report but never gated.
 /// Shared setup and measurement for the generated matrix in
 /// `StagePerformanceTests.generated.swift`.
 class StagePerformanceHarness: XCTestCase {
