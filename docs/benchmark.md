@@ -233,9 +233,10 @@ relies on their separate handling:
 - *Configuration* (`release` for stage and launch, `developer` for
   interaction) is fixed per suite by the manifest, not hashed. The
   `baseline` command hard-errors when a window record's configuration
-  differs from the current record's, and the workflow download step only
-  fetches records whose configuration matches the manifest — so a
-  configuration change fails loudly instead of pooling silently. Adding
+  differs from the current record's, and the workflow download step
+  rejects any downloaded record whose configuration differs from the
+  manifest — so a configuration change fails loudly instead of pooling
+  silently. Adding
   configuration to the hash would reset every regime; it is not needed
   while both guards stand.
 - *Interaction gate iterations.* The manifest iterations map declares arm

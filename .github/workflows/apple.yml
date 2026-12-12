@@ -46,7 +46,7 @@ permissions:
 
 env:
   # Native benchmark gate settings, merged from the former benchmark.yml.
-  # The `record` job is the only job that can write the baseline prefix;
+  # The `record` job is the only job that can write the R2 record prefix;
   # it reads its R2 credentials from its own environment, never here.
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
@@ -1004,8 +1004,8 @@ jobs:
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
             # Split build/test: Xcode 27.2 emits no build timing summary
-            # for the `test` action, so build first (the baseline render
-            # above embeds at build time), then test the built products.
+            # for the `test` action, so build first for timing, then test
+            # the built products.
             # Build timing lands in the step summary; test time stays in
             # the result-bundle report, separately attributable.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
@@ -1417,7 +1417,7 @@ jobs:
     # interaction leg consumes its artifact here too.
     needs: build-developer-macos
     environment:
-      # The only place that can write the XCTest baseline prefix.
+      # The only place that can write the R2 record prefix.
       name: benchmark-write
     strategy:
       fail-fast: false
