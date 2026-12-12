@@ -187,6 +187,7 @@ class StagePerformanceHarness: XCTestCase {
         var failures: [String] = []
 
         let extractState = signposter.beginInterval("extract", id: signposter.makeSignpostID())
+        Thread.sleep(forTimeInterval: 0.15) // THROWAWAY #129 regression proof: never land
         let extracted = try? SwiftSoupExtractor().extract(
             html: fixture.html,
             source: fixture.page.url.absoluteString,
@@ -333,6 +334,7 @@ class StagePerformanceHarness: XCTestCase {
     private static func work(_ arm: Arm, fixture: Fixture) -> Int {
         switch arm {
         case .extract:
+            Thread.sleep(forTimeInterval: 0.15) // THROWAWAY #129 regression proof: never land
             return (try? SwiftSoupExtractor().extract(
                 html: fixture.html,
                 source: fixture.page.url.absoluteString,
