@@ -44,7 +44,6 @@ const SEGMENTS: &[&str] = &["scrubPreview", "scrubCommit", "voiceTick", "scroll"
 
 #[derive(Default, Debug)]
 struct Run {
-    label: String,
     /// segment -> view -> per-tick deltas, in file order.
     ticks: BTreeMap<String, BTreeMap<String, Vec<i64>>>,
     snapshots_per_segment: BTreeMap<String, usize>,
@@ -128,11 +127,8 @@ fn over_budget(event: &serde_json::Value, budget_ms: f64) -> usize {
         .map_or(0, |_| 1)
 }
 
-fn analyze(label: &str, text: &str, budget_ms: f64) -> Run {
-    let mut run = Run {
-        label: label.to_string(),
-        ..Run::default()
-    };
+fn analyze(text: &str, budget_ms: f64) -> Run {
+    let mut run = Run::default();
     let mut previous: Option<BTreeMap<String, i64>> = None;
     for line in text.lines() {
         let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -414,14 +410,14 @@ fn report(main: &Side, base: &Side, budget_ms: f64) -> String {
     out
 }
 
-fn load_side(label: &str, paths: &[String], budget_ms: f64) -> Side {
+fn load_side(paths: &[String], budget_ms: f64) -> Side {
     let mut side = Side::default();
-    for (index, path) in paths.iter().enumerate() {
+    for path in paths {
         let text = fs::read_to_string(path).unwrap_or_else(|error| {
             eprintln!("scrubbaseline: cannot read {path}: {error}");
             String::new()
         });
-        side.runs.push(analyze(&format!("{label}-{}", index + 1), &text, budget_ms));
+        side.runs.push(analyze(&text, budget_ms));
     }
     side
 }
@@ -462,10 +458,8 @@ fn main() -> ExitCode {
         eprintln!("usage: scrubbaseline --main <telemetry.jsonl>... --base <telemetry.jsonl>... [--budget-ms N]");
         return ExitCode::FAILURE;
     }
-    let main_label = "main";
-    let base_label = "base";
-    let main = load_side(main_label, &main_paths, budget_ms);
-    let base = load_side(base_label, &base_paths, budget_ms);
+    let main = load_side(&main_paths, budget_ms);
+    let base = load_side(&base_paths, budget_ms);
     print!("{}", report(&main, &base, budget_ms));
     ExitCode::SUCCESS
 }
@@ -494,7 +488,7 @@ mod tests {
             snapshot("voiceTick", "readerScreen=2,block.1=3,block.2=4,rail=1"),
         ]
         .join("\n");
-        let run = analyze("r", &text, DEFAULT_BUDGET_MS);
+        let run = analyze(&text, DEFAULT_BUDGET_MS);
         assert_eq!(run.ticks["scrubPreview"]["readerScreen"], vec![1]);
         assert_eq!(run.ticks["scrubPreview"]["blockTotal"], vec![5]);
         assert_eq!(run.ticks["scrubPreview"]["blockMax"], vec![4]);
@@ -522,7 +516,7 @@ mod tests {
             event("scrub.commit", &[("word", "1")]),
         ]
         .join("\n");
-        let run = analyze("r", &text, DEFAULT_BUDGET_MS);
+        let run = analyze(&text, DEFAULT_BUDGET_MS);
         assert_eq!(run.hitches_per_window["frame.scrub_window"], 3);
         assert_eq!(run.windows_per_type["frame.scrub_window"], 3);
         assert_eq!(run.scrub_commits, 1);
@@ -531,7 +525,7 @@ mod tests {
     #[test]
     fn report_renders_both_sides() {
         let main = Side {
-            runs: vec![analyze("main-1", &snapshot("voiceTick", "readerScreen=1,block.1=1"), DEFAULT_BUDGET_MS)],
+            runs: vec![analyze(&snapshot("voiceTick", "readerScreen=1,block.1=1"), DEFAULT_BUDGET_MS)],
         };
         let text = [
             snapshot("voiceTick", "readerScreen=1,block.1=1"),
@@ -539,7 +533,7 @@ mod tests {
         ]
         .join("\n");
         let base = Side {
-            runs: vec![analyze("base-1", &text, DEFAULT_BUDGET_MS)],
+            runs: vec![analyze(&text, DEFAULT_BUDGET_MS)],
         };
         let rendered = report(&main, &base, DEFAULT_BUDGET_MS);
         assert!(rendered.contains("readerScreen"));
