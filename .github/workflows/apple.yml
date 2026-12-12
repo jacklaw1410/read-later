@@ -845,6 +845,15 @@ jobs:
       RESULT: ${{ matrix.result }}
       CONFIGURATION: ${{ matrix.configuration }}
       TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
+      # Frame-counter/telemetry outputs (#174, interaction suite only in
+      # effect): the harness test copies them here before its telemetry
+      # directory is deleted; the runner-facts step recovers them from
+      # result-bundle attachments when the env copies never arrive.
+      # Diagnostics only: warn-only, never a gate.
+      READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
+      TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1030,23 +1039,80 @@ jobs:
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           fi
       # Record the pinned-runner facts the #126 frame-gate resolution rests
-      # on. Frame counters are diagnostics in the legacy judge and are not
-      # surfaced in this native report; XCTHitchMetric is not yet evaluated
-      # on this runner (#174), so no frame gate is applied.
+      # on, beside the tap/scrub frame counters the harness published
+      # before its telemetry directory was deleted (#174). Everything here
+      # is diagnostic: warn-only, never a gate, never a failed run.
       - name: record runner OS for the frame-gate resolution
         if: always() && matrix.suite == 'interaction'
         run: |
+          set -uo pipefail
+          mkdir -p artifacts/benchmark
+          # Recovery is manifest-guided (round-1 B1): the harness attaches
+          # frame-counters/interaction-telemetry snapshots after every
+          # method. Pick by suggestedHumanReadableName prefix in
+          # attachments/manifest.json, latest timestamp wins; never
+          # content-grep exported files, which can pick a different
+          # run's telemetry. The main telemetry ships under the
+          # explicit interaction-telemetry.jsonl name.
+          if [ -d "artifacts/benchmark/$RESULT" ]; then
+            xcrun xcresulttool export attachments \
+              --path "artifacts/benchmark/$RESULT" \
+              --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
+            manifest=artifacts/benchmark/attachments/manifest.json
+            if [ -f "$manifest" ]; then
+              pick_latest_attachment() {
+                jq -r --arg prefix "$1" '
+                  [.[] | .attachments[]
+                   | select(.suggestedHumanReadableName | startswith($prefix))
+                   | {t: (.timestamp // 0), f: .exportedFileName}]
+                  | sort_by(.t) | last | .f // empty
+                ' "$manifest" 2>/dev/null | head -1
+              }
+              if [ ! -s artifacts/benchmark/frame-counters.json ]; then
+                found="$(pick_latest_attachment 'frame-counters_')"
+                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/frame-counters.json || true
+                fi
+              fi
+              if [ ! -s artifacts/benchmark/interaction-telemetry.jsonl ]; then
+                found="$(pick_latest_attachment 'interaction-telemetry_')"
+                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
+                fi
+              fi
+            fi
+          fi
           {
             toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
             [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame gate resolution (#126)"
+            echo "### Frame counters (#174, #126 resolution)"
             echo
             echo "- Runner label: \`xcode-27\`"
             echo "- Runner image: \`${ImageVersion:-unknown}\`"
             echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
             echo "- Toolchain: \`$toolchain\`"
-            echo "- XCTHitchMetric: not yet evaluated on this runner (#174). Tap and scrub frame counters are diagnostics in the legacy judge and are not surfaced in this native report; no frame gate is applied."
+            echo
+            echo "Frame counters (diagnostics, frames over the 16.68 ms budget; warn-only, never a gate):"
+            echo
+            if [ -s artifacts/benchmark/frame-counters.json ] \
+               && jq -e '.counters | type == "object"' artifacts/benchmark/frame-counters.json >/dev/null 2>&1; then
+              echo "| Counter | Over / n |"
+              echo "|---|---:|"
+              for key in tap.framesOverBudget scrub.framesOverBudget speed.framesOverBudget playback.framesOverBudget; do
+                row="$(jq -r --arg key "$key" '
+                  .counters[$key] | select(. != null)
+                  | "\(.over) / \(.n)"' artifacts/benchmark/frame-counters.json 2>/dev/null || true)"
+                [ -n "$row" ] && echo "| \`$key\` | $row |"
+              done
+              echo
+              echo "Warm-ups excluded per type (tap drops play+pause warm-ups): $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations per kind: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Counting: $(jq -r '.counting // "unknown"' artifacts/benchmark/frame-counters.json). Published before the harness deleted its telemetry directory; counts and main telemetry (\`interaction-telemetry.jsonl\`) are in the \`benchmark-interaction\` artifact."
+            else
+              echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -s artifacts/benchmark/frame-counters.json ]; then
+            echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
+          fi
       - name: export the measurement
         id: export
         if: always()

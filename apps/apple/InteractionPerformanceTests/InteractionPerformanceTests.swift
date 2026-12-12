@@ -131,6 +131,14 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        // Frame counters (#174) publish cumulative snapshots after every
+        // harness method, before class tearDown deletes the shared
+        // telemetry directory. Order-independent: the workflow recovers
+        // the latest `frame-counters_` / `interaction-telemetry_`
+        // attachments by manifest timestamp. Diagnostic only, warn-only.
+        if Self.harnessMethods.contains(where: { name.contains($0) }), directory != nil {
+            publishFrameCounters()
+        }
         // The shared launch outlives instance tearDown by design; class
         // tearDown terminates it once for the suite.
         app = nil
@@ -761,6 +769,122 @@ final class InteractionPerformanceTests: XCTestCase {
         return text.split(separator: "\n").compactMap {
             try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
         }
+    }
+
+    // MARK: - Frame counters (#174, diagnostics)
+
+    /// Tap/scrub (and speed/playback) frames-over-budget counts from the
+    /// shared run's telemetry, published as kept attachments before class
+    /// tearDown deletes the telemetry directory. The new harness emits no
+    /// `benchmark.interaction` rows to pair tap windows against (the old
+    /// driver is gone), so warm-up exclusion is per-type drop-first-N in
+    /// file order: tap drops `2 * warmups` (play + pause warm-up acts),
+    /// the other windows drop `warmups`. Counts cover the whole shared
+    /// run (measured acts plus resets/calibration windows) and are
+    /// diagnostics: warn-only, never a gate, never a failed run.
+    private func publishFrameCounters() {
+        let report = Self.frameCounterReport(
+            telemetryEvents(), warmups: warmups, measured: measured)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(report) else { return }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "frame-counters.json"
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: "frame counters") { activity in
+            activity.add(attachment)
+        }
+        if let out = Self.environment("READ_LATER_BENCH_FRAME_COUNTERS_OUT") {
+            let url = URL(fileURLWithPath: out)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url)
+        }
+        let telemetryURL = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        if let telemetry = try? Data(contentsOf: telemetryURL) {
+            let raw = XCTAttachment(
+                data: telemetry, uniformTypeIdentifier: "public.jsonl")
+            raw.name = "interaction-telemetry.jsonl"
+            raw.lifetime = .keepAlways
+            XCTContext.runActivity(named: "interaction telemetry") { activity in
+                activity.add(raw)
+            }
+            if let out = Self.environment("READ_LATER_BENCH_TELEMETRY_OUT") {
+                let url = URL(fileURLWithPath: out)
+                try? FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? telemetry.write(to: url)
+            }
+        }
+    }
+
+    private struct FrameCounterReport: Codable {
+        struct Counter: Codable {
+            var over: Int
+            var n: Int
+        }
+
+        var budgetMs: Double
+        var warmups: Int
+        var measured: Int
+        var counting: String
+        var counters: [String: Counter]
+    }
+
+    private static let frameBudgetMs = 16.68
+
+    private static func frameCounterReport(
+        _ events: [TelemetryEvent], warmups: Int, measured: Int
+    ) -> FrameCounterReport {
+        var counters: [String: FrameCounterReport.Counter] = [:]
+        func count(_ key: String, _ windows: [TelemetryEvent]) {
+            guard !windows.isEmpty else { return }
+            counters[key] = FrameCounterReport.Counter(
+                over: windows.map(overBudgetFrames).reduce(0, +),
+                n: windows.count
+            )
+        }
+        func windows(_ name: String, drop: Int) -> [TelemetryEvent] {
+            Array(events.filter { $0.event == name }.dropFirst(drop))
+        }
+        count("tap.framesOverBudget", windows(TelemetryName.frameTapWindow, drop: warmups * 2))
+        count("scrub.framesOverBudget", windows(TelemetryName.frameScrubWindow, drop: warmups))
+        count("speed.framesOverBudget", windows("frame.speed_window", drop: warmups))
+        count("playback.framesOverBudget", windows("frame.playback_window", drop: warmups))
+        return FrameCounterReport(
+            budgetMs: frameBudgetMs, warmups: warmups, measured: measured,
+            counting: "per-type drop-first-N over the shared run (new harness; "
+                + "no benchmark.interaction pairing)",
+            counters: counters)
+    }
+
+    /// One over-budget frame is one adjacent gap above the 60 Hz budget. The
+    /// ordered list is authoritative; old windows without it fall back to
+    /// their worst gap and contribute at most one. An empty `gapsMs` counts
+    /// zero (matching the Rust judge, which parses the empty string to no
+    /// over-budget gaps rather than falling back); current windows always
+    /// carry at least one gap, so this only matters for foreign telemetry.
+    private static func overBudgetFrames(_ window: TelemetryEvent) -> Int {
+        if let gaps = window.fields["gapsMs"] {
+            return gaps.split(separator: ",")
+                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { $0 > frameBudgetMs }
+                .count
+        }
+        guard let longest = window.fields["longestGapMs"].flatMap(Double.init) else { return 0 }
+        return longest > frameBudgetMs ? 1 : 0
+    }
+
+    /// UI-test runners forward `TEST_RUNNER_`-prefixed variables (stripped)
+    /// into the test process; also accept the older `TESTRUNNER_` spelling
+    /// and the plain name, first present wins.
+    private static func environment(_ name: String) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        for key in ["TEST_RUNNER_\(name)", "TESTRUNNER_\(name)", name] {
+            let value = env[key]
+            if value?.isEmpty == false { return value }
+        }
+        return nil
     }
 
     private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
