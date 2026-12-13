@@ -445,8 +445,9 @@ jobs:
         run: |
           app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
           test -n "$app"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist")" = AppIcon
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist")" = AppIcon
+          test -f "$app/Assets.car"
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
