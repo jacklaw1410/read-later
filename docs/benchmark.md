@@ -342,10 +342,13 @@ The record job runs the same suite without a baseline fetch:
 A `workflow_dispatch` from `main` with the `record_only` input set records
 one run this way and skips the gate jobs. The record job still requires
 `refs/heads/main`, so a branch dispatch with `record_only` records nothing
-and runs no gate. Bootstrap seeding (twenty records on `main`, spread
-over at least two days) uses this input after the rectification lands;
-seeding is operational follow-through after merge, not part of the
-rectification change itself.
+and runs no gate. Bootstrap seeding (twenty records on `main`, recorded
+in one period of back-to-back `record_only` dispatches) uses this input
+after the rectification lands; seeding is operational follow-through
+after merge, not part of the rectification change itself. Compressing
+the seed into one period is a deliberate trade: the seeded window may
+understate day-scale runner drift, which the rolling window absorbs as
+main records keep arriving.
 
 ## Thresholds
 
