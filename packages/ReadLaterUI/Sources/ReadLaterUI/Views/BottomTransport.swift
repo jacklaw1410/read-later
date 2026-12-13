@@ -30,8 +30,7 @@ public struct BottomTransport: View, Equatable {
     }
 
     public var body: some View {
-        BodyCounterRegistry.shared.tick("transport")
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             IconButton(systemName: "chevron.left", label: "Previous sentence") { onStepUtterance(-1) }
                 .accessibilityIdentifier(AccessibilityID.railPrevSentence)
             IconButton(systemName: playGlyph, label: playLabel, variant: .circle, action: onPlayPause)

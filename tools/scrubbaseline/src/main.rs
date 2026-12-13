@@ -1,17 +1,23 @@
-//! #184 scrub-baseline analysis.
+//! #184 scrub-baseline analysis (Tier 1: harness outputs only).
 //!
-//! Reads `interaction-telemetry.jsonl` files from the Developer interaction
-//! harness runs (current main vs the parent of #107) and reports, per side:
-//! per-view SwiftUI body counts per wash tick segmented by the telemetry
-//! event that triggered each `body.counters` snapshot (`scrubPreview`,
-//! `scrubCommit`, `voiceTick`, `scroll`, `scrubBegin`), hitch counts from
-//! the `frame.*_window` gap lists, and the scrub/voice event tallies the
-//! segmentation rests on. Output is Markdown on stdout, ready to paste
-//! into the #23 targets comment.
+//! Reads the artifacts the Developer interaction harness already emits —
+//! `interaction-telemetry.jsonl` (frame windows, scrub begin/commit,
+//! checkpoint ticks) and, optionally, signpost log excerpts with the
+//! `Duration (scrub)` measured lines — and reports hitch counts segmented
+//! by scrub state from the telemetry stream itself. No app-side body
+//! counters are involved; the one-off body-count exploration that
+//! produced the #23 baseline tables was applied on measurement branches
+//! and removed, and is not reproduced here.
 //!
-//! A tick's counts are the delta between consecutive snapshots in file
-//! order, attributed to the later snapshot's segment: the first snapshot
-//! in a file is the baseline and contributes no tick.
+//! A frame window counts as during-scrub when it appears between a
+//! `scrub.begin` and its `scrub.commit`, or immediately after that
+//! commit (the frame monitor emits the scrub window just past the
+//! commit that ends the interval it measures). Counting is
+//! warmup-inclusive: every event in each file, warmup iterations
+//! included (the harness's own drop-first frame-counter convention is
+//! not applied). Voice wash ticks are counted as `store.write` events
+//! with source `tick` (the checkpoint write is the tick's durable
+//! record).
 
 use std::collections::BTreeMap;
 use std::env;
@@ -19,183 +25,22 @@ use std::fs;
 use std::process::ExitCode;
 
 const DEFAULT_BUDGET_MS: f64 = 16.68;
-
-/// Views in report order. `blockTotal`/`blockMax` are derived from the
-/// per-block `block.<id>` keys; anything else in the counts rides after
-/// them in sorted order (per-block keys are reported in their own table).
-const NAMED_VIEWS: &[&str] = &[
-    "readerScreen",
-    "readerView",
-    "readerDocument",
-    "blockTotal",
-    "blockMax",
-    "rail",
-    "clock",
-    "transport",
-    "playerBar",
-    "lookupCard",
-    "missCard",
-    "scrollSurface",
-    "scrollSurfaceUpdate",
-    "scrollOffset",
-];
-
-const SEGMENTS: &[&str] = &["scrubPreview", "scrubCommit", "voiceTick", "scroll", "scrubBegin"];
+const USAGE: &str = "usage: scrubbaseline --main <telemetry.jsonl>... --base <telemetry.jsonl>... \
+     [--signpost <log-excerpt>...] [--budget-ms N] \
+     (each path flag consumes every following path up to the next flag)";
 
 #[derive(Default, Debug)]
 struct Run {
-    /// segment -> view -> per-tick deltas, in file order.
-    ticks: BTreeMap<String, BTreeMap<String, Vec<i64>>>,
-    /// One entry per drag cycle (scrubBegin snapshot through its
-    /// scrubCommit snapshot, inclusive): summed per-view deltas.
-    /// Cycle totals survive the snapshot-flush race that segment
-    /// attribution does not.
-    cycles: Vec<BTreeMap<String, i64>>,
-    snapshots_per_segment: BTreeMap<String, usize>,
+    /// window type -> segment -> (over-budget frames, windows)
+    hitches: BTreeMap<String, BTreeMap<String, (usize, usize)>>,
+    /// window type -> longest single gap seen (ms).
+    worst_gap: BTreeMap<String, f64>,
     scrub_begins: usize,
     scrub_commits: usize,
-    hitches_per_window: BTreeMap<String, usize>,
-    windows_per_type: BTreeMap<String, usize>,
-}
-
-fn parse_counts(raw: &str) -> BTreeMap<String, i64> {
-    let mut counts = BTreeMap::new();
-    for pair in raw.split(',') {
-        if let Some((key, value)) = pair.split_once('=') {
-            if let Ok(value) = value.trim().parse::<i64>() {
-                counts.insert(key.trim().to_string(), value);
-            }
-        }
-    }
-    counts
-}
-
-fn delta_views(prev: &BTreeMap<String, i64>, next: &BTreeMap<String, i64>) -> BTreeMap<String, i64> {
-    let mut views: BTreeMap<String, i64> = BTreeMap::new();
-    let mut block_total: i64 = 0;
-    let mut block_max: i64 = 0;
-    for (key, value) in next {
-        let delta = (value - prev.get(key).copied().unwrap_or(0)).max(0);
-        if let Some(id) = key.strip_prefix("block.") {
-            block_total += delta;
-            block_max = block_max.max(delta);
-            views.insert(format!("block.{id}"), delta);
-        } else {
-            views.insert(key.clone(), delta);
-        }
-    }
-    views.insert("blockTotal".to_string(), block_total);
-    views.insert("blockMax".to_string(), block_max);
-    views
-}
-
-fn median(values: &[i64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_unstable();
-    let mid = sorted.len() / 2;
-    if sorted.len() % 2 == 1 {
-        sorted[mid] as f64
-    } else {
-        (sorted[mid - 1] as f64 + sorted[mid] as f64) / 2.0
-    }
-}
-
-fn worst(values: &[i64]) -> i64 {
-    values.iter().copied().max().unwrap_or(0)
-}
-
-fn fmt_median(value: f64) -> String {
-    if value.fract() == 0.0 {
-        format!("{}", value as i64)
-    } else {
-        format!("{value:.1}")
-    }
-}
-
-fn over_budget(event: &serde_json::Value, budget_ms: f64) -> usize {
-    let fields = event.get("fields");
-    if let Some(gaps) = fields.and_then(|f| f.get("gapsMs")).and_then(|v| v.as_str()) {
-        return gaps
-            .split(',')
-            .filter_map(|gap| gap.trim().parse::<f64>().ok())
-            .filter(|gap| *gap > budget_ms)
-            .count();
-    }
-    fields
-        .and_then(|f| f.get("longestGapMs"))
-        .and_then(|v| v.as_str())
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|longest| *longest > budget_ms)
-        .map_or(0, |_| 1)
-}
-
-fn analyze(text: &str, budget_ms: f64) -> Run {
-    let mut run = Run::default();
-    let mut previous: Option<BTreeMap<String, i64>> = None;
-    let mut cycle: Option<BTreeMap<String, i64>> = None;
-    for line in text.lines() {
-        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let Some(name) = event.get("event").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        match name {
-            "body.counters" => {
-                let fields = event.get("fields");
-                let segment = fields
-                    .and_then(|f| f.get("segment"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-                *run.snapshots_per_segment.entry(segment.clone()).or_default() += 1;
-                let counts = parse_counts(
-                    fields
-                        .and_then(|f| f.get("counts"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(""),
-                );
-                if let Some(prev) = &previous {
-                    let deltas = delta_views(prev, &counts);
-                    let segment_ticks = run.ticks.entry(segment.clone()).or_default();
-                    for (view, delta) in &deltas {
-                        segment_ticks.entry(view.clone()).or_default().push(*delta);
-                    }
-                    match segment.as_str() {
-                        "scrubBegin" => cycle = Some(deltas),
-                        "scrubCommit" => {
-                            if let Some(mut acc) = cycle.take() {
-                                for (view, delta) in &deltas {
-                                    *acc.entry(view.clone()).or_default() += *delta;
-                                }
-                                run.cycles.push(acc);
-                            }
-                        }
-                        _ => {
-                            if let Some(acc) = &mut cycle {
-                                for (view, delta) in &deltas {
-                                    *acc.entry(view.clone()).or_default() += *delta;
-                                }
-                            }
-                        }
-                    }
-                }
-                previous = Some(counts);
-            }
-            "scrub.begin" => run.scrub_begins += 1,
-            "scrub.commit" => run.scrub_commits += 1,
-            _ if name.starts_with("frame.") && name.ends_with("_window") => {
-                let over = over_budget(&event, budget_ms);
-                *run.hitches_per_window.entry(name.to_string()).or_default() += over;
-                *run.windows_per_type.entry(name.to_string()).or_default() += 1;
-            }
-            _ => {}
-        }
-    }
-    run
+    voice_ticks: usize,
+    lookup_starts: usize,
+    lookup_hits: usize,
+    lookup_misses: usize,
 }
 
 #[derive(Default)]
@@ -204,365 +49,140 @@ struct Side {
 }
 
 impl Side {
-    fn pooled(&self, segment: &str, view: &str) -> Vec<i64> {
+    fn window(&self, window: &str, segment: &str) -> (usize, usize) {
+        self.runs.iter().fold((0, 0), |acc, run| {
+            let cell = run
+                .hitches
+                .get(window)
+                .and_then(|segments| segments.get(segment))
+                .copied()
+                .unwrap_or((0, 0));
+            (acc.0 + cell.0, acc.1 + cell.1)
+        })
+    }
+
+    fn window_total(&self, window: &str) -> (usize, usize) {
+        let during = self.window(window, "duringScrub");
+        let outside = self.window(window, "outsideScrub");
+        (during.0 + outside.0, during.1 + outside.1)
+    }
+
+    fn worst_gap(&self, window: &str) -> f64 {
         self.runs
             .iter()
-            .flat_map(|run| {
-                run.ticks
-                    .get(segment)
-                    .and_then(|views| views.get(view))
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .collect()
+            .filter_map(|run| run.worst_gap.get(window).copied())
+            .fold(0.0, f64::max)
     }
 
-    fn tick_count(&self, segment: &str) -> usize {
-        // Every tick records every view present in that snapshot, so any
-        // view's delta list length is the segment's tick count; use the
-        // longest list to stay correct when a view appears mid-run.
-        self.runs
-            .iter()
-            .map(|run| {
-                run.ticks
-                    .get(segment)
-                    .map(|views| views.values().map(Vec::len).max().unwrap_or(0))
-                    .unwrap_or(0)
-            })
-            .sum()
-    }
-
-    fn pooled_cycles(&self, view: &str) -> Vec<i64> {
-        self.runs
-            .iter()
-            .flat_map(|run| {
-                run.cycles
-                    .iter()
-                    .map(|cycle| cycle.get(view).copied().unwrap_or(0))
-                    .collect::<Vec<i64>>()
-            })
-            .collect()
-    }
-
-    fn cycle_count(&self) -> usize {
-        self.runs.iter().map(|run| run.cycles.len()).sum()
-    }
-
-    fn snapshots(&self, segment: &str) -> usize {
-        self.runs
-            .iter()
-            .map(|run| run.snapshots_per_segment.get(segment).copied().unwrap_or(0))
-            .sum()
-    }
-
-    fn total_hitches(&self, window: &str) -> usize {
-        self.runs
-            .iter()
-            .map(|run| run.hitches_per_window.get(window).copied().unwrap_or(0))
-            .sum()
-    }
-
-    fn total_windows(&self, window: &str) -> usize {
-        self.runs
-            .iter()
-            .map(|run| run.windows_per_type.get(window).copied().unwrap_or(0))
-            .sum()
-    }
-}
-
-fn views_for(main: &Side, base: &Side) -> Vec<String> {
-    let mut views: Vec<String> = NAMED_VIEWS.iter().map(|view| view.to_string()).collect();
-    let mut extra: Vec<String> = Vec::new();
-    for side in [main, base] {
-        for run in &side.runs {
-            for segment_ticks in run.ticks.values() {
-                for view in segment_ticks.keys() {
-                    if !views.contains(view) && !view.starts_with("block.") && !extra.contains(view) {
-                        extra.push(view.clone());
-                    }
+    fn window_types(&self) -> Vec<String> {
+        let mut types: Vec<String> = Vec::new();
+        for run in &self.runs {
+            for window in run.hitches.keys() {
+                if !types.contains(window) {
+                    types.push(window.clone());
                 }
             }
         }
+        types.sort();
+        types
     }
-    extra.sort();
-    views.extend(extra);
-    views
 }
 
-fn block_ids(main: &Side, base: &Side) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for side in [main, base] {
-        for run in &side.runs {
-            if let Some(views) = run.ticks.get("scrubPreview") {
-                for view in views.keys() {
-                    if view.starts_with("block.") && !ids.contains(view) {
-                        ids.push(view.clone());
-                    }
-                }
-            }
-        }
+fn gaps_over(event: &serde_json::Value, budget_ms: f64) -> (usize, f64) {
+    let fields = event.get("fields");
+    if let Some(gaps) = fields.and_then(|f| f.get("gapsMs")).and_then(|v| v.as_str()) {
+        let parsed: Vec<f64> = gaps
+            .split(',')
+            .filter_map(|gap| gap.trim().parse::<f64>().ok())
+            .collect();
+        let over = parsed.iter().filter(|gap| **gap > budget_ms).count();
+        let worst = parsed.iter().copied().fold(0.0, f64::max);
+        return (over, worst);
     }
-    ids.sort_by_key(|view| view.trim_start_matches("block.").parse::<i64>().unwrap_or(i64::MAX));
-    ids
+    let longest = fields
+        .and_then(|f| f.get("longestGapMs"))
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    (usize::from(longest > budget_ms), longest)
 }
 
-fn segment_table(main: &Side, base: &Side, segment: &str, views: &[String]) -> String {
-    let mut out = format!(
-        "### Segment `{segment}` (main ticks {}, base ticks {})\n\n",
-        main.tick_count(segment),
-        base.tick_count(segment)
-    );
-    out.push_str("| View | main median | main worst | base median | base worst |\n");
-    out.push_str("|---|---:|---:|---:|---:|\n");
-    for view in views {
-        let main_values = main.pooled(segment, view);
-        let base_values = base.pooled(segment, view);
-        let cell = |values: &[i64]| -> (String, String) {
-            if values.is_empty() {
-                ("absent".to_string(), "absent".to_string())
-            } else {
-                (fmt_median(median(values)), worst(values).to_string())
-            }
-        };
-        let (main_med, main_worst) = cell(&main_values);
-        let (base_med, base_worst) = cell(&base_values);
-        out.push_str(&format!(
-            "| {view} | {main_med} | {main_worst} | {base_med} | {base_worst} |\n"
-        ));
-    }
-    out.push('\n');
-    out
-}
-
-fn report(main: &Side, base: &Side, budget_ms: f64) -> String {
-    let views = views_for(main, base);
-    let mut out = String::new();
-    out.push_str("# Scrub baseline (#184): per-view body counts per wash tick\n\n");
-    out.push_str(&format!(
-        "Runs: main {}, base {}. Frames over the {:.2} ms budget count as hitches. \
-         A tick is the delta between consecutive `body.counters` snapshots, \
-         attributed to the later snapshot's segment.\n\n",
-        main.runs.len(),
-        base.runs.len(),
-        budget_ms
-    ));
-    out.push_str(
-        "Counting: warmup-inclusive — every snapshot after the first in each file, \
-         warmup iterations included; the harness's drop-first frame convention is \
-         not applied. Segment attribution is racy at flush boundaries (bodies that \
-         run after a snapshot's async emit land in the next segment), so \
-         drag-cycle totals below are the robust unit, not single-segment medians. \
-         `readerDocument` duplicates `readerView` deltas (the helper is called \
-         from `ReaderView.body`); `scrollSurface`/`scrollSurfaceUpdate`/`scrollOffset` \
-         are ticked at different sites per side and are not like-for-like. \
-         `absent` means the key never appeared on that side, not zero samples.\n\n",
-    );
-    for segment in SEGMENTS {
-        if main.snapshots(segment) == 0 && base.snapshots(segment) == 0 {
+fn analyze(text: &str, budget_ms: f64) -> Run {
+    let mut run = Run::default();
+    let mut in_scrub = false;
+    // A scrub frame window is emitted just after its commit; the first
+    // window after a commit still belongs to that drag.
+    let mut awaiting_window = false;
+    for line in text.lines() {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
-        }
-        out.push_str(&segment_table(main, base, segment, &views));
-    }
-
-    // Drag-cycle totals: the race-surviving unit (B1).
-    out.push_str("## Drag-cycle totals (scrubBegin→scrubCommit, inclusive sums)\n\n");
-    out.push_str(&format!(
-        "Cycles: main {}, base {} (one per drag). Per-cycle values are sums of \
-         per-tick deltas across the cycle, so begin/commit boundary flush timing \
-         cannot move work between cycles.\n\n",
-        main.cycle_count(),
-        base.cycle_count()
-    ));
-    out.push_str("| View | main median | main worst | base median | base worst |\n");
-    out.push_str("|---|---:|---:|---:|---:|\n");
-    for view in [
-        "readerScreen",
-        "readerView",
-        "blockTotal",
-        "rail",
-        "clock",
-        "transport",
-    ] {
-        let main_values = main.pooled_cycles(view);
-        let base_values = base.pooled_cycles(view);
-        out.push_str(&format!(
-            "| {view} | {} | {} | {} | {} |\n",
-            fmt_median(median(&main_values)),
-            worst(&main_values),
-            fmt_median(median(&base_values)),
-            worst(&base_values)
-        ));
-    }
-    out.push('\n');
-    for (name, side) in [("main", main), ("base", base)] {
-        let cycles = side.pooled_cycles("blockTotal");
-        let at_20 = cycles.iter().filter(|value| **value == 20).count();
-        let at_10 = cycles.iter().filter(|value| **value == 10).count();
-        out.push_str(&format!(
-            "{name} blockTotal per cycle: exactly 20 in {at_20}/{} cycles, \
-             exactly 10 in {at_10}, other values in {}.\n\n",
-            cycles.len(),
-            cycles.len() - at_20 - at_10
-        ));
-    }
-
-    // Per-run blockTotal medians by segment (pooled medians can hide
-    // knife-edge splits; see B1).
-    out.push_str("## Per-run blockTotal medians by segment\n\n");
-    out.push_str("| Run |");
-    for segment in SEGMENTS {
-        out.push_str(&format!(" {segment} |"));
-    }
-    out.push('\n');
-    out.push_str("|---|");
-    for _ in SEGMENTS {
-        out.push_str("---:|");
-    }
-    out.push('\n');
-    for (name, side) in [("main", main), ("base", base)] {
-        for (index, run) in side.runs.iter().enumerate() {
-            out.push_str(&format!("| {name}-{} |", index + 1));
-            for segment in SEGMENTS {
-                let values = run
-                    .ticks
-                    .get(*segment)
-                    .and_then(|views| views.get("blockTotal"))
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let cell = if values.is_empty() {
-                    "absent".to_string()
-                } else {
-                    fmt_median(median(values))
-                };
-                out.push_str(&format!(" {cell} |"));
-            }
-            out.push('\n');
-        }
-    }
-    out.push('\n');
-
-    let blocks = block_ids(main, base);
-    if !blocks.is_empty() {
-        out.push_str("### Per-block views, `scrubPreview` segment\n\n");
-        out.push_str("| Block | main median | main worst | base median | base worst |\n");
-        out.push_str("|---|---:|---:|---:|---:|\n");
-        for view in &blocks {
-            let main_values = main.pooled("scrubPreview", view);
-            let base_values = base.pooled("scrubPreview", view);
-            let cell = |values: &[i64]| -> (String, String) {
-                if values.is_empty() {
-                    ("absent".to_string(), "absent".to_string())
-                } else {
-                    (fmt_median(median(values)), worst(values).to_string())
-                }
-            };
-            let (main_med, main_worst) = cell(&main_values);
-            let (base_med, base_worst) = cell(&base_values);
-            out.push_str(&format!(
-                "| {} | {main_med} | {main_worst} | {base_med} | {base_worst} |\n",
-                view.trim_start_matches("block."),
-            ));
-        }
-        out.push('\n');
-    }
-
-    out.push_str("## Hitch counts (frame windows over budget)\n\n");
-    out.push_str("| Window | main over / windows | base over / windows |\n");
-    out.push_str("|---|---:|---:|\n");
-    let mut windows: Vec<String> = Vec::new();
-    for side in [main, base] {
-        for run in &side.runs {
-            for window in run.windows_per_type.keys() {
-                if !windows.contains(window) {
-                    windows.push(window.clone());
-                }
-            }
-        }
-    }
-    windows.sort();
-    for window in &windows {
-        out.push_str(&format!(
-            "| {window} | {} / {} | {} / {} |\n",
-            main.total_hitches(window),
-            main.total_windows(window),
-            base.total_hitches(window),
-            base.total_windows(window)
-        ));
-    }
-    out.push('\n');
-
-    out.push_str("## Event tallies and snapshot counts\n\n");
-    out.push_str("| Side | runs | scrub.begin | scrub.commit |");
-    for segment in SEGMENTS {
-        out.push_str(&format!(" {segment} snapshots |"));
-    }
-    out.push('\n');
-    out.push_str("|---|---:|---:|---:|");
-    for _ in SEGMENTS {
-        out.push_str("---:|");
-    }
-    out.push('\n');
-    for (name, side) in [("main", main), ("base", base)] {
-        out.push_str(&format!(
-            "| {name} | {} | {} | {} |",
-            side.runs.len(),
-            side.runs.iter().map(|run| run.scrub_begins).sum::<usize>(),
-            side.runs.iter().map(|run| run.scrub_commits).sum::<usize>()
-        ));
-        for segment in SEGMENTS {
-            out.push_str(&format!(" {} |", side.snapshots(segment)));
-        }
-        out.push('\n');
-    }
-    out.push('\n');
-
-    out.push_str("## Run-to-run spread (readerScreen median per tick)\n\n");
-    out.push_str("| Run | main scrubPreview | main voiceTick | base scrubPreview | base voiceTick |\n");
-    out.push_str("|---|---:|---:|---:|---:|\n");
-    let rows = main.runs.len().max(base.runs.len());
-    for index in 0..rows {
-        let cell = |side: &Side, segment: &str| -> String {
-            side.runs
-                .get(index)
-                .map(|run| {
-                    fmt_median(median(
-                        run.ticks
-                            .get(segment)
-                            .and_then(|views| views.get("readerScreen"))
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]),
-                    ))
-                })
-                .unwrap_or_else(|| "—".to_string())
         };
-        out.push_str(&format!(
-            "| {} | {} | {} | {} | {} |\n",
-            index + 1,
-            cell(main, "scrubPreview"),
-            cell(main, "voiceTick"),
-            cell(base, "scrubPreview"),
-            cell(base, "voiceTick")
-        ));
+        let Some(name) = event.get("event").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        match name {
+            "scrub.begin" => {
+                run.scrub_begins += 1;
+                in_scrub = true;
+                awaiting_window = false;
+            }
+            "scrub.commit" => {
+                run.scrub_commits += 1;
+                in_scrub = false;
+                awaiting_window = true;
+            }
+            "store.write" => {
+                let source = event
+                    .get("fields")
+                    .and_then(|f| f.get("source"))
+                    .and_then(|v| v.as_str());
+                if source == Some("tick") {
+                    run.voice_ticks += 1;
+                }
+            }
+            "lookup.start" => run.lookup_starts += 1,
+            "lookup.hit" => run.lookup_hits += 1,
+            "lookup.miss" => run.lookup_misses += 1,
+            _ if name.starts_with("frame.") && name.ends_with("_window") => {
+                let segment = if in_scrub || awaiting_window {
+                    "duringScrub"
+                } else {
+                    "outsideScrub"
+                };
+                awaiting_window = false;
+                let (over, worst) = gaps_over(&event, budget_ms);
+                let cell = run
+                    .hitches
+                    .entry(name.to_string())
+                    .or_default()
+                    .entry(segment.to_string())
+                    .or_default();
+                cell.0 += over;
+                cell.1 += 1;
+                let slot = run.worst_gap.entry(name.to_string()).or_default();
+                if worst > *slot {
+                    *slot = worst;
+                }
+            }
+            _ => {}
+        }
     }
-    out.push('\n');
-    out
+    run
 }
-
-const USAGE: &str =
-    "usage: scrubbaseline --main <telemetry.jsonl>... --base <telemetry.jsonl>... [--budget-ms N] \
-     (each of --main/--base consumes every following path up to the next flag)";
 
 #[derive(Default, Debug, PartialEq)]
 struct Cli {
     main_paths: Vec<String>,
     base_paths: Vec<String>,
+    signpost_paths: Vec<String>,
     budget_ms: f64,
     help: bool,
 }
 
-/// Parses argv (without program name). `--main`/`--base` consume every
-/// following non-flag argument; a bare path elsewhere, an unknown flag,
-/// or a missing value is an error, never a silent drop.
+/// Parses argv (without program name). Each path flag consumes every
+/// following non-flag argument and must receive at least one path per
+/// occurrence; unknown flags, bare paths, and missing values are
+/// errors, never silent drops.
 fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut cli = Cli {
         budget_ms: DEFAULT_BUDGET_MS,
@@ -571,20 +191,22 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--main" | "--base" => {
-                let target = if arg == "--main" {
-                    &mut cli.main_paths
-                } else {
-                    &mut cli.base_paths
-                };
+            "--main" | "--base" | "--signpost" => {
                 let flag = arg.clone();
+                let target = match arg.as_str() {
+                    "--main" => &mut cli.main_paths,
+                    "--base" => &mut cli.base_paths,
+                    _ => &mut cli.signpost_paths,
+                };
+                let mut consumed = 0;
                 while let Some(next) = iter.peek() {
                     if next.starts_with("--") {
                         break;
                     }
                     target.push(iter.next().unwrap().clone());
+                    consumed += 1;
                 }
-                if target.is_empty() {
+                if consumed == 0 {
                     return Err(format!("{flag} needs at least one path"));
                 }
             }
@@ -606,11 +228,172 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
 fn load_side(paths: &[String], budget_ms: f64) -> Result<Side, String> {
     let mut side = Side::default();
     for path in paths {
-        let text = fs::read_to_string(path)
-            .map_err(|error| format!("cannot read {path}: {error}"))?;
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))?;
         side.runs.push(analyze(&text, budget_ms));
     }
     Ok(side)
+}
+
+/// One `Duration (scrub)` measured line from an xcodebuild log excerpt:
+/// the commit-handler signpost average and relative standard deviation.
+#[derive(Default, Debug, PartialEq)]
+struct SignpostRow {
+    label: String,
+    average_s: f64,
+    rsd_percent: f64,
+}
+
+fn parse_signposts(label: &str, text: &str) -> Option<SignpostRow> {
+    let line = text.lines().find(|line| line.contains("Duration (scrub)"))?;
+    let number_after = |marker: &str| -> Option<f64> {
+        let rest = line.split(marker).nth(1)?;
+        let token: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+            .collect();
+        token.parse().ok()
+    };
+    Some(SignpostRow {
+        label: label.to_string(),
+        average_s: number_after("average:")?,
+        rsd_percent: number_after("relative standard deviation:")?,
+    })
+}
+
+fn fmt_gap(value: f64) -> String {
+    if value == 0.0 {
+        "—".to_string()
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+fn report(main: &Side, base: &Side, signposts: &[SignpostRow], budget_ms: f64) -> String {
+    let mut out = String::new();
+    out.push_str("# Scrub baseline (#184, Tier 1): harness frame windows + signposts\n\n");
+    out.push_str(&format!(
+        "Runs: main {}, base {}. Frames over the {:.2} ms budget count as hitches. \
+         Counting is warmup-inclusive (every event in each file). A frame window \
+         is during-scrub when it falls between `scrub.begin` and the next \
+         `scrub.commit` in the telemetry stream.\n\n",
+        main.runs.len(),
+        base.runs.len(),
+        budget_ms
+    ));
+
+    let mut windows: Vec<String> = Vec::new();
+    for side in [main, base] {
+        for window in side.window_types() {
+            if !windows.contains(&window) {
+                windows.push(window);
+            }
+        }
+    }
+    windows.sort();
+
+    out.push_str("## Hitch counts by window (pooled over runs)\n\n");
+    out.push_str("| Window | main over / windows | main worst gap ms | base over / windows | base worst gap ms |\n");
+    out.push_str("|---|---:|---:|---:|---:|\n");
+    for window in &windows {
+        let (m_over, m_wins) = main.window_total(window);
+        let (b_over, b_wins) = base.window_total(window);
+        out.push_str(&format!(
+            "| {window} | {m_over} / {m_wins} | {} | {b_over} / {b_wins} | {} |\n",
+            fmt_gap(main.worst_gap(window)),
+            fmt_gap(base.worst_gap(window))
+        ));
+    }
+    out.push('\n');
+
+    out.push_str("## Hitch counts segmented by scrub state\n\n");
+    out.push_str("| Window | Segment | main over / windows | base over / windows |\n");
+    out.push_str("|---|---|---:|---:|\n");
+    for window in &windows {
+        for segment in ["duringScrub", "outsideScrub"] {
+            let (m_over, m_wins) = main.window(window, segment);
+            let (b_over, b_wins) = base.window(window, segment);
+            out.push_str(&format!(
+                "| {window} | {segment} | {m_over} / {m_wins} | {b_over} / {b_wins} |\n"
+            ));
+        }
+    }
+    out.push('\n');
+
+    out.push_str("## Event tallies (pooled)\n\n");
+    out.push_str("| Side | runs | scrub.begin | scrub.commit | voice ticks (store.write tick) | lookup.start | lookup.hit | lookup.miss |\n");
+    out.push_str("|---|---:|---:|---:|---:|---:|---:|---:|\n");
+    for (name, side) in [("main", main), ("base", base)] {
+        out.push_str(&format!(
+            "| {name} | {} | {} | {} | {} | {} | {} | {} |\n",
+            side.runs.len(),
+            side.runs.iter().map(|run| run.scrub_begins).sum::<usize>(),
+            side.runs.iter().map(|run| run.scrub_commits).sum::<usize>(),
+            side.runs.iter().map(|run| run.voice_ticks).sum::<usize>(),
+            side.runs.iter().map(|run| run.lookup_starts).sum::<usize>(),
+            side.runs.iter().map(|run| run.lookup_hits).sum::<usize>(),
+            side.runs.iter().map(|run| run.lookup_misses).sum::<usize>()
+        ));
+    }
+    out.push('\n');
+
+    out.push_str("## Per-run frame windows\n\n");
+    out.push_str("| Run | scrub windows over / total | tap windows over / total | commits | voice ticks |\n");
+    out.push_str("|---|---:|---:|---:|---:|\n");
+    for (name, side) in [("main", main), ("base", base)] {
+        for (index, run) in side.runs.iter().enumerate() {
+            let scrub = run
+                .hitches
+                .get("frame.scrub_window")
+                .map(|segments| {
+                    segments
+                        .values()
+                        .fold((0, 0), |acc, cell| (acc.0 + cell.0, acc.1 + cell.1))
+                })
+                .unwrap_or((0, 0));
+            let tap = run
+                .hitches
+                .get("frame.tap_window")
+                .map(|segments| {
+                    segments
+                        .values()
+                        .fold((0, 0), |acc, cell| (acc.0 + cell.0, acc.1 + cell.1))
+                })
+                .unwrap_or((0, 0));
+            out.push_str(&format!(
+                "| {name}-{} | {} / {} | {} / {} | {} | {} |\n",
+                index + 1,
+                scrub.0,
+                scrub.1,
+                tap.0,
+                tap.1,
+                run.scrub_commits,
+                run.voice_ticks
+            ));
+        }
+    }
+    out.push('\n');
+
+    out.push_str("## Signpost rows (`Duration (scrub)`, commit-handler interval)\n\n");
+    if signposts.is_empty() {
+        out.push_str(
+            "None supplied. Pass `--signpost <log-excerpt>` per run (the xcodebuild \
+             log line with the measured `Duration (scrub)` row); signpost values \
+             live in the xcresult/logs, not in telemetry.\n\n",
+        );
+    } else {
+        out.push_str("| Label | average s | relative standard deviation |\n");
+        out.push_str("|---|---:|---:|\n");
+        for row in signposts {
+            out.push_str(&format!(
+                "| {} | {:.3} | {:.1}% |\n",
+                row.label, row.average_s, row.rsd_percent
+            ));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 fn main() -> ExitCode {
@@ -627,34 +410,40 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let Cli {
-        main_paths,
-        base_paths,
-        budget_ms,
-        ..
-    } = cli;
-    if main_paths.is_empty() || base_paths.is_empty() {
+    if cli.main_paths.is_empty() || cli.base_paths.is_empty() {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     }
-    let main = match load_side(&main_paths, budget_ms) {
+    let main = match load_side(&cli.main_paths, cli.budget_ms) {
         Ok(side) => side,
         Err(error) => {
             eprintln!("scrubbaseline: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let base = match load_side(&base_paths, budget_ms) {
+    let base = match load_side(&cli.base_paths, cli.budget_ms) {
         Ok(side) => side,
         Err(error) => {
             eprintln!("scrubbaseline: {error}");
             return ExitCode::FAILURE;
         }
     };
-    print!("{}", report(&main, &base, budget_ms));
+    let mut signposts = Vec::new();
+    for path in &cli.signpost_paths {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("scrubbaseline: cannot read {path}: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if let Some(row) = parse_signposts(path, &text) {
+            signposts.push(row);
+        }
+    }
+    print!("{}", report(&main, &base, &signposts, cli.budget_ms));
     ExitCode::SUCCESS
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -665,115 +454,85 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), serde_json::Value::String(value.to_string())))
             .collect();
-        serde_json::json!({"t": 1.0, "iso": "", "session": "s", "event": name, "fields": fields}).to_string()
-    }
-
-    fn snapshot(segment: &str, counts: &str) -> String {
-        event("body.counters", &[("segment", segment), ("counts", counts), ("word", "3")])
-    }
-
-    #[test]
-    fn deltas_attribute_to_later_segment() {
-        let text = [
-            snapshot("scrubPreview", "readerScreen=1,block.1=2,block.2=0"),
-            snapshot("scrubPreview", "readerScreen=2,block.1=3,block.2=4"),
-            snapshot("voiceTick", "readerScreen=2,block.1=3,block.2=4,rail=1"),
-        ]
-        .join("\n");
-        let run = analyze(&text, DEFAULT_BUDGET_MS);
-        assert_eq!(run.ticks["scrubPreview"]["readerScreen"], vec![1]);
-        assert_eq!(run.ticks["scrubPreview"]["blockTotal"], vec![5]);
-        assert_eq!(run.ticks["scrubPreview"]["blockMax"], vec![4]);
-        assert_eq!(run.ticks["voiceTick"]["rail"], vec![1]);
-        assert_eq!(run.snapshots_per_segment["scrubPreview"], 2);
-    }
-
-    #[test]
-    fn median_and_worst() {
-        assert_eq!(median(&[]), 0.0);
-        assert_eq!(median(&[7]), 7.0);
-        assert_eq!(median(&[1, 9, 3]), 3.0);
-        assert_eq!(median(&[1, 2, 3, 4]), 2.5);
-        assert_eq!(worst(&[1, 9, 3]), 9);
-        assert_eq!(fmt_median(2.5), "2.5");
-        assert_eq!(fmt_median(3.0), "3");
-    }
-
-    #[test]
-    fn hitches_count_gaps_over_budget() {
-        let text = [
-            event("frame.scrub_window", &[("gapsMs", "10,20,33,16")]),
-            event("frame.scrub_window", &[("longestGapMs", "50")]),
-            event("frame.scrub_window", &[("gapsMs", "")]),
-            event("scrub.commit", &[("word", "1")]),
-        ]
-        .join("\n");
-        let run = analyze(&text, DEFAULT_BUDGET_MS);
-        assert_eq!(run.hitches_per_window["frame.scrub_window"], 3);
-        assert_eq!(run.windows_per_type["frame.scrub_window"], 3);
-        assert_eq!(run.scrub_commits, 1);
-    }
-
-    #[test]
-    fn report_renders_both_sides() {
-        let main = Side {
-            runs: vec![analyze(&snapshot("voiceTick", "readerScreen=1,block.1=1"), DEFAULT_BUDGET_MS)],
-        };
-        let text = [
-            snapshot("voiceTick", "readerScreen=1,block.1=1"),
-            snapshot("voiceTick", "readerScreen=1,block.1=2"),
-        ]
-        .join("\n");
-        let base = Side {
-            runs: vec![analyze(&text, DEFAULT_BUDGET_MS)],
-        };
-        let rendered = report(&main, &base, DEFAULT_BUDGET_MS);
-        assert!(rendered.contains("readerScreen"));
-        assert!(rendered.contains("Segment `voiceTick`"));
-        assert!(rendered.contains("| main | 1 |"));
+        serde_json::json!({"t": 1.0, "iso": "", "session": "s", "event": name, "fields": fields})
+            .to_string()
     }
 
     #[test]
     fn parse_args_consumes_all_following_paths_per_flag() {
         let args: Vec<String> = [
-            "--main", "m1.jsonl", "m2.jsonl", "m3.jsonl", "--base", "b1.jsonl", "b2.jsonl",
+            "--main", "m1.jsonl", "m2.jsonl", "--base", "b1.jsonl", "--signpost", "s1.log",
         ]
         .iter()
         .map(|arg| arg.to_string())
         .collect();
         let cli = parse_args(&args).expect("multi-path parse");
-        assert_eq!(cli.main_paths, vec!["m1.jsonl", "m2.jsonl", "m3.jsonl"]);
-        assert_eq!(cli.base_paths, vec!["b1.jsonl", "b2.jsonl"]);
+        assert_eq!(cli.main_paths, vec!["m1.jsonl", "m2.jsonl"]);
+        assert_eq!(cli.base_paths, vec!["b1.jsonl"]);
+        assert_eq!(cli.signpost_paths, vec!["s1.log"]);
     }
 
     #[test]
-    fn parse_args_rejects_unknown_and_bare_arguments() {
+    fn parse_args_rejects_unknown_bare_and_valueless_flags() {
         assert!(parse_args(&["--main".into(), "m.jsonl".into(), "--bogus".into()]).is_err());
         assert!(parse_args(&["m.jsonl".into()]).is_err());
         assert!(parse_args(&["--main".into()]).is_err());
+        // A repeated flag still owes at least one path of its own.
+        assert!(parse_args(&[
+            "--main".into(),
+            "a.jsonl".into(),
+            "--main".into(),
+            "--base".into(),
+            "b.jsonl".into()
+        ])
+        .is_err());
         assert!(parse_args(&["--budget-ms".into()]).is_err());
         assert!(parse_args(&["--budget-ms".into(), "soon".into()]).is_err());
     }
 
     #[test]
-    fn drag_cycle_sums_begin_preview_commit() {
+    fn hitches_segment_by_scrub_state() {
+        // The scrub window is emitted just after its commit (the shape
+        // the frame monitor produces); it still belongs to that drag.
         let text = [
-            snapshot("voiceTick", "block.1=0"),
-            snapshot("scrubBegin", "block.1=10"),
-            snapshot("scrubPreview", "block.1=10"),
-            snapshot("scrubCommit", "block.1=20"),
-            snapshot("scrubBegin", "block.1=21"),
-            snapshot("scrubCommit", "block.1=22"),
+            event("frame.scrub_window", &[("gapsMs", "10,20")]),
+            event("scrub.begin", &[("state", "speaking")]),
+            event("frame.scrub_window", &[("gapsMs", "30,33,10")]),
+            event("scrub.commit", &[("word", "3")]),
+            event("frame.scrub_window", &[("gapsMs", "40")]),
+            event("frame.tap_window", &[("longestGapMs", "50")]),
+            event("store.write", &[("source", "tick")]),
+            event("store.write", &[("source", "scrub")]),
         ]
         .join("\n");
         let run = analyze(&text, DEFAULT_BUDGET_MS);
-        assert_eq!(run.cycles.len(), 2);
-        assert_eq!(run.cycles[0]["blockTotal"], 20);
-        assert_eq!(run.cycles[1]["blockTotal"], 2);
+        assert_eq!(run.hitches["frame.scrub_window"]["outsideScrub"], (1, 1));
+        assert_eq!(run.hitches["frame.scrub_window"]["duringScrub"], (3, 2));
+        assert_eq!(run.hitches["frame.tap_window"]["outsideScrub"], (1, 1));
+        assert_eq!(run.worst_gap["frame.scrub_window"], 40.0);
+        assert_eq!(run.scrub_begins, 1);
+        assert_eq!(run.scrub_commits, 1);
+        assert_eq!(run.voice_ticks, 1);
+    }
+
+    #[test]
+    fn signpost_line_parses_average_and_rsd() {
+        let text = "noise\nTest Case 'x' measured [Duration (scrub), s] average: 0.003, \
+             relative standard deviation: 65.553%, values: [0.006]\n";
+        let row = parse_signposts("main-1.log", text).expect("signpost row");
+        assert_eq!(row.average_s, 0.003);
+        assert_eq!(row.rsd_percent, 65.553);
+        assert!(parse_signposts("empty.log", "nothing here\n").is_none());
     }
 
     #[test]
     fn unreadable_input_is_an_error_not_an_empty_run() {
-        assert!(load_side(&["/nonexistent/scrubbaseline-run.jsonl".to_string()], DEFAULT_BUDGET_MS).is_err());
+        assert!(
+            load_side(
+                &["/nonexistent/scrubbaseline-run.jsonl".to_string()],
+                DEFAULT_BUDGET_MS
+            )
+            .is_err()
+        );
     }
 }

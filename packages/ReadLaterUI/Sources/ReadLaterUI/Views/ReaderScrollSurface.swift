@@ -53,8 +53,7 @@ struct ReaderDocument<Content: View>: View {
     @Binding var blockFrames: [Int: CGRect]
 
     var body: some View {
-        BodyCounterRegistry.shared.tick("scrollSurface")
-        return content
+        content
             .coordinateSpace(name: ReaderDocumentSpace.name)
             .onPreferenceChange(ReaderBlockFrameKey.self) { frames in
                 DispatchQueue.main.async {
@@ -108,7 +107,6 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: ReaderScrollView, context: Context) {
-        BodyCounterRegistry.shared.tick("scrollSurfaceUpdate")
         let coordinator = context.coordinator
         coordinator.parent = self
         coordinator.host?.rootView = content
@@ -330,7 +328,6 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     }
 
     func updateUIView(_ scrollView: ReaderScrollView, context: Context) {
-        BodyCounterRegistry.shared.tick("scrollSurfaceUpdate")
         let coordinator = context.coordinator
         coordinator.parent = self
         coordinator.update(content: content)

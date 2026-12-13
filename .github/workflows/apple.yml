@@ -483,8 +483,9 @@ jobs:
         run: |
           app=$(find build/e2e/Build/Products -maxdepth 3 -name ReadLater.app -type d | head -1)
           test -n "$app"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Info.plist")" = AppIcon
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist")" = AppIcon
+          test -f "$app/Assets.car"
       - name: zip the products for upload
         working-directory: apps/apple
         run: |
@@ -2028,9 +2029,7 @@ jobs:
           #   voice, voice-pace (playback only), animations, appearance,
           #   locale (pure UI pins, no readback), autoplay and frames
           #   (iOS-only call sites; a macOS launch proves nothing about
-          #   them), bodyCounters (counters move only under Reader wash
-          #   events a launch never fires), and the preset facets other
-          #   than reset.
+          #   them), and the preset facets other than reset.
           # Waiver (owner-accepted): for the token-only set above,
           # inertness rests on token absence in both Release binaries
           # rather than observed runtime effect, because a 3-second
@@ -2176,7 +2175,6 @@ jobs:
               storeDir) value="$INERT_TMP/store" ;;
               snapshot) value="$INERT_TMP/snapshots" ;;
               benchmarkExit) value="firstFrame" ;;
-              bodyCounters) value="1" ;;
               marker) value="3" ;;
               frames) value="" ;;
               *)
@@ -2222,7 +2220,7 @@ jobs:
             fi
             quit_app
           done
-          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames bodyCounters."
+          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
 
   # #184 scrub-baseline measurement: one dispatched ref, one macOS run of
   # the stepwise scrub act, harness outputs uploaded as `scrub-<label>`.

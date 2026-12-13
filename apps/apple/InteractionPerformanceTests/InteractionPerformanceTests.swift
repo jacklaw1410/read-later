@@ -117,9 +117,6 @@ final class InteractionPerformanceTests: XCTestCase {
                 "--debug.voice-pace=\(pace)",
                 "--debug.telemetryDir=\(directory.path)",
                 "--debug.storeDir=\(store.path)",
-                // #184: per-view body counters ride the same telemetry
-                // file the frame counters already publish.
-                "--debug.bodyCounters=1",
             ])
             Self.sharedApp = app
             Self.sharedDirectory = directory
@@ -333,10 +330,10 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     /// #184 stepwise scrub: repeated vertical drags on `readerProgress`
-    /// sweep across block boundaries, so preview ticks fire like a real
+    /// sweep across block boundaries, so wash updates fire like a real
     /// user drag (the M4 latency driver's shape) instead of one tap-to-seek
-    /// commit. Each drag releases into one commit; the preview segments
-    /// between `scrub.begin` and that commit are the measured wash ticks.
+    /// commit. Each drag releases into one commit; frame windows and the
+    /// `scrub` signpost sample the commits the act lands.
     /// If the first drag delivers no commit (synthesis unreliable on this
     /// venue), the act falls back to the old tap-to-seek once and records
     /// the fallback in the drag report, so the failure is evidence in the
@@ -351,9 +348,6 @@ final class InteractionPerformanceTests: XCTestCase {
         let eventsBefore = telemetryEvents()
         let commitsBefore = eventsBefore.filter { $0.event == TelemetryName.scrubCommit }.count
         let beginsBefore = eventsBefore.filter { $0.event == TelemetryName.scrubBegin }.count
-        let previewsBefore = eventsBefore.filter {
-            $0.event == TelemetryName.bodyCounters && $0.fields["segment"] == "scrubPreview"
-        }.count
         let sweep: [CGFloat] = scrubForwardNext ? [0.08, 0.24, 0.40, 0.56, 0.72] : [0.72, 0.56, 0.40, 0.24, 0.08]
         scrubForwardNext.toggle()
         JourneySteps.front(app)
@@ -398,9 +392,6 @@ final class InteractionPerformanceTests: XCTestCase {
             dragsAttempted: fellBackToTap ? 1 : (dragsLanded == sweep.count - 1 ? dragsLanded : dragsLanded + 1),
             dragsCommitted: eventsAfter.filter { $0.event == TelemetryName.scrubCommit }.count - commitsBefore,
             scrubBegins: eventsAfter.filter { $0.event == TelemetryName.scrubBegin }.count - beginsBefore,
-            previewSnapshots: eventsAfter.filter {
-                $0.event == TelemetryName.bodyCounters && $0.fields["segment"] == "scrubPreview"
-            }.count - previewsBefore,
             fellBackToTap: fellBackToTap))
         XCTAssertTrue(
             eventsAfter.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore,
@@ -893,7 +884,6 @@ final class InteractionPerformanceTests: XCTestCase {
         var dragsAttempted: Int
         var dragsCommitted: Int
         var scrubBegins: Int
-        var previewSnapshots: Int
         var fellBackToTap: Bool
     }
 

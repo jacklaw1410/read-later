@@ -41,8 +41,7 @@ public struct LookupCard: View {
     }
 
     public var body: some View {
-        BodyCounterRegistry.shared.tick("lookupCard")
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Text(result.word)
                     .font(Theme.lookupWord())

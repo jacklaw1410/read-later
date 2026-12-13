@@ -92,18 +92,15 @@ not use the Debug launch exit hook. The baseline record states
   frame counters are published from this run as diagnostics; see
   "Frame counters and `XCTHitchMetric`" below.
 
-Body counters (#184): the harness launch passes `--debug.bodyCounters=1`,
-which enables per-view body counts in the UI package. The app session
-snapshots them into telemetry as `body.counters` events segmented by wash
-event (scrub preview, commit, voice tick, drag begin, following scroll);
-`tools/scrubbaseline` analyzes the files. These are container-body counts
-(`BlockView` and above). The wash-drawing leaf (`WashableText`) is not
-ticked, so per-block isolation at the drawing leaf is inferred from the
-per-block cursor design, not measured by these counters; child-fix
-targets from this baseline are container-body counts only. Snapshot
-emission runs one main-loop turn after each wash event, so segment
-attribution is racy at flush boundaries — drag-cycle totals
-(scrubBegin→scrubCommit) are the robust unit.
+Measuring note (#184, Tier 1): ongoing CI observes frame windows and the
+`scrub` signpost only (see below); `tools/scrubbaseline` reduces the
+telemetry those runs already emit. The per-view body-count baseline
+recorded on #23 was a one-off exploration measurement: temporary
+instrumentation was applied on measurement branches only and removed
+after the runs, so those numbers remain the recorded baseline but no
+body-count machinery ships or gates in CI. Treat the frame-window and
+signpost rows as the permanent signals; the #23 tables are historical
+exploration evidence, like the earlier hitch probe.
 
 Lookup ground truth is telemetry, not the card element: the harness
 polls `lookup.start` (word) paired with the following `lookup.hit` or
@@ -355,10 +352,13 @@ The record job runs the same suite without a baseline fetch:
 A `workflow_dispatch` from `main` with the `record_only` input set records
 one run this way and skips the gate jobs. The record job still requires
 `refs/heads/main`, so a branch dispatch with `record_only` records nothing
-and runs no gate. Bootstrap seeding (twenty records on `main`, spread
-over at least two days) uses this input after the rectification lands;
-seeding is operational follow-through after merge, not part of the
-rectification change itself.
+and runs no gate. Bootstrap seeding (twenty records on `main`, recorded
+in one period of back-to-back `record_only` dispatches) uses this input
+after the rectification lands; seeding is operational follow-through
+after merge, not part of the rectification change itself. Compressing
+the seed into one period is a deliberate trade: the seeded window may
+understate day-scale runner drift, which the rolling window absorbs as
+main records keep arriving.
 
 ## Thresholds
 
