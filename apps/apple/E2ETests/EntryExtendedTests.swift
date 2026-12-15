@@ -71,7 +71,7 @@ final class EntryExtendedTests: XCTestCase {
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
         JourneySteps.focus(app, field)
-        clearField(field, in: app)
+        JourneySteps.clearField(field, in: app)
         // Six words: the derived title is the text itself, no ellipsis.
         // Typing the capitalised first letter in one `typeText` call
         // triggers macOS press-and-hold on `s`, which hides the window;
@@ -159,34 +159,11 @@ final class EntryExtendedTests: XCTestCase {
         field.typeKey("x", modifierFlags: .command)
         #else
         JourneySteps.focus(app, field)
-        selectAll(in: app)
+        JourneySteps.selectAll(in: app)
         let cut = app.menuItems["Cut"]
         XCTAssertTrue(cut.waitForExistence(timeout: Waits.state), "no Cut menu over the selection")
         cut.tap()
         #endif
-    }
-
-    /// Empties the prefilled field without touching the board: select all,
-    /// then delete. Typing tests use this; the paste test uses cut.
-    private func clearField(_ field: XCUIElement, in app: XCUIApplication) {
-        #if os(macOS)
-        field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        #else
-        JourneySteps.focus(app, field)
-        selectAll(in: app)
-        field.typeText(XCUIKeyboardKey.delete.rawValue)
-        #endif
-    }
-
-    private func selectAll(in app: XCUIApplication) {
-        let selectAll = app.menuItems["Select All"]
-        XCTAssertTrue(
-            selectAll.waitForExistence(timeout: Waits.state),
-            "no Select All menu over the field"
-        )
-        selectAll.tap()
     }
 
     /// Waits for the element label to read `expected`.

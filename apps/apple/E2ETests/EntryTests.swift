@@ -64,7 +64,7 @@ final class EntryTests: XCTestCase {
 
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
-        clearField(field, in: app)
+        JourneySteps.clearField(field, in: app)
 
         let open = app.buttons[AccessibilityID.entryOpen]
         JourneySteps.tap(app, open)
@@ -74,20 +74,13 @@ final class EntryTests: XCTestCase {
             error.waitForExistence(timeout: Waits.state),
             "a refused Open showed no error"
         )
+        // The Fetch / Clean / Ready steps live inside the loadline
+        // container, so its absence is the steps' absence. (The steps
+        // themselves are accessibility-hidden and cannot be queried.)
         XCTAssertFalse(
             app.descendants(matching: .any)[AccessibilityID.entryLoadline].exists,
             "the loadline stayed rendered above the error"
         )
-        for step in [
-            AccessibilityID.entryStepFetch,
-            AccessibilityID.entryStepClean,
-            AccessibilityID.entryStepReady,
-        ] {
-            XCTAssertFalse(
-                app.descendants(matching: .any)[step].exists,
-                "loadline step \(step) rendered after a refused Open"
-            )
-        }
     }
 
     /// Scenario: The keyboard leaves the chrome pinned (#193 E1)
@@ -95,8 +88,7 @@ final class EntryTests: XCTestCase {
     ///   When the reader focuses the link field
     ///   Then Library / Settings stay below the status bar, unmoved
     ///   And the focused field sits above the keyboard
-    func test_keyboardLeavesChromePinned() throws {
-#if os(iOS)
+    func test_keyboardLeavesChromePinned() {
         let app = AppLauncher.launch()
 
         let field = app.textViews[AccessibilityID.entryLinkField]
@@ -110,7 +102,9 @@ final class EntryTests: XCTestCase {
 
         JourneySteps.focus(app, field)
 
-        // Let keyboard avoidance settle, then compare chrome frames.
+        // Let any keyboard avoidance settle, then compare chrome frames.
+        // macOS has no software keyboard; the same focus-and-compare leg
+        // still proves focusing alone never moves the chrome there.
         let deadline = Date().addingTimeInterval(Waits.state)
         var settledY = library.frame.minY
         while Date() < deadline {
@@ -123,9 +117,10 @@ final class EntryTests: XCTestCase {
             settledY = y
         }
 
-        XCTAssertEqual(library.frame.minY, libraryY, accuracy: 1, "Library chrome moved when the keyboard rose")
-        XCTAssertEqual(settings.frame.minY, settingsY, accuracy: 1, "Settings chrome moved when the keyboard rose")
+        XCTAssertEqual(library.frame.minY, libraryY, accuracy: 1, "Library chrome moved when the field took focus")
+        XCTAssertEqual(settings.frame.minY, settingsY, accuracy: 1, "Settings chrome moved when the field took focus")
 
+#if os(iOS)
         let statusBar = app.statusBars.firstMatch
         if statusBar.exists {
             XCTAssertGreaterThanOrEqual(
@@ -141,29 +136,19 @@ final class EntryTests: XCTestCase {
             "the focused field is covered by the keyboard"
         )
 
+        // Controls stay reachable with the keyboard up: Open is hittable
+        // now, or after scrolling the entry content up.
+        let open = app.buttons[AccessibilityID.entryOpen]
+        XCTAssertTrue(open.waitForExistence(timeout: Waits.state), "the Open button did not appear")
+        var attempts = 0
+        while !open.isHittable && attempts < 3 {
+            field.swipeUp()
+            attempts += 1
+        }
+        XCTAssertTrue(open.isHittable, "Open is not reachable with the keyboard up")
+
         Artefacts.capture(app, name: "ios-entry-keyboard-focused", in: self)
         JourneySteps.dismissKeyboardIfPresent(app)
-#else
-        throw XCTSkip("software keyboard avoidance is iOS-only; no keyboard on macOS")
 #endif
-    }
-
-    /// Empties the prefilled field: select all, then delete.
-    private func clearField(_ field: XCUIElement, in app: XCUIApplication) {
-        #if os(macOS)
-        field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        #else
-        JourneySteps.focus(app, field)
-        field.press(forDuration: 1.2)
-        let selectAll = app.menuItems["Select All"]
-        XCTAssertTrue(
-            selectAll.waitForExistence(timeout: Waits.state),
-            "no Select All menu over the field"
-        )
-        selectAll.tap()
-        app.typeText(XCUIKeyboardKey.delete.rawValue)
-        #endif
     }
 }
