@@ -109,20 +109,24 @@ enum SnapshotHarness {
         // R9: wash the wrapping slots themselves. The unbroken token spans
         // two lines and the CJK run several; each capture must show a chip
         // piece on the glyphs in every row, never one box between lines.
-        // The hit card covers the lower half and blocks wash-following, and
-        // the fixture blocks sit at the end of the document: close the card
-        // and scrub near the end first, or 13/14 capture the middle blocks.
+        // The hit card covers the lower half and blocks wash-following, so
+        // close it first. A scrub jump does not scroll there either: only a
+        // visible block asks to be revealed, and the fixture blocks sit at
+        // the end of the document. Creep the wash forward word by word, as
+        // `advance` does, so following carries the viewport to them.
         app.session?.lookup.closeCard()
         await pause(0.6)
-        app.session?.scrub(toFraction: 0.97)
-        await pause(0.9)
         for (prefix, name) in [
             ("supercalifragilisticexpialidocioussupercalifragilisticexpialidocious", "13-wrapping-token"),
             ("慢讀", "14-cjk"),
         ] {
-            guard let slot = app.session?.spoken.words.first(where: { $0.text.hasPrefix(prefix) })
+            guard let session = app.session,
+                  let slot = session.spoken.words.first(where: { $0.text.hasPrefix(prefix) })
             else { continue }
-            app.session?.simulateWash(toWord: slot.index)
+            while session.washWordIndex < slot.index {
+                session.simulateWash(toWord: min(slot.index, session.washWordIndex + 1))
+                await pause(0.02)
+            }
             await pause(0.9)
             capture(name, into: directory)
         }
