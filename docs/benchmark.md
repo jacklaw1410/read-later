@@ -92,15 +92,24 @@ not use the Debug launch exit hook. The baseline record states
   frame counters are published from this run as diagnostics; see
   "Frame counters and `XCTHitchMetric`" below.
 
-Measuring note (#184, Tier 1): ongoing CI observes frame windows and the
-`scrub` signpost only (see below); `tools/scrubbaseline` reduces the
-telemetry those runs already emit. The per-view body-count baseline
-recorded on #23 was a one-off exploration measurement: temporary
-instrumentation was applied on measurement branches only and removed
-after the runs, so those numbers remain the recorded baseline but no
-body-count machinery ships or gates in CI. Treat the frame-window and
-signpost rows as the permanent signals; the #23 tables are historical
-exploration evidence, like the earlier hitch probe.
+Measuring note (#184, Tier 1): the scrub test measures current main
+only — there is no A/B mode. `tools/scrubbaseline` reduces one set of
+current-run telemetry artifacts to two reported metrics per frame-window
+type (`frame.scrub_window` primary; tap/speed/playback windows share the
+shape): dropped frames per window (median headline, mean, worst window)
+and the worst single gap, with windows/total frames/dropped % as context
+only. Counting is warmup-inclusive. Historical comparison belongs to the
+N=20 window via `benchmark baseline` once hitch rows are promoted into
+records — that promotion is future follow-up work (with per-unit floor
+generalization), not part of #184's PR. Absolute tiers are an
+interpretation guide only, never gate thresholds: isolated drops are
+invisible to a reader, a gap over 33 ms reads as uneven, and over 100 ms
+is a hitch. The per-view body-count baseline recorded on #23 was a
+one-off exploration measurement: temporary instrumentation was applied
+on measurement branches only and removed after the runs; those numbers
+remain the recorded baseline on #23, but no body-count machinery ships
+or gates in CI, and ongoing CI observes frame windows and signposts
+only.
 
 Lookup ground truth is telemetry, not the card element: the harness
 polls `lookup.start` (word) paired with the following `lookup.hit` or
