@@ -379,7 +379,13 @@ final class ReaderSession {
         let count = min(spoken.utteranceCount, spoken.firstWordOfUtterance.count)
         guard count > 0 else { return }
         let current = spoken.utteranceIndex(forWord: washState.wordIndex ?? 0)
-        guard let target = UnitNavigation.clampedUtterance(current: current, delta: delta, count: count) else {
+        let atFirstWord = (washState.wordIndex ?? 0) == spoken.firstWordOfUtterance[current]
+        guard let target = UnitNavigation.clampedUtterance(
+            current: current,
+            atFirstWord: atFirstWord,
+            delta: delta,
+            count: count
+        ) else {
             return
         }
         seekToUtterance(target)

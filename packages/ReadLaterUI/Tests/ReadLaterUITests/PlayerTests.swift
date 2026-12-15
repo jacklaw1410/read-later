@@ -237,13 +237,56 @@ final class PlayerTests: XCTestCase {
     // MARK: - Unit navigation
 
     func testSentenceStepClampsBothEnds() {
-        XCTAssertEqual(UnitNavigation.clampedUtterance(current: 1, delta: 1, count: 3), 2)
-        XCTAssertEqual(UnitNavigation.clampedUtterance(current: 2, delta: 1, count: 3), 2)
-        XCTAssertEqual(UnitNavigation.clampedUtterance(current: 0, delta: -1, count: 3), 0)
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 1, atFirstWord: true, delta: 1, count: 3),
+            2
+        )
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 2, atFirstWord: true, delta: 1, count: 3),
+            2
+        )
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 0, atFirstWord: true, delta: -1, count: 3),
+            0
+        )
+    }
+
+    func testSentenceStepBackRestartsMidSentence() {
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 1, atFirstWord: false, delta: -1, count: 3),
+            1
+        )
+    }
+
+    func testSentenceStepBackFromFirstWordGoesToPrevious() {
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 1, atFirstWord: true, delta: -1, count: 3),
+            0
+        )
+    }
+
+    func testSentenceStepBackStaysInSingleSentenceDocument() {
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 0, atFirstWord: false, delta: -1, count: 1),
+            0
+        )
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 0, atFirstWord: true, delta: -1, count: 1),
+            0
+        )
+    }
+
+    func testForwardSentenceStepUnchangedMidSentence() {
+        XCTAssertEqual(
+            UnitNavigation.clampedUtterance(current: 1, atFirstWord: false, delta: 1, count: 3),
+            2
+        )
     }
 
     func testSentenceStepNeedsSpokenSentences() {
-        XCTAssertNil(UnitNavigation.clampedUtterance(current: 0, delta: 1, count: 0))
+        XCTAssertNil(
+            UnitNavigation.clampedUtterance(current: 0, atFirstWord: true, delta: 1, count: 0)
+        )
     }
 
     func testBlockStepWalksOrderedIDs() {
