@@ -10,6 +10,7 @@ final class SnapshotCaptureTests: XCTestCase {
         "03-reader.png", "04-playing.png", "05-playing-scrolled.png", "06-hold.png",
         "07-footnote.png", "07b-after-note.png", "08-middle-blocks.png", "09-notes.png",
         "10-miss-offer.png", "11-miss-resolved.png", "12-hit.png",
+        "13-wrapping-token.png", "14-cjk.png",
     ]
     private let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
@@ -32,7 +33,7 @@ final class SnapshotCaptureTests: XCTestCase {
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         app.launch()
 
-        let finalCapture = directory.appendingPathComponent("12-hit.png")
+        let finalCapture = directory.appendingPathComponent("14-cjk.png")
         // CI measured about 37 s for the complete run. 180 s leaves a wide
         // margin for a slow runner without hiding a hung harness.
         let deadline = Date().addingTimeInterval(180)

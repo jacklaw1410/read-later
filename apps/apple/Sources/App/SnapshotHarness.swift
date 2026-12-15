@@ -106,6 +106,20 @@ enum SnapshotHarness {
         await pause(0.9)
         capture("12-hit", into: directory)
 
+        // R9: wash the wrapping slots themselves. The unbroken token spans
+        // two lines and the CJK run several; each capture must show a chip
+        // piece on the glyphs in every row, never one box between lines.
+        for (prefix, name) in [
+            ("supercalifragilisticexpialidocioussupercalifragilisticexpialidocious", "13-wrapping-token"),
+            ("慢讀", "14-cjk"),
+        ] {
+            guard let slot = app.session?.spoken.words.first(where: { $0.text.hasPrefix(prefix) })
+            else { continue }
+            app.session?.simulateWash(toWord: slot.index)
+            await pause(0.9)
+            capture(name, into: directory)
+        }
+
         print("[snapshot] wrote \(directory.path)")
         telemetry.flush()
         NSApp.terminate(nil)

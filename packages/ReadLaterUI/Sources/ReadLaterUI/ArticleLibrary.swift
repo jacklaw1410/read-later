@@ -164,6 +164,24 @@ public enum ArticleLibrary {
                 reason: "element: fn",
                 text: "A 2024 study of sustained attention found that readers who held to 140 words per minute recalled 31 percent more detail after one week than readers who skimmed at twice the pace."
             ),
+            // R9 fixture: one unbroken token longer than a line, so its wash
+            // slot wraps. The chip must sit on the glyphs in every row.
+            Block(
+                id: 19,
+                kind: .prose,
+                confidence: 0.95,
+                reason: "element: p",
+                text: "One unbroken token, supercalifragilisticexpialidocioussupercalifragilisticexpialidocious, carries the wash across the line break, and the chip has to follow it onto the next row instead of landing between the lines. That is the whole point of this paragraph."
+            ),
+            // R9 fixture: a whitespace-free CJK run the tokenizer keeps as
+            // one slot. It wraps between glyphs, not at spaces.
+            Block(
+                id: 20,
+                kind: .prose,
+                confidence: 0.95,
+                reason: "element: p",
+                text: "慢讀讓注意力回到句子本身一字一句地停留與咀嚼在每一個段落與每一句話之間速度退場而理解留下來這就是慢讀的練習。"
+            ),
         ]
         return blocks
     }

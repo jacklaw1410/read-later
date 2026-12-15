@@ -206,6 +206,60 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(box.width, 64)
     }
 
+    func testWashFragmentRangesSplitMarkAcrossLines() {
+        // A slot wrapping over three lines: one piece per touched fragment,
+        // clipped to the mark at both ends, disjoint fragments dropped.
+        let mark = NSRange(location: 15, length: 40)
+        let lines = [
+            NSRange(location: 0, length: 20),
+            NSRange(location: 20, length: 20),
+            NSRange(location: 40, length: 20),
+            NSRange(location: 60, length: 20),
+        ]
+        XCTAssertEqual(
+            washFragmentGlyphRanges(markGlyphRange: mark, lineFragmentGlyphRanges: lines),
+            [
+                NSRange(location: 15, length: 5),
+                NSRange(location: 20, length: 20),
+                NSRange(location: 40, length: 15),
+            ]
+        )
+    }
+
+    func testWashFragmentRangesSingleLineMarkIsUnchanged() {
+        let mark = NSRange(location: 5, length: 8)
+        let lines = [
+            NSRange(location: 0, length: 20),
+            NSRange(location: 20, length: 20),
+        ]
+        XCTAssertEqual(
+            washFragmentGlyphRanges(markGlyphRange: mark, lineFragmentGlyphRanges: lines),
+            [mark]
+        )
+    }
+
+    func testWashFragmentRangesEmptyMarkDrawsNothing() {
+        let lines = [NSRange(location: 0, length: 20)]
+        XCTAssertTrue(
+            washFragmentGlyphRanges(
+                markGlyphRange: NSRange(location: NSNotFound, length: 0),
+                lineFragmentGlyphRanges: lines
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            washFragmentGlyphRanges(
+                markGlyphRange: NSRange(location: 0, length: 0),
+                lineFragmentGlyphRanges: lines
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            washFragmentGlyphRanges(
+                markGlyphRange: NSRange(location: 100, length: 5),
+                lineFragmentGlyphRanges: lines
+            ).isEmpty
+        )
+    }
+
     func testWashChipBoxNudgeMovesChipDown() {
         // The nudge is the whole fix for a chip that sits high. Pin it: the
         // default is 4 pt, and a 0 pt nudge is the old centred box.
