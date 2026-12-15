@@ -148,8 +148,8 @@ struct EntryCaptionTests {
     // A refused Open must not leave Fetch / Clean / Ready frozen above
     // the error: the loadline renders only mid-load.
     #expect(EntryState.idle.showsLoadline == false)
-    #expect(EntryState.loading(stage: .fetch, progress: 0.3).showsLoadline)
-    #expect(EntryState.loading(stage: .clean, progress: 0.65).showsLoadline)
+    #expect(EntryState.loading(stage: .fetching, progress: 0.3).showsLoadline)
+    #expect(EntryState.loading(stage: .stripping, progress: 0.65).showsLoadline)
     #expect(EntryState.loading(stage: .ready, progress: 1).showsLoadline)
     #expect(EntryState.refused("No link or text yet.").showsLoadline == false)
 }

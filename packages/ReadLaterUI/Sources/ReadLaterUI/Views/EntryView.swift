@@ -58,13 +58,52 @@ public struct EntryView: View {
     public var body: some View {
         VStack(spacing: 0) {
             chrome
-            // The scroll view owns keyboard avoidance: it shrinks and
-            // scrolls to the focused field, so the chrome above it stays
-            // pinned below the status bar (#193 E1). minHeight keeps the
-            // tap-to-dismiss spacer filling tall screens, as before.
-            GeometryReader { geometry in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+            scrollableForm
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.paper)
+        .toolbar {
+            // Return inserts a newline in the editor, so it needs its own
+            // dismiss path.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { dismissKeyboard() }
+                    .accessibilityIdentifier(AccessibilityID.entryFieldDone)
+            }
+        }
+        .onAppear {
+            // A restored first responder can raise the keyboard before the
+            // user taps anything and cover the controls below the field.
+            dismissKeyboard()
+            telemetry.markEntryReady()
+        }
+    }
+
+    /// The form in a scroll view on iOS only: the scroll view owns
+    /// keyboard avoidance, shrinking and scrolling to the focused field
+    /// so the chrome above it stays pinned below the status bar (#193
+    /// E1), while minHeight keeps the tap-to-dismiss spacer filling tall
+    /// screens. macOS keeps the plain form (and its text editor).
+    @ViewBuilder
+    private var scrollableForm: some View {
+#if os(iOS)
+        GeometryReader { geometry in
+            ScrollView {
+                entryForm
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: geometry.size.height,
+                        alignment: .topLeading
+                    )
+            }
+        }
+#else
+        entryForm
+#endif
+    }
+
+    private var entryForm: some View {
+        VStack(alignment: .leading, spacing: 0) {
                         Text(EntryCopy.heading)
                         .font(Theme.title())
                         .foregroundStyle(Theme.ink)
@@ -146,31 +185,6 @@ public struct EntryView: View {
                         .onTapGesture { dismissKeyboard() }
                     }
                     .padding(.horizontal, Theme.screenGutter)
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: geometry.size.height,
-                        alignment: .topLeading
-                    )
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.paper)
-        .toolbar {
-            // Return inserts a newline in the editor, so it needs its own
-            // dismiss path.
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { dismissKeyboard() }
-                    .accessibilityIdentifier(AccessibilityID.entryFieldDone)
-            }
-        }
-        .onAppear {
-            // A restored first responder can raise the keyboard before the
-            // user taps anything and cover the controls below the field.
-            dismissKeyboard()
-            telemetry.markEntryReady()
-        }
     }
 
     private var isLoading: Bool {
