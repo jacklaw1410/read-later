@@ -29,42 +29,6 @@ on:
     - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
-      # #184 scrub-baseline measurement runs. When scrubLabel is set, every
-      # job below except `scrub-baseline` is skipped and only that job runs:
-      # one dispatched ref, one macOS run, artifacts uploaded. The same job
-      # definition rides the throwaway pre-#107 measurement branch, whose
-      # dispatch inputs point at its Debug E2E bundle instead. Empty label
-      # (every normal dispatch) keeps the full workflow unchanged.
-      scrubLabel:
-        description: "Scrub measurement label, e.g. main-1 or base-1 (empty = normal dispatch)"
-        required: false
-        default: ""
-        type: string
-      scrubConfiguration:
-        description: "Scrub job build configuration"
-        required: false
-        default: "Developer"
-        type: string
-      scrubScheme:
-        description: "Scrub job scheme"
-        required: false
-        default: "ReadLater-InteractionPerformance"
-        type: string
-      scrubBuildOnlyTesting:
-        description: "Scrub job build-for-testing -only-testing value"
-        required: false
-        default: "ReadLaterInteractionPerformanceTests"
-        type: string
-      scrubTestOnlyTesting:
-        description: "Scrub job test -only-testing value"
-        required: false
-        default: "ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testScrubPerformance"
-        type: string
-      scrubDestination:
-        description: "Scrub job test destination"
-        required: false
-        default: "platform=macOS,arch=arm64"
-        type: string
       record_only:
         description: "Record a main benchmark run without running the gate jobs (main only)"
         type: boolean
@@ -99,7 +63,6 @@ env:
 jobs:
   lint:
     name: lint
-    if: github.event.inputs.scrubLabel == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -140,7 +103,6 @@ jobs:
 
   contracts:
     name: contracts
-    if: github.event.inputs.scrubLabel == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -154,7 +116,6 @@ jobs:
 
   unit-macos:
     name: unit-macos
-    if: github.event.inputs.scrubLabel == ''
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
@@ -200,7 +161,6 @@ jobs:
 
   unit-linux:
     name: unit-linux
-    if: github.event.inputs.scrubLabel == ''
     runs-on: ubuntu-24.04
     container: swift:6.4.2-noble
     steps:
@@ -247,10 +207,9 @@ jobs:
   build-developer-macos:
     name: build-developer (macos)
     if: >-
-      github.event.inputs.scrubLabel == '' &&
-      (github.event_name == 'pull_request' ||
+      github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')))
+      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -409,10 +368,9 @@ jobs:
   build-developer-ios:
     name: build-developer (ios simulator)
     if: >-
-      github.event.inputs.scrubLabel == '' &&
-      (github.event_name == 'schedule' ||
+      github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -512,10 +470,9 @@ jobs:
   e2e-core:
     name: e2e-core (${{ matrix.platform }})
     if: >-
-      github.event.inputs.scrubLabel == '' &&
-      (github.event_name == 'pull_request' ||
+      github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')))
+      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
     needs: build-developer-macos
     runs-on: xcode-27
     timeout-minutes: 20
@@ -659,10 +616,9 @@ jobs:
   e2e-full:
     name: e2e-full (${{ matrix.platform }})
     if: >-
-      github.event.inputs.scrubLabel == '' &&
-      (github.event_name == 'schedule' ||
+      github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     needs: build-developer-ios
     runs-on: xcode-27
     # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
@@ -856,7 +812,6 @@ jobs:
   gate:
     name: gate (${{ matrix.suite }})
     if: >-
-      github.event.inputs.scrubLabel == '' &&
       (github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch') &&
       inputs.record_only != true
@@ -912,8 +867,10 @@ jobs:
       # Diagnostics only: warn-only, never a gate.
       READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
       TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      TEST_RUNNER_READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1140,6 +1097,12 @@ jobs:
                   cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
                 fi
               fi
+              if [ ! -s artifacts/benchmark/scrub-drag-report.json ]; then
+                found="$(pick_latest_attachment 'scrub-drag-report_')"
+                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/scrub-drag-report.json || true
+                fi
+              fi
             fi
           fi
           {
@@ -1168,6 +1131,9 @@ jobs:
               echo "Warm-ups excluded per type (tap drops play+pause warm-ups): $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations per kind: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Counting: $(jq -r '.counting // "unknown"' artifacts/benchmark/frame-counters.json). Published before the harness deleted its telemetry directory; counts and main telemetry (\`interaction-telemetry.jsonl\`) are in the \`benchmark-interaction\` artifact."
             else
               echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
+            fi
+            if [ -s artifacts/benchmark/scrub-drag-report.json ]; then
+              echo "Scrub drag report: $(jq -r '"\(length) iterations, drags committed \(map(.dragsCommitted) | add) / attempted \(map(.dragsAttempted) | add), tap fallbacks \(map(select(.fellBackToTap)) | length)"' artifacts/benchmark/scrub-drag-report.json 2>/dev/null || echo present) (in the \`benchmark-interaction\` artifact)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ ! -s artifacts/benchmark/frame-counters.json ]; then
@@ -1457,7 +1423,7 @@ jobs:
 
   record:
     name: record (${{ matrix.suite }})
-    if: github.event.inputs.scrubLabel == '' && github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
     timeout-minutes: 45
     # build-developer-macos runs on the same push/dispatch events, so the
@@ -1736,7 +1702,6 @@ jobs:
 
   release-guard:
     name: release-guard
-    if: github.event.inputs.scrubLabel == ''
     runs-on: xcode-27
     # 30 (was 20): the job now also builds the macOS Production binary and
     # launches it once per developer flag for the inert-launch proof.
@@ -2221,124 +2186,4 @@ jobs:
             quit_app
           done
           echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
-
-  # #184 scrub-baseline measurement: one dispatched ref, one macOS run of
-  # the stepwise scrub act, harness outputs uploaded as `scrub-<label>`.
-  # Runs only when the workflow_dispatch `scrubLabel` input is set; every
-  # other job above is gated off in that case, so a measurement dispatch
-  # costs one runner instead of the full workflow. The pre-#107 side runs
-  # this same job from its measurement branch with Debug/E2E inputs.
-  scrub-baseline:
-    name: scrub-baseline (${{ inputs.scrubLabel }})
-    if: github.event.inputs.scrubLabel != ''
-    runs-on: xcode-27
-    timeout-minutes: 35
-    env:
-      READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
-      TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      TEST_RUNNER_READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
-    steps:
-      - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-      - name: stub Developer.xcconfig for xcodegen
-        working-directory: apps/apple
-        run: |
-          if [ ! -f Config/Developer.xcconfig ] && [ -f Config/Developer.xcconfig.example ]; then
-            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
-          fi
-      - name: install xcodegen if missing
-        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
-      - name: generate project
-        working-directory: apps/apple
-        run: xcodegen generate
-      - name: build for testing
-        working-directory: apps/apple
-        run: |
-          xcodebuild build-for-testing \
-            -project ReadLater.xcodeproj \
-            -scheme "${{ inputs.scrubScheme }}" \
-            -configuration "${{ inputs.scrubConfiguration }}" \
-            -destination "${{ inputs.scrubDestination }}" \
-            -derivedDataPath build/e2e \
-            -only-testing:${{ inputs.scrubBuildOnlyTesting }} \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO
-      - name: run the scrub measurement
-        id: scrubtest
-        continue-on-error: true
-        working-directory: apps/apple
-        run: |
-          rm -rf "artifacts/scrub-${{ inputs.scrubLabel }}.xcresult"
-          mkdir -p artifacts
-          xcodebuild test-without-building \
-            -project ReadLater.xcodeproj \
-            -scheme "${{ inputs.scrubScheme }}" \
-            -configuration "${{ inputs.scrubConfiguration }}" \
-            -destination "${{ inputs.scrubDestination }}" \
-            -derivedDataPath build/e2e \
-            -resultBundlePath "artifacts/scrub-${{ inputs.scrubLabel }}.xcresult" \
-            -only-testing:${{ inputs.scrubTestOnlyTesting }} \
-            CODE_SIGNING_ALLOWED=NO
-      - name: recover harness outputs and record runner facts
-        if: always()
-        working-directory: apps/apple
-        run: |
-          set -uo pipefail
-          mkdir -p artifacts/benchmark
-          BUNDLE="artifacts/scrub-${{ inputs.scrubLabel }}.xcresult"
-          if [ -d "$BUNDLE" ] && { [ ! -s "${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl" ] || [ ! -s "${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json" ]; }; then
-            xcrun xcresulttool export attachments --path "$BUNDLE" --output-path artifacts/attachments >/dev/null 2>&1 || true
-            manifest=artifacts/attachments/manifest.json
-            if [ -f "$manifest" ]; then
-              pick_latest() {
-                jq -r --arg prefix "$1" '[.[] | .attachments[] | select(.suggestedHumanReadableName | startswith($prefix)) | {t: (.timestamp // 0), f: .exportedFileName}] | sort_by(.t) | last | .f // empty' "$manifest" 2>/dev/null | head -1
-              }
-              for pair in "interaction-telemetry_:interaction-telemetry.jsonl" "scrub-drag-report_:scrub-drag-report.json" "frame-counters_:frame-counters.json"; do
-                prefix="${pair%%:*}"; dest="${pair##*:}"
-                if [ ! -s "${{ github.workspace }}/artifacts/benchmark/$dest" ]; then
-                  found="$(pick_latest "$prefix")"
-                  if [ -n "$found" ] && [ -f "artifacts/attachments/$found" ]; then
-                    cp "artifacts/attachments/$found" "${{ github.workspace }}/artifacts/benchmark/$dest" || true
-                  fi
-                fi
-              done
-            fi
-          fi
-          {
-            echo "### scrub-baseline ${{ inputs.scrubLabel }}"
-            echo
-            echo "- Ref: \`${{ github.ref }}\` (${{ github.sha }})"
-            echo "- Runner label: \`xcode-27\`"
-            echo "- Runner image: \`${ImageVersion:-unknown}\`"
-            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
-            echo "- Toolchain: \`$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')\`"
-            echo "- Configuration: \`${{ inputs.scrubConfiguration }}\`, scheme \`${{ inputs.scrubScheme }}\`"
-            echo "- Test outcome: \`${{ steps.scrubtest.outcome }}\`"
-            for f in interaction-telemetry.jsonl scrub-drag-report.json frame-counters.json; do
-              p="${{ github.workspace }}/artifacts/benchmark/$f"
-              if [ -s "$p" ]; then echo "- $f: present ($(wc -c < "$p" | tr -d ' ') bytes)"; else echo "- $f: MISSING"; fi
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-          ls -la "${{ github.workspace }}/artifacts/benchmark" || true
-      - name: upload run artifacts
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: scrub-${{ inputs.scrubLabel }}
-          path: |
-            apps/apple/artifacts/scrub-${{ inputs.scrubLabel }}.xcresult
-            ${{ github.workspace }}/artifacts/benchmark/
-          if-no-files-found: warn
-          retention-days: 30
-      - name: fail when the test step failed
-        if: steps.scrubtest.outcome == 'failure'
-        run: |
-          echo "::error::scrub measurement test failed; see artifacts for telemetry and drag report"
-          exit 1
 
