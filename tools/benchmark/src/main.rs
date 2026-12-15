@@ -32,6 +32,7 @@ mod model;
 mod regime;
 mod render;
 mod report;
+mod scrub;
 mod xcresult;
 
 use std::fs;
@@ -74,7 +75,8 @@ usage:
                    --out-baseline <json> --out-classification <json>
   benchmark history --record <json> [--history <json>] [--latest <json>]
                     --out <json>
-  benchmark generate --manifest <json> --out <swift> [--check]";
+  benchmark generate --manifest <json> --out <swift> [--check]
+  benchmark scrub [--budget-ms <ms>] <telemetry.jsonl-or-dir>...";
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -91,6 +93,7 @@ fn main() -> ExitCode {
         "baseline" => command_baseline(rest),
         "history" => command_history(rest),
         "generate" => command_generate(rest),
+        "scrub" => command_scrub(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -104,6 +107,11 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn command_scrub(raw: &[String]) -> Result<(), String> {
+    print!("{}", scrub::run(raw)?);
+    Ok(())
 }
 
 fn command_export(raw: &[String]) -> Result<(), String> {

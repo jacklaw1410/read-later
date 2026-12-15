@@ -93,7 +93,7 @@ not use the Debug launch exit hook. The baseline record states
   "Frame counters and `XCTHitchMetric`" below.
 
 Measuring note (#184, Tier 1): the scrub test measures current main
-only — there is no A/B mode. `tools/scrubbaseline` reduces one set of
+only — there is no A/B mode. `benchmark scrub` reduces one set of
 current-run telemetry artifacts to two reported metrics per frame-window
 type (`frame.scrub_window` primary; tap/speed/playback windows share the
 shape): dropped frames per window (median headline, mean, worst window)

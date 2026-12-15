@@ -1,28 +1,27 @@
-//! #184 scrub-baseline analysis (single-side, harness outputs only).
+//! `benchmark scrub`: #184 frame-window hitch metrics for one set of
+//! current-run telemetry artifacts (single-side, harness outputs only).
 //!
-//! Reads one set of current-run telemetry artifacts (files or
-//! directories of `*.jsonl`) and reports, per frame-window type, the
-//! two hitch metrics: dropped frames per window (median headline,
-//! mean, worst window) and the worst single gap. Windows/total-frames/
-//! dropped-% are context only. Counting is warmup-inclusive: every
-//! window event in every input file.
+//! Reads files or directories of `*.jsonl` given as positional paths
+//! and reports, per frame-window type, the two hitch metrics: dropped
+//! frames per window (median headline, mean, worst window) and the
+//! worst single gap. Windows/total-frames/dropped-% are context only.
+//! Counting is warmup-inclusive: every window event in every input
+//! file.
 //!
 //! A dropped frame is a recorded frame gap over the budget
 //! (`--budget-ms`, default 16.68). Windows that carry only a longest
 //! gap contribute one dropped frame when that gap is over budget,
 //! matching the harness frame-counter convention. Historical
 //! comparison against a recorded baseline belongs to the benchmark
-//! N=20 window once hitch rows are promoted into records; this tool
-//! measures current runs only.
+//! N=20 window once hitch rows are promoted into records; this
+//! subcommand measures current runs only.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 const DEFAULT_BUDGET_MS: f64 = 16.68;
-const USAGE: &str = "usage: scrubbaseline [--budget-ms N] <telemetry.jsonl-or-dir>... \
+const USAGE: &str = "usage: benchmark scrub [--budget-ms N] <telemetry.jsonl-or-dir>... \
      (positional paths only; directories are read recursively for *.jsonl)";
 
 #[derive(Default, Debug)]
@@ -255,44 +254,24 @@ fn report(windows: &BTreeMap<String, WindowStats>, files: usize, budget_ms: f64)
     out
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let cli = match parse_args(&args) {
-        Ok(cli) => cli,
-        Err(error) => {
-            eprintln!("scrubbaseline: {error}");
-            eprintln!("{USAGE}");
-            return ExitCode::FAILURE;
-        }
-    };
+/// Runs the `scrub` subcommand over argv after the command word and
+/// returns the Markdown report. Okay(usage) for `--help` so the caller
+/// prints it and reports success.
+pub fn run(args: &[String]) -> Result<String, String> {
+    let cli = parse_args(args).map_err(|error| format!("{error}\n{USAGE}"))?;
     if cli.help {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
+        return Ok(format!("{USAGE}\n"));
     }
     if cli.inputs.is_empty() {
-        eprintln!("{USAGE}");
-        return ExitCode::FAILURE;
+        return Err(USAGE.to_string());
     }
     // Count expanded files for the header without reading twice.
     let mut file_count = 0;
     for input in &cli.inputs {
-        match expand_input(input) {
-            Ok(files) => file_count += files.len(),
-            Err(error) => {
-                eprintln!("scrubbaseline: {error}");
-                return ExitCode::FAILURE;
-            }
-        }
+        file_count += expand_input(input)?.len();
     }
-    let windows = match load(&cli.inputs, cli.budget_ms) {
-        Ok(windows) => windows,
-        Err(error) => {
-            eprintln!("scrubbaseline: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    print!("{}", report(&windows, file_count, cli.budget_ms));
-    ExitCode::SUCCESS
+    let windows = load(&cli.inputs, cli.budget_ms)?;
+    Ok(report(&windows, file_count, cli.budget_ms))
 }
 
 #[cfg(test)]
@@ -373,7 +352,7 @@ mod tests {
 
     #[test]
     fn directory_inputs_expand_and_missing_paths_fail() {
-        let dir = std::env::temp_dir().join(format!("scrubbaseline-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("benchmark-scrub-test-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("run.jsonl");
         fs::write(&file, sample()).expect("write sample");
@@ -382,7 +361,7 @@ mod tests {
         assert_eq!(windows["frame.scrub_window"].dropped_per_window.len(), 3);
         let _ = fs::remove_dir_all(&dir);
         assert!(load(
-            &["/nonexistent/scrubbaseline-run.jsonl".to_string()],
+            &["/nonexistent/benchmark-scrub-run.jsonl".to_string()],
             DEFAULT_BUDGET_MS
         )
         .is_err());
