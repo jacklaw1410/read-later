@@ -109,6 +109,13 @@ enum SnapshotHarness {
         // R9: wash the wrapping slots themselves. The unbroken token spans
         // two lines and the CJK run several; each capture must show a chip
         // piece on the glyphs in every row, never one box between lines.
+        // The hit card covers the lower half and blocks wash-following, and
+        // the fixture blocks sit at the end of the document: close the card
+        // and scrub near the end first, or 13/14 capture the middle blocks.
+        app.session?.lookup.closeCard()
+        await pause(0.6)
+        app.session?.scrub(toFraction: 0.97)
+        await pause(0.9)
         for (prefix, name) in [
             ("supercalifragilisticexpialidocioussupercalifragilisticexpialidocious", "13-wrapping-token"),
             ("慢讀", "14-cjk"),
