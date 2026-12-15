@@ -26,6 +26,13 @@ public enum EntryState: Sendable, Equatable {
     case idle
     case loading(stage: EntryStage, progress: Double)
     case refused(String)
+
+    /// True only mid-load. Idle and refused render no Fetch / Clean /
+    /// Ready loadline, so no frozen steps sit above the error (#193 E2).
+    public var showsLoadline: Bool {
+        if case .loading = self { return true }
+        return false
+    }
 }
 
 /// Every reader-facing string on the entry screen, in one type.

@@ -21,8 +21,6 @@ public struct EntryView: View {
 
     @State private var inputText: String
     @State private var state: EntryState = .idle
-    @State private var hasAttempted = false
-    @State private var settledStage: EntryStage?
     @State private var pulseOn = false
     @State private var shimmerX: CGFloat = -80
     @State private var pasteHover = false
@@ -60,7 +58,13 @@ public struct EntryView: View {
     public var body: some View {
         VStack(spacing: 0) {
             chrome
-            VStack(alignment: .leading, spacing: 0) {
+            // The scroll view owns keyboard avoidance: it shrinks and
+            // scrolls to the focused field, so the chrome above it stays
+            // pinned below the status bar (#193 E1). minHeight keeps the
+            // tap-to-dismiss spacer filling tall screens, as before.
+            GeometryReader { geometry in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
                 Text(EntryCopy.heading)
                 .font(Theme.title())
                 .foregroundStyle(Theme.ink)
@@ -114,7 +118,7 @@ public struct EntryView: View {
             .accessibilityLabel(isLoading ? EntryCopy.opening : EntryCopy.open)
             .accessibilityIdentifier(AccessibilityID.entryOpen)
             // Feedback expands below Open. Open never moves.
-            if hasAttempted {
+            if state.showsLoadline {
                 loadline
                     .padding(.top, 12)
             }
@@ -142,6 +146,13 @@ public struct EntryView: View {
                 .onTapGesture { dismissKeyboard() }
             }
             .padding(.horizontal, Theme.screenGutter)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: geometry.size.height,
+                alignment: .topLeading
+            )
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.paper)
@@ -367,7 +378,7 @@ public struct EntryView: View {
         switch state {
         case .idle: return 0
         case .loading(let stage, _): return stage.progress
-        case .refused: return settledStage?.progress ?? 0
+        case .refused: return 0
         }
     }
 
@@ -376,7 +387,7 @@ public struct EntryView: View {
         switch state {
         case .idle: return nil
         case .loading(let stage, _): return stepIndex(for: stage)
-        case .refused: return settledStage.map(stepIndex)
+        case .refused: return nil
         }
     }
 
@@ -397,7 +408,7 @@ public struct EntryView: View {
     }
 
     /// The loadline: progress bar, Fetch / Clean / Ready ticks, status line.
-    /// Hidden until the first Open; steps stay out of the AT tree.
+    /// Rendered only while loading; steps stay out of the AT tree.
     @ViewBuilder
     private var loadline: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -457,6 +468,7 @@ public struct EntryView: View {
                 .foregroundStyle(Theme.inkSecondary)
                 .accessibilityAddTraits(.updatesFrequently)
         }
+        .accessibilityIdentifier(AccessibilityID.entryLoadline)
         .onAppear {
             if !reduceMotion {
                 withAnimation(
@@ -504,7 +516,6 @@ public struct EntryView: View {
     }
 
     private func setLoading(_ stage: EntryStage) {
-        settledStage = stage
         state = .loading(stage: stage, progress: stage.progress)
     }
 
@@ -520,7 +531,6 @@ public struct EntryView: View {
     }
 
     private func open() {
-        hasAttempted = true
         if trimmedInput.isEmpty {
             state = .refused(
                 clipboardEmpty ? EntryCopy.emptyRefusalNoClipboard : EntryCopy.emptyRefusal

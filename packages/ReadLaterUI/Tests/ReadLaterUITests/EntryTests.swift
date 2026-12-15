@@ -142,12 +142,25 @@ struct EntryCaptionTests {
     #expect(EntryStage.allCases.map { Int($0.progress * 100) } == [30, 65, 100])
 }
 
+// MARK: - Loadline visibility (#193 E2)
+
+@Test func loadlineShowsOnlyWhileLoading() {
+    // A refused Open must not leave Fetch / Clean / Ready frozen above
+    // the error: the loadline renders only mid-load.
+    #expect(EntryState.idle.showsLoadline == false)
+    #expect(EntryState.loading(stage: .fetch, progress: 0.3).showsLoadline)
+    #expect(EntryState.loading(stage: .clean, progress: 0.65).showsLoadline)
+    #expect(EntryState.loading(stage: .ready, progress: 1).showsLoadline)
+    #expect(EntryState.refused("No link or text yet.").showsLoadline == false)
+}
+
 @Test func stripIdentifiersAreUnique() {
     let ids = [
         AccessibilityID.entryStrip, AccessibilityID.entryError,
         AccessibilityID.entryPaste, AccessibilityID.entryPasteLabel,
         AccessibilityID.entryStepFetch,
         AccessibilityID.entryStepClean, AccessibilityID.entryStepReady,
+        AccessibilityID.entryLoadline,
     ]
     #expect(ids.allSatisfy { !$0.isEmpty })
     #expect(Set(ids).count == ids.count)
