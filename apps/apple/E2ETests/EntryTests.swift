@@ -100,11 +100,17 @@ final class EntryTests: XCTestCase {
         let libraryY = library.frame.minY
         let settingsY = settings.frame.minY
 
+#if os(iOS)
         JourneySteps.focus(app, field)
+#else
+        // macOS has no software keyboard and its AX snapshot reports the
+        // editor disabled to JourneySteps.tap's enabled-wait, though a
+        // direct click lands (clearField relies on the same click).
+        field.click()
+#endif
 
         // Let any keyboard avoidance settle, then compare chrome frames.
-        // macOS has no software keyboard; the same focus-and-compare leg
-        // still proves focusing alone never moves the chrome there.
+        // The macOS leg still proves focusing alone never moves chrome.
         let deadline = Date().addingTimeInterval(Waits.state)
         var settledY = library.frame.minY
         while Date() < deadline {
