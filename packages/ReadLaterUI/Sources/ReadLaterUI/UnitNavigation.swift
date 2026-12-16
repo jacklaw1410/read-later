@@ -3,10 +3,17 @@
 /// `firstWordOfUtterance` and the block to a word through `byBlock`.
 public enum UnitNavigation {
     /// Target utterance stepping `delta` from `current`. Clamped to the
-    /// spoken range. Nil only when there is nothing spoken.
-    public static func clampedUtterance(current: Int, delta: Int, count: Int) -> Int? {
+    /// spoken range. Stepping back while mid-utterance targets the current
+    /// utterance so the wash restarts it first. Nil only when nothing spoken.
+    public static func clampedUtterance(
+        current: Int,
+        atFirstWord: Bool,
+        delta: Int,
+        count: Int
+    ) -> Int? {
         guard count > 0 else { return nil }
-        return min(max(current + delta, 0), count - 1)
+        let target = delta < 0 && !atFirstWord ? current : current + delta
+        return min(max(target, 0), count - 1)
     }
 
     /// Target block id stepping `delta` through `orderedIDs`. An unknown

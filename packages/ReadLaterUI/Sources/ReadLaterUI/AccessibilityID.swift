@@ -15,6 +15,7 @@ public enum AccessibilityID {
     // tests query the constants, never the strings.
     public static let entryStrip = "entry.strip"
     public static let entryError = "entry.error"
+    public static let entryLoadline = "entry.loadline"
     public static let entryPaste = "entry.paste"
     public static let entryPasteLabel = "entry.paste.label"
     public static let entryStepFetch = "entry.step.fetch"
