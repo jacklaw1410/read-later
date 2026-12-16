@@ -67,8 +67,11 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
-        .frame(minWidth: 380, minHeight: 560)
 #if os(macOS)
+        // macOS window floor only. On iOS a fixed minHeight fights the
+        // keyboard-shrunk viewport and keyboard avoidance translates the
+        // whole view up under the status bar (#193 E1).
+        .frame(minWidth: 380, minHeight: 560)
         .onAppear {
             #if DEBUG || DEVELOPER
             let options = LaunchOptions()
