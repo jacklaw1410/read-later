@@ -10,7 +10,8 @@ import ReadLaterCore
 /// spoken filled by the builder so the invariant holds by construction.
 ///
 /// Order: nav first as page chrome, then prose, heading, code, table, figure,
-/// math, quote, pull quote, embed, list, aside, and the footnote body. The
+/// math, quote, pull quote, embed, ordered and unordered list items, aside,
+/// and the footnote body. The
 /// fifth prose block carries the footnote marker that the footnote body
 /// answers. The rare word susurrus and the accented word café exercise the
 /// miss card and the accent path without editing data.
@@ -147,22 +148,55 @@ public enum ArticleLibrary {
                 reason: "element: iframe",
                 text: "Embedded video player · audio skips"
             ),
+            // Per-item list blocks, so the snapshot harness shows the
+            // ordinals and the unordered bullet in the reader gutter.
             Block(
                 id: 16,
                 kind: .list,
                 confidence: 0.93,
                 reason: "element: li",
-                text: "Keep the phone in another room while you read.\nGive each essay twenty unbroken minutes before judging it.\nReread the passage that resisted you; resistance marks the place where the meaning lives."
+                text: "Keep the phone in another room while you read.",
+                ordinal: 1
             ),
             Block(
                 id: 17,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Give each essay twenty unbroken minutes before judging it.",
+                ordinal: 2
+            ),
+            Block(
+                id: 18,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Reread the passage that resisted you; resistance marks the place where the meaning lives.",
+                ordinal: 3
+            ),
+            Block(
+                id: 19,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Put the phone in another room before you start."
+            ),
+            Block(
+                id: 20,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Make tea and sit where the light falls on the page."
+            ),
+            Block(
+                id: 21,
                 kind: .aside,
                 confidence: 0.9,
                 reason: "element: aside",
                 text: "A note on difficulty: hard passages are not broken passages. Law, science, and poetry all ask for rereading, and the rereading is the reading. Confusion is often the feeling of comprehension arriving early."
             ),
             Block(
-                id: 18,
+                id: 22,
                 kind: .footnoteBody,
                 confidence: 0.9,
                 reason: "element: fn",

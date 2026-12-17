@@ -91,12 +91,40 @@ public struct BlockView: View {
             } else {
                 quoteBody
             }
-        case .prose, .list, .aside, .cjk:
+        case .list:
+            if block.isSkippedByAudio {
+                SkipShell(label: block.kind.skipChipLabel) { listBody { skippedProseBody } }
+            } else {
+                listBody { proseBody }
+            }
+        case .prose, .aside, .cjk:
             if block.isSkippedByAudio {
                 SkipShell(label: block.kind.skipChipLabel) { skippedProseBody }
             } else {
                 proseBody
             }
+        }
+    }
+
+    /// Hanging indent for list items. The marker lives in a gutter outside
+    /// the spoken block text, so slot offsets and the spoken-slice invariant
+    /// stay untouched. Voice already speaks the ordinal and stays silent for
+    /// the bullet, so the marker is hidden from accessibility.
+    private func listBody<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: Theme.inlineGap) {
+            if let marker = listMarker(for: block) {
+                Text(marker)
+                    .font(Theme.body())
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.inkSecondary)
+                    .frame(
+                        minWidth: ReaderMetrics.listMarkerGutter,
+                        minHeight: ReaderMetrics.bodyLineHeight,
+                        alignment: .trailing
+                    )
+                    .accessibilityHidden(true)
+            }
+            content()
         }
     }
 
@@ -429,6 +457,16 @@ public struct BlockView: View {
             return [trimmed]
         }
     }
+}
+
+/// Marker drawn in the gutter beside one list item, or nil for every other
+/// kind. Ordered items number from the stored one-based `ordinal`; unordered
+/// items draw a bullet. Voice speaks the ordinal and stays silent for the
+/// bullet, so the marker is visual only.
+public func listMarker(for block: Block) -> String? {
+    guard block.kind == .list else { return nil }
+    if let ordinal = block.ordinal { return "\(ordinal)." }
+    return "•"
 }
 
 /// A skip shell: transparent ghost indent, not a box. One solid 2 pt hairline
