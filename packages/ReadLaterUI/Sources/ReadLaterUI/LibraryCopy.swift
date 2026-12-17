@@ -1,13 +1,13 @@
 import Foundation
 
+/// Copy shared by every sheet chrome.
+public enum SheetCopy {
+    public static let close = "Close"
+}
+
 /// Every reader-facing string and rule on the library screen, in one type.
 /// The view reads these values, and the tests read the same values, so the
 /// place line and the first-run rule cannot drift apart.
-/// Copy shared by every sheet chrome.
-public enum SheetCopy {
-    public static let close = SheetCopy.close
-}
-
 public enum LibraryCopy {
     public static let title = "Library"
     public static let close = SheetCopy.close
