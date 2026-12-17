@@ -37,11 +37,13 @@ enum SnapshotHarness {
         app.isLibraryPresented = true
         await pause(0.7)
         captureSheet("01b-library", into: directory)
+        await captureSheetChromeMatrix(base: "01b-library", into: directory)
         app.isLibraryPresented = false
         await pause(0.6)
         app.isSettingsPresented = true
         await pause(0.7)
         captureSheet("01c-settings", into: directory)
+        await captureSheetChromeMatrix(base: "01c-settings", into: directory)
         app.isSettingsPresented = false
         await pause(0.6)
 
@@ -271,6 +273,46 @@ enum SnapshotHarness {
             return
         }
         capture(name, window: sheet, into: directory)
+    }
+
+    /// Captures the open sheet at both phone widths in light and dark, proving
+    /// Library and Settings share the sheet chrome metrics.
+    private static func captureSheetChromeMatrix(base: String, into directory: URL) async {
+        let originalAppearance = NSApp.appearance
+        let appearances: [(NSAppearance.Name, String)] = [
+            (.aqua, "light"),
+            (.darkAqua, "dark"),
+        ]
+        for (name, label) in appearances {
+            let appearance = NSAppearance(named: name)
+            NSApp.appearance = appearance
+            for window in NSApp.windows { window.appearance = appearance }
+            await pause(0.25)
+            for width in [CGFloat(390), 430] {
+                await pinSheetWidth(width)
+                await pause(0.25)
+                captureSheet("\(base)-\(Int(width))-\(label)", into: directory)
+            }
+        }
+        NSApp.appearance = originalAppearance
+        for window in NSApp.windows { window.appearance = originalAppearance }
+        await pause(0.25)
+    }
+
+    private static func pinSheetWidth(_ width: CGFloat) async {
+        for _ in 0 ..< 20 {
+            guard let sheet = mainWindow()?.attachedSheet ?? NSApp.keyWindow else {
+                await pause(0.05)
+                continue
+            }
+            sheet.isRestorable = false
+            let actual = sheet.contentView?.bounds.size ?? .zero
+            if abs(actual.width - width) < 1 { return }
+            let height = actual.height > 0 ? actual.height : 600
+            sheet.setContentSize(NSSize(width: width, height: height))
+            await pause(0.05)
+        }
+        print("[snapshot] sheet did not take width \(Int(width))")
     }
 
     private static func capture(_ name: String, window: NSWindow, into directory: URL) {

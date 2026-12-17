@@ -16,6 +16,7 @@ public enum LibraryCopy {
     public static let cancel = "Cancel"
     public static let finished = "Finished"
     public static let saved = "Saved"
+    public static let opening = "Opening"
     public static let actions = "Article actions"
 
     /// Library failures and refusals, in one line each. The view shows one at a

@@ -14,50 +14,95 @@ import AppKit
 public struct SettingsView: View {
     private let packs: any CapabilityPacks
     private let diagnostics: any DiagnosticsExporting
+    private let onClose: (() -> Void)?
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
     @AppStorage(HandednessStore.storageKey) private var playOnTrailing = true
+    @Environment(\.dismiss) private var dismiss
 
-    public init(packs: any CapabilityPacks, diagnostics: any DiagnosticsExporting) {
+    public init(
+        packs: any CapabilityPacks,
+        diagnostics: any DiagnosticsExporting,
+        onClose: (() -> Void)? = nil
+    ) {
         self.packs = packs
         self.diagnostics = diagnostics
+        self.onClose = onClose
     }
 
     public var body: some View {
         NavigationStack {
-            List {
-                Section("Appearance") {
-                    Picker("Appearance", selection: $appearance) {
-                        ForEach(Appearance.allCases, id: \.rawValue) { option in
-                            Text(option.title).tag(option.rawValue)
+            SheetChrome(title: "Settings", onClose: close) {
+                List {
+                    Section {
+                        Picker("Appearance", selection: $appearance) {
+                            ForEach(Appearance.allCases, id: \.rawValue) { option in
+                                Text(option.title).tag(option.rawValue)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityLabel("Appearance")
+                        .accessibilityIdentifier(AccessibilityID.settingsAppearance)
+                        .sheetRowChrome()
+                    } header: {
+                        sectionTitle("Appearance")
+                    }
+                    Section {
+                        Picker("Side", selection: $playOnTrailing) {
+                            Text("Right").tag(true)
+                            Text("Left").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityLabel("Play button side")
+                        .accessibilityIdentifier(AccessibilityID.settingsHandedness)
+                        .sheetRowChrome()
+                    } header: {
+                        sectionTitle("Play button")
+                    }
+                    Section {
+                        NavigationLink("Dictionaries") {
+                            DictionariesSettings(packs: packs)
+                        }
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.ink)
+                        .sheetRowChrome()
+                        if diagnostics.isEnabled {
+                            NavigationLink("Diagnostics") {
+                                DiagnosticsView(diagnostics: diagnostics)
+                            }
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.ink)
+                            .sheetRowChrome()
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("Appearance")
-                    .accessibilityIdentifier(AccessibilityID.settingsAppearance)
                 }
-                Section("Play button") {
-                    Picker("Side", selection: $playOnTrailing) {
-                        Text("Right").tag(true)
-                        Text("Left").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("Play button side")
-                    .accessibilityIdentifier(AccessibilityID.settingsHandedness)
-                }
-                NavigationLink("Dictionaries") {
-                    DictionariesSettings(packs: packs)
-                }
-                if diagnostics.isEnabled {
-                    NavigationLink("Diagnostics") {
-                        DiagnosticsView(diagnostics: diagnostics)
-                    }
-                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(Theme.paper)
             }
-            .navigationTitle("Settings")
+            #if canImport(UIKit)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
         }
         // A macOS sheet sizes to its content, and a List asks for very
         // little. The floor keeps the sheet readable on both platforms.
-        .frame(minWidth: 360, minHeight: 420)
+        .frame(minWidth: 340, minHeight: 420)
+        .background(Theme.paper)
+    }
+
+    private func close() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(Theme.eyebrow())
+            .tracking(Theme.eyebrowTracking)
+            .textCase(.uppercase)
+            .foregroundStyle(Theme.inkSecondary)
     }
 }
 
