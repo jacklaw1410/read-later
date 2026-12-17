@@ -5,12 +5,12 @@ import SwiftUI
 /// header with Close, the sheet gutter, and a paper body for plain list rows.
 public struct SheetChrome<Content: View>: View {
     private let title: String
-    private let onClose: () -> Void
+    private let onClose: (() -> Void)?
     private let content: Content
 
     public init(
         title: String,
-        onClose: @escaping () -> Void,
+        onClose: (() -> Void)?,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
@@ -28,23 +28,34 @@ public struct SheetChrome<Content: View>: View {
 
     private var header: some View {
         HStack(spacing: Theme.controlGap) {
-            Text(title)
-                .font(Theme.eyebrow())
-                .tracking(Theme.eyebrowTracking)
-                .textCase(.uppercase)
-                .foregroundStyle(Theme.inkSecondary)
+            SheetEyebrow(title: title)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
-            Button(LibraryCopy.close, action: onClose)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.inkSecondary)
-                .buttonStyle(.plain)
-                .frame(minWidth: Theme.minTarget, minHeight: Theme.minTarget)
+            if let onClose {
+                Button(SheetCopy.close, action: onClose)
+                    .font(Theme.caption())
+                    .foregroundStyle(Theme.inkSecondary)
+                    .buttonStyle(.plain)
+                    .frame(minWidth: Theme.minTarget, minHeight: Theme.minTarget)
+            }
         }
         .padding(.horizontal, Theme.sheetGutter)
         .frame(height: Theme.sheetHeader)
         .background(Theme.surface)
         .overlay(Divider(), alignment: .bottom)
+    }
+}
+
+/// The small tracked uppercase label shared by sheet headers and sections.
+struct SheetEyebrow: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(Theme.eyebrow())
+            .tracking(Theme.eyebrowTracking)
+            .textCase(.uppercase)
+            .foregroundStyle(Theme.inkSecondary)
     }
 }
 
@@ -54,9 +65,9 @@ public extension View {
         self
             .listRowInsets(
                 EdgeInsets(
-                    top: 12,
+                    top: Theme.stackGap,
                     leading: Theme.sheetGutter,
-                    bottom: 12,
+                    bottom: Theme.stackGap,
                     trailing: Theme.sheetGutter
                 )
             )

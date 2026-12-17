@@ -17,7 +17,6 @@ public struct SettingsView: View {
     private let onClose: (() -> Void)?
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
     @AppStorage(HandednessStore.storageKey) private var playOnTrailing = true
-    @Environment(\.dismiss) private var dismiss
 
     public init(
         packs: any CapabilityPacks,
@@ -31,7 +30,7 @@ public struct SettingsView: View {
 
     public var body: some View {
         NavigationStack {
-            SheetChrome(title: "Settings", onClose: close) {
+            SheetChrome(title: "Settings", onClose: onClose) {
                 List {
                     Section {
                         Picker("Appearance", selection: $appearance) {
@@ -45,6 +44,7 @@ public struct SettingsView: View {
                         .sheetRowChrome()
                     } header: {
                         sectionTitle("Appearance")
+                            .listRowInsets(sectionHeaderInsets)
                     }
                     Section {
                         Picker("Side", selection: $playOnTrailing) {
@@ -57,20 +57,17 @@ public struct SettingsView: View {
                         .sheetRowChrome()
                     } header: {
                         sectionTitle("Play button")
+                            .listRowInsets(sectionHeaderInsets)
                     }
                     Section {
                         NavigationLink("Dictionaries") {
                             DictionariesSettings(packs: packs)
                         }
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.ink)
                         .sheetRowChrome()
                         if diagnostics.isEnabled {
                             NavigationLink("Diagnostics") {
                                 DiagnosticsView(diagnostics: diagnostics)
                             }
-                            .font(.system(size: 15))
-                            .foregroundStyle(Theme.ink)
                             .sheetRowChrome()
                         }
                     }
@@ -85,24 +82,21 @@ public struct SettingsView: View {
         }
         // A macOS sheet sizes to its content, and a List asks for very
         // little. The floor keeps the sheet readable on both platforms.
-        .frame(minWidth: 340, minHeight: 420)
+        .frame(minWidth: 360, minHeight: 420)
         .background(Theme.paper)
     }
 
-    private func close() {
-        if let onClose {
-            onClose()
-        } else {
-            dismiss()
-        }
+    private var sectionHeaderInsets: EdgeInsets {
+        EdgeInsets(
+            top: Theme.paragraphGap,
+            leading: Theme.sheetGutter,
+            bottom: Theme.controlGap,
+            trailing: Theme.sheetGutter
+        )
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(Theme.eyebrow())
-            .tracking(Theme.eyebrowTracking)
-            .textCase(.uppercase)
-            .foregroundStyle(Theme.inkSecondary)
+        SheetEyebrow(title: title)
     }
 }
 

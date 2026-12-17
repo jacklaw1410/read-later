@@ -33,7 +33,7 @@ func fastOpenNeverShowsTheIndicator() async {
         return true
     }
 
-    #expect(result == true)
+    #expect(result == .opened)
     #expect(!probe.indicatorAtStart)
     #expect(!state.isOpening)
     #expect(!state.indicatorVisible(for: row))
@@ -53,7 +53,7 @@ func slowOpenShowsTheDelayedIndicator() async {
         return false
     }
 
-    #expect(result == false)
+    #expect(result == .failed)
     #expect(!probe.indicatorAtStart)
     #expect(probe.indicatorAfterDelay)
     #expect(!state.isOpening)
@@ -81,8 +81,8 @@ func rapidDoubleTapStartsOneOpen() async {
     }
     let firstResult = await first.value
 
-    #expect(second == nil)
-    #expect(firstResult == true)
+    #expect(second == .busy)
+    #expect(firstResult == .opened)
     #expect(probe.calls == 1)
     #expect(!state.isOpening)
 }
@@ -98,7 +98,7 @@ func failedOpenReEnablesRows() async {
         try? await Task.sleep(for: .milliseconds(80))
         return false
     }
-    #expect(failed == false)
+    #expect(failed == .failed)
     #expect(!state.isOpening)
     #expect(!state.indicatorVisible(for: row))
 
@@ -106,6 +106,6 @@ func failedOpenReEnablesRows() async {
         probe.calls += 1
         return true
     }
-    #expect(retried == true)
+    #expect(retried == .opened)
     #expect(probe.calls == 1)
 }

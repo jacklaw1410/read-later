@@ -7,8 +7,6 @@ import ReadLaterCore
 @Observable
 @MainActor
 public final class LibraryOpenState {
-    public static let indicatorDelay: Duration = .milliseconds(400)
-
     public private(set) var openingRowID: LibraryRow.ID?
     public private(set) var indicatorRowID: LibraryRow.ID?
 
@@ -25,12 +23,12 @@ public final class LibraryOpenState {
         indicatorRowID == row.id
     }
 
-    /// Starts one open. Returns `nil` when another open is already in flight.
+    /// Starts one open. A busy state never starts a second open.
     public func open(
         _ row: LibraryRow,
         perform: @escaping @MainActor () async -> Bool
-    ) async -> Bool? {
-        guard openingRowID == nil else { return nil }
+    ) async -> LibraryOpenOutcome {
+        guard openingRowID == nil else { return .busy }
         openingRowID = row.id
         indicatorRowID = nil
 
@@ -49,6 +47,12 @@ public final class LibraryOpenState {
         indicatorTask = nil
         openingRowID = nil
         indicatorRowID = nil
-        return didOpen
+        return didOpen ? .opened : .failed
     }
+}
+
+public enum LibraryOpenOutcome: Sendable, Equatable {
+    case opened
+    case failed
+    case busy
 }

@@ -81,10 +81,14 @@ public struct LibraryView: View {
             Button {
                 Task { @MainActor in
                     // A failed open keeps the sheet up so the provider's message stays visible.
-                    guard let didOpen = await openState.open(row, perform: {
+                    switch await openState.open(row, perform: {
                         await provider.open(row)
-                    }) else { return }
-                    if didOpen { onClose() }
+                    }) {
+                    case .opened:
+                        onClose()
+                    case .failed, .busy:
+                        break
+                    }
                 }
             } label: {
                 rowText(row)

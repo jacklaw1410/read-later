@@ -267,8 +267,12 @@ enum SnapshotHarness {
     /// A SwiftUI sheet on macOS is its own window, so the parent capture never
     /// shows it. The sheet is the attached window, and the key window while
     /// it is up.
+    private static func currentSheet() -> NSWindow? {
+        mainWindow()?.attachedSheet ?? NSApp.keyWindow
+    }
+
     private static func captureSheet(_ name: String, into directory: URL) {
-        guard let sheet = mainWindow()?.attachedSheet ?? NSApp.keyWindow else {
+        guard let sheet = currentSheet() else {
             print("[snapshot] no sheet for \(name)")
             return
         }
@@ -301,7 +305,7 @@ enum SnapshotHarness {
 
     private static func pinSheetWidth(_ width: CGFloat) async {
         for _ in 0 ..< 20 {
-            guard let sheet = mainWindow()?.attachedSheet ?? NSApp.keyWindow else {
+            guard let sheet = currentSheet() else {
                 await pause(0.05)
                 continue
             }
