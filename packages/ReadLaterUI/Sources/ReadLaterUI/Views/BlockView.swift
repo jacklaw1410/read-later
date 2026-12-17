@@ -459,16 +459,6 @@ public struct BlockView: View {
     }
 }
 
-/// Marker drawn in the gutter beside one list item, or nil for every other
-/// kind. Ordered items number from the stored one-based `ordinal`; unordered
-/// items draw a bullet. Voice speaks the ordinal and stays silent for the
-/// bullet, so the marker is visual only.
-public func listMarker(for block: Block) -> String? {
-    guard block.kind == .list else { return nil }
-    if let ordinal = block.ordinal { return "\(ordinal)." }
-    return "•"
-}
-
 /// A skip shell: transparent ghost indent, not a box. One solid 2 pt hairline
 /// on the leading edge, content 16 pt in, and a 20 pt stroked mute badge
 /// sitting on the hairline that carries the skip — so the text stays clean

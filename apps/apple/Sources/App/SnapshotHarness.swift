@@ -123,32 +123,45 @@ enum SnapshotHarness {
             guard let session = app.session,
                   let slot = session.spoken.words.first(where: { $0.text.hasPrefix(prefix) })
             else { continue }
-            while session.washWordIndex < slot.index {
-                session.simulateWash(toWord: min(slot.index, session.washWordIndex + 1))
-                await pause(0.02)
-            }
-            await pause(0.9)
-            capture(name, into: directory)
+            await creepAndCapture(to: slot, named: name, app: app, into: directory)
         }
 
         // R8: list markers. The demo's seeded lists sit near the end. Creep
         // the wash to the first item of each list so following reveals the
         // gutters: ordinals on the ordered list, bullets on the unordered.
-        for (blockID, name) in [(16, "15-list-ordered"), (19, "16-list-unordered")] {
-            guard let session = app.session,
-                  let slot = session.spoken.words.first(where: { $0.blockID == blockID })
+        let listBlocks = app.session?.document.readingOrder.filter { $0.kind == .list } ?? []
+        for (block, name) in [
+            (listBlocks.first { $0.ordinal != nil }, "15-list-ordered"),
+            (listBlocks.first { $0.ordinal == nil }, "16-list-unordered"),
+        ] {
+            guard let block,
+                  let slot = app.session?.spoken.words.first(where: { $0.blockID == block.id })
             else { continue }
-            while session.washWordIndex < slot.index {
-                session.simulateWash(toWord: min(slot.index, session.washWordIndex + 1))
-                await pause(0.02)
-            }
-            await pause(0.9)
-            capture(name, into: directory)
+            await creepAndCapture(to: slot, named: name, app: app, into: directory)
         }
 
         print("[snapshot] wrote \(directory.path)")
         telemetry.flush()
         NSApp.terminate(nil)
+    }
+
+    /// Creeps the wash to `slot` word by word and captures once following
+    /// has revealed its block. Debug launches get no word boundaries, so the
+    /// harness steps the wash like `advance` and lets the reader's own
+    /// reveal carry the viewport to the target.
+    private static func creepAndCapture(
+        to slot: WordSlot,
+        named name: String,
+        app: AppModel,
+        into directory: URL
+    ) async {
+        guard let session = app.session else { return }
+        while session.washWordIndex < slot.index {
+            session.simulateWash(toWord: min(slot.index, session.washWordIndex + 1))
+            await pause(0.02)
+        }
+        await pause(0.9)
+        capture(name, into: directory)
     }
 
     /// Moves the wash forward by `words`.
