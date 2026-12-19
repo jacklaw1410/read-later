@@ -186,8 +186,85 @@ final class InteractionPerformanceTests: XCTestCase {
             ensurePlaying(app)
             scrubAct(app)
         }
-        measureKind("scrub") { ensurePlaying(app) } act: { scrubAct(app) }
+        // TEMPORARY CALIBRATION (#184 stage B, remove before final head).
+        measureKind("scrub", precondition: { ensurePlaying(app) }, act: { scrubAct(app) }, includeHitchMetric: true)
         assertStoreUsed()
+    }
+
+    // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
+    // prove XCTHitchMetric registers a known main-thread freeze under
+    // continuous animation, and stays quiet without one. Metric values
+    // are read from the xcresult/artifacts, not asserted, so a zero
+    // reading still yields decisive data; the trigger-consumption
+    // assertion (debug.hitchDone telemetry) is the hard gate.
+    func testXCTHitchMetricCalibrationNoHitch() {
+        calibrationRun(triggerFreeze: false)
+    }
+
+    func testXCTHitchMetricCalibrationHitch() {
+        calibrationRun(triggerFreeze: true)
+    }
+
+    private func calibrationRun(triggerFreeze: Bool) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("readlater-hitch-cal-\(UUID().uuidString)", isDirectory: true)
+        let store = dir.appendingPathComponent("store", isDirectory: true)
+        let triggerPath = dir.appendingPathComponent("hitch-trigger").path
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            XCTFail("calibration setup failed: \(error)")
+            return
+        }
+        XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
+        Thread.sleep(forTimeInterval: 0.5)
+        let calib = AppLauncher.launch(extraArguments: [
+            "--debug.article=reader-presentation-fixture",
+            "--debug.voice=scripted",
+            "--debug.voice-pace=2000",
+            "--debug.telemetryDir=\(dir.path)",
+            "--debug.storeDir=\(store.path)",
+            "--debug.calibrationAnimation=1",
+            "--debug.hitchTrigger=\(triggerPath)",
+            "--debug.hitchMs=250",
+        ])
+        defer { calib.terminate() }
+        openFixture(calib)
+        ensurePlaying(calib)
+        // Animation settling outside the measure (WWDC25 pattern).
+        Thread.sleep(forTimeInterval: 0.6)
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        options.iterationCount = 2
+        measure(metrics: [XCTHitchMetric(application: calib)], options: options) {
+            startMeasuring()
+            if triggerFreeze {
+                FileManager.default.createFile(atPath: triggerPath, contents: Data())
+                let consumed = pollCalibrationTelemetry(directory: dir, event: TelemetryName.debugHitchDone)
+                XCTAssertTrue(
+                    consumed,
+                    "calibration trigger was not consumed: debug.hitchDone never landed in telemetry")
+            }
+            Thread.sleep(forTimeInterval: 1.0)
+            stopMeasuring()
+        }
+    }
+
+    private func pollCalibrationTelemetry(directory: URL, event expected: String) -> Bool {
+        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        let deadline = Date().addingTimeInterval(5)
+        let decoder = JSONDecoder()
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: url),
+               let text = String(data: data, encoding: .utf8) {
+                let seen = text.split(separator: "\n").contains { line in
+                    (try? decoder.decode(TelemetryEvent.self, from: Data(line.utf8)))?.event == expected
+                }
+                if seen { return true }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return false
     }
 
     func testSpeedPerformance() {
@@ -266,12 +343,19 @@ final class InteractionPerformanceTests: XCTestCase {
     private func measureKind(
         _ name: String,
         precondition: () -> Void,
-        act: () -> Void
+        act: () -> Void,
+        includeHitchMetric: Bool = false
     ) {
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         options.iterationCount = measured
-        measure(metrics: [Self.metric(name)], options: options) {
+        var metrics: [XCTMetric] = [Self.metric(name)]
+        // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
+        // sample XCTHitchMetric alongside the signpost on the scrub act.
+        if includeHitchMetric, let running = app {
+            metrics.append(XCTHitchMetric(application: running))
+        }
+        measure(metrics: metrics, options: options) {
             precondition()
             startMeasuring()
             act()

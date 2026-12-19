@@ -110,6 +110,10 @@ public enum TelemetryName {
     // those event strings, and parsers match them as literals. Only
     // `benchmark.failed` (the launch-exit timeout) is still emitted.
     public static let benchmarkFailed = "benchmark.failed"
+    // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
+    // main-thread freeze trigger evidence for XCTHitchMetric calibration.
+    public static let debugHitch = "debug.hitch"
+    public static let debugHitchDone = "debug.hitchDone"
 }
 
 /// Append-only JSONL measurement log. The app writes it; the analyst takes it

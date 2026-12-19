@@ -26,6 +26,33 @@ enum DebugProbes {
             FrameCounter.shared.start()
         }
         #endif
+        startHitchWatcherIfRequested()
+    }
+
+    /// TEMPORARY CALIBRATION (#184 stage B, remove before final head):
+    /// watches the `--debug.hitchTrigger` path; when it appears, deletes
+    /// it, logs `debug.hitch`, freezes the main thread for
+    /// `--debug.hitchMs`, then logs `debug.hitchDone`. Paired with the
+    /// continuous animation overlay (`--debug.calibrationAnimation=1`)
+    /// so XCTHitchMetric sees a guaranteed freeze under active frames.
+    private static func startHitchWatcherIfRequested() {
+        guard let path = DebugLaunch.options.hitchTriggerPath else { return }
+        let hitchMs = DebugLaunch.options.hitchMs
+        let hub = TelemetryHub.shared
+        DispatchQueue.global(qos: .userInitiated).async {
+            while true {
+                if FileManager.default.fileExists(atPath: path) {
+                    try? FileManager.default.removeItem(atPath: path)
+                    hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
+                    DispatchQueue.main.async {
+                        Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
+                        hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
+                    }
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
     }
 }
 
