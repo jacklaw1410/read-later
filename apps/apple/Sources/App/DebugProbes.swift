@@ -46,7 +46,7 @@ enum DebugProbes {
         if DebugLaunch.options.calibrationAnimationEnabled {
             calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
                 MainActor.assumeIsolated {
-                    DebugFrameMonitor.shared.notePlaybackWindow()
+                    DebugFrameMonitor.shared.notePlaybackWindowIfIdle()
                 }
             }
         }

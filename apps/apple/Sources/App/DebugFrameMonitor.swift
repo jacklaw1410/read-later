@@ -128,6 +128,14 @@ final class DebugFrameMonitor: NSObject {
         begin(.playback)
     }
 
+    // TEMPORARY CALIBRATION (#184 stage B2, remove before final head):
+    // like notePlaybackWindow, but never resets a window already open,
+    // so a periodic caller cannot wipe a freeze gap mid-window.
+    func notePlaybackWindowIfIdle() {
+        guard mode == .idle else { return }
+        begin(.playback)
+    }
+
     private func begin(_ next: Mode) {
         counter.reset()
         mode = next
