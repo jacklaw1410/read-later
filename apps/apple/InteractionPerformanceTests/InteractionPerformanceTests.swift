@@ -63,6 +63,8 @@ final class InteractionPerformanceTests: XCTestCase {
     private var missPoint = CGVector(dx: 0.1, dy: 0.75)
     private var speedUpNext = true
     private var scrubForwardNext = true
+    /// Which scrub iteration is running, for failure messages only.
+    private var scrubIteration = 0
 
     /// The one shared launch for the whole class. The latency legs
     /// terminate the app by bundle id in their own runs, so reuse is
@@ -325,31 +327,108 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
+    /// #184 stepwise scrub: repeated vertical drags on `readerProgress`
+    /// sweep across block boundaries, so wash updates fire like a real
+    /// user drag (the M4 latency driver's shape) instead of one tap-to-seek
+    /// commit. Each drag releases into one commit; frame windows and the
+    /// `scrub` signpost sample the commits the act lands.
+    ///
+    /// Delivery is judged on the accessibility value, not telemetry: a
+    /// preview never updates `progress`, a commit does, so the rail's
+    /// value (`"HH:MM left · word/total"`) must reach the word the drag
+    /// endpoint fraction implies (`ReaderSession.wordIndex(for:)`).
+    /// A drag that misses its expected word fails here with the
+    /// iteration, endpoint, and observed value — playback continuing
+    /// past the endpoint must not pass as delivery.
     private func scrubAct(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         XCTAssertTrue(
             progress.waitForExistence(timeout: Waits.screen),
             "the reading progress element is missing"
         )
-        let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
-        let dy: CGFloat = scrubForwardNext ? 0.6 : 0.3
+        let sweep: [CGFloat] = scrubForwardNext ? [0.08, 0.24, 0.40, 0.56, 0.72] : [0.72, 0.56, 0.40, 0.24, 0.08]
         scrubForwardNext.toggle()
-        // The rail's drag gesture has minimum distance zero, so a tap on
-        // the track commits a scrub to the tapped fraction (the M10 seek
-        // shape), and playback resumes from it.
+        let iteration = scrubIteration
+        scrubIteration += 1
         JourneySteps.front(app)
-        let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy))
-        #if os(macOS)
-        coordinate.click()
-        #else
-        coordinate.tap()
-        #endif
-        XCTAssertTrue(
-            pollTelemetry(timeout: Waits.state) {
-                $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
-            },
-            "the scrub did not commit"
-        )
+        for index in 0 ..< (sweep.count - 1) {
+            let fraction = sweep[index + 1]
+            let before = scrubWordState(app, progress)
+            guard let total = before.total, total > 0 else {
+                XCTFail(
+                    "scrub iteration \(iteration) drag \(index): cannot read total words; "
+                        + "observed progress value '\(before.observed)'")
+                return
+            }
+            let expected = min(max(Int((Double(fraction) * Double(total)).rounded()), 0), total - 1)
+            let start = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[index]))
+            let end = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fraction))
+            #if os(macOS)
+            start.click(forDuration: 0.1, thenDragTo: end)
+            #else
+            start.press(forDuration: 0.1, thenDragTo: end)
+            #endif
+            let landed = waitForScrubWord(app, progress, expected: expected, total: total, timeout: 5)
+            guard landed else {
+                let after = scrubWordState(app, progress)
+                XCTFail(
+                    "scrub iteration \(iteration) drag \(index) to fraction \(fraction) "
+                        + "did not commit: expected word \(expected)/\(total), "
+                        + "observed progress value '\(after.observed)'")
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+    }
+
+    /// Reads the wash word from whichever accessibility surface XCUI
+    /// answers on this platform: the rail's value, the clock's value
+    /// (same `timeLabel` text), or the rail's label. macOS XCUI is
+    /// known to lag SwiftUI accessibility values (ReadingTests skips
+    /// the progress-value journey there), so all three are tried.
+    private func scrubWordState(
+        _ app: XCUIApplication, _ progress: XCUIElement
+    ) -> (word: Int?, total: Int?, observed: String) {
+        let clock = app.descendants(matching: .any)[AccessibilityID.clock]
+        let candidates = [
+            JourneySteps.displayedValue(progress),
+            JourneySteps.displayedValue(clock),
+            progress.label,
+        ]
+        for candidate in candidates where !candidate.isEmpty {
+            if let parsed = Self.progressWordTotal(candidate) {
+                return (parsed.word, parsed.total, candidate)
+            }
+        }
+        let observed = candidates.map { $0.isEmpty ? "<empty>" : $0 }.joined(separator: " | ")
+        return (nil, nil, observed)
+    }
+
+    /// Polls until either surface reports exactly `expected/total`.
+    /// Playback advancing the word is not acceptance: only equality
+    /// with the endpoint-implied word lands the drag.
+    private func waitForScrubWord(
+        _ app: XCUIApplication, _ progress: XCUIElement,
+        expected: Int, total: Int, timeout: TimeInterval
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let state = scrubWordState(app, progress)
+            if state.word == expected, state.total == total { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return false
+    }
+
+    /// Parses `"HH:MM left · word/total"` (Finished uses the same tail).
+    private static func progressWordTotal(_ value: String) -> (word: Int, total: Int)? {
+        guard let tail = value.split(separator: "·").last else { return nil }
+        let parts = tail.split(separator: "/")
+        guard parts.count == 2,
+              let word = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+              let total = Int(parts[1].trimmingCharacters(in: .whitespaces))
+        else { return nil }
+        return (word, total)
     }
 
     private func presentAct(_ app: XCUIApplication) {
