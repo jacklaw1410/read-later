@@ -63,10 +63,8 @@ final class InteractionPerformanceTests: XCTestCase {
     private var missPoint = CGVector(dx: 0.1, dy: 0.75)
     private var speedUpNext = true
     private var scrubForwardNext = true
-    /// Per-scrubAct drag-delivery evidence (#184), published in tearDown
-    /// beside the frame counters so a venue where drag synthesis fails
-    /// shows up in the artifacts instead of vanishing from the numbers.
-    private var dragReport: [DragIteration] = []
+    /// Which scrub iteration is running, for failure messages only.
+    private var scrubIteration = 0
 
     /// The one shared launch for the whole class. The latency legs
     /// terminate the app by bundle id in their own runs, so reuse is
@@ -334,69 +332,62 @@ final class InteractionPerformanceTests: XCTestCase {
     /// user drag (the M4 latency driver's shape) instead of one tap-to-seek
     /// commit. Each drag releases into one commit; frame windows and the
     /// `scrub` signpost sample the commits the act lands.
-    /// If the first drag delivers no commit (synthesis unreliable on this
-    /// venue), the act falls back to the old tap-to-seek once and records
-    /// the fallback in the drag report, so the failure is evidence in the
-    /// run artifacts rather than a silently lost measurement. The signpost
-    /// sample still comes from exactly the commits the act lands.
+    ///
+    /// Delivery is judged on the accessibility value, not telemetry: a
+    /// preview never updates `progress`, a commit does, so the rail's
+    /// value (`"HH:MM left · word/total"`) must reach the word the drag
+    /// endpoint fraction implies (`ReaderSession.wordIndex(for:)`).
+    /// A drag that misses its expected word fails here with the
+    /// iteration, endpoint, and observed value — playback continuing
+    /// past the endpoint must not pass as delivery.
     private func scrubAct(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         XCTAssertTrue(
             progress.waitForExistence(timeout: Waits.screen),
             "the reading progress element is missing"
         )
-        let eventsBefore = telemetryEvents()
-        let commitsBefore = eventsBefore.filter { $0.event == TelemetryName.scrubCommit }.count
-        let beginsBefore = eventsBefore.filter { $0.event == TelemetryName.scrubBegin }.count
         let sweep: [CGFloat] = scrubForwardNext ? [0.08, 0.24, 0.40, 0.56, 0.72] : [0.72, 0.56, 0.40, 0.24, 0.08]
         scrubForwardNext.toggle()
+        let iteration = scrubIteration
+        scrubIteration += 1
         JourneySteps.front(app)
-        var dragsLanded = 0
-        var fellBackToTap = false
         for index in 0 ..< (sweep.count - 1) {
+            let fraction = sweep[index + 1]
+            guard let (_, total) = Self.progressWordTotal(JourneySteps.displayedValue(progress)), total > 0 else {
+                XCTFail("scrub iteration \(iteration) drag \(index): cannot read total words from progress value")
+                return
+            }
+            let expected = min(max(Int((Double(fraction) * Double(total)).rounded()), 0), total - 1)
             let start = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[index]))
-            let end = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[index + 1]))
+            let end = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fraction))
             #if os(macOS)
             start.click(forDuration: 0.1, thenDragTo: end)
             #else
             start.press(forDuration: 0.1, thenDragTo: end)
             #endif
-            let landed = pollTelemetry(timeout: 3) {
-                $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore + dragsLanded
-            }
-            if landed {
-                dragsLanded += 1
-            } else if dragsLanded == 0 {
-                // No drag delivered: tap-to-seek at the sweep end, exactly
-                // the pre-#184 act, and stop dragging this iteration.
-                fellBackToTap = true
-                let coordinate = progress.coordinate(
-                    withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[sweep.count - 1]))
-                #if os(macOS)
-                coordinate.click()
-                #else
-                coordinate.tap()
-                #endif
-                _ = pollTelemetry(timeout: Waits.state) {
-                    $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
-                }
-                break
-            } else {
-                break
+            let predicate = NSPredicate(format: "value ENDSWITH %@", " · \(expected)/\(total)")
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: progress)
+            let landed = XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
+            guard landed else {
+                XCTFail(
+                    "scrub iteration \(iteration) drag \(index) to fraction \(fraction) "
+                        + "did not commit: expected word \(expected)/\(total), "
+                        + "observed value '\(JourneySteps.displayedValue(progress))'")
+                return
             }
             Thread.sleep(forTimeInterval: 0.15)
         }
-        let eventsAfter = telemetryEvents()
-        dragReport.append(DragIteration(
-            iteration: dragReport.count,
-            dragsAttempted: fellBackToTap ? 1 : (dragsLanded == sweep.count - 1 ? dragsLanded : dragsLanded + 1),
-            dragsCommitted: eventsAfter.filter { $0.event == TelemetryName.scrubCommit }.count - commitsBefore,
-            scrubBegins: eventsAfter.filter { $0.event == TelemetryName.scrubBegin }.count - beginsBefore,
-            fellBackToTap: fellBackToTap))
-        XCTAssertTrue(
-            eventsAfter.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore,
-            "the scrub did not commit"
-        )
+    }
+
+    /// Parses `"HH:MM left · word/total"` (Finished uses the same tail).
+    private static func progressWordTotal(_ value: String) -> (word: Int, total: Int)? {
+        guard let tail = value.split(separator: "·").last else { return nil }
+        let parts = tail.split(separator: "/")
+        guard parts.count == 2,
+              let word = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+              let total = Int(parts[1].trimmingCharacters(in: .whitespaces))
+        else { return nil }
+        return (word, total)
     }
 
     private func presentAct(_ app: XCUIApplication) {
@@ -841,20 +832,6 @@ final class InteractionPerformanceTests: XCTestCase {
         XCTContext.runActivity(named: "frame counters") { activity in
             activity.add(attachment)
         }
-        if !dragReport.isEmpty, let dragData = try? encoder.encode(dragReport) {
-            let dragAttachment = XCTAttachment(data: dragData, uniformTypeIdentifier: "public.json")
-            dragAttachment.name = "scrub-drag-report.json"
-            dragAttachment.lifetime = .keepAlways
-            XCTContext.runActivity(named: "scrub drag report") { activity in
-                activity.add(dragAttachment)
-            }
-            if let out = Self.environment("READ_LATER_BENCH_DRAG_REPORT_OUT") {
-                let url = URL(fileURLWithPath: out)
-                try? FileManager.default.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? dragData.write(to: url)
-            }
-        }
         if let out = Self.environment("READ_LATER_BENCH_FRAME_COUNTERS_OUT") {
             let url = URL(fileURLWithPath: out)
             try? FileManager.default.createDirectory(
@@ -877,14 +854,6 @@ final class InteractionPerformanceTests: XCTestCase {
                 try? telemetry.write(to: url)
             }
         }
-    }
-
-    private struct DragIteration: Codable {
-        var iteration: Int
-        var dragsAttempted: Int
-        var dragsCommitted: Int
-        var scrubBegins: Int
-        var fellBackToTap: Bool
     }
 
     private struct FrameCounterReport: Codable {

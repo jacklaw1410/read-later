@@ -867,10 +867,8 @@ jobs:
       # Diagnostics only: warn-only, never a gate.
       READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
       TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      TEST_RUNNER_READ_LATER_BENCH_DRAG_REPORT_OUT: ${{ github.workspace }}/artifacts/benchmark/scrub-drag-report.json
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1097,12 +1095,6 @@ jobs:
                   cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
                 fi
               fi
-              if [ ! -s artifacts/benchmark/scrub-drag-report.json ]; then
-                found="$(pick_latest_attachment 'scrub-drag-report_')"
-                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
-                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/scrub-drag-report.json || true
-                fi
-              fi
             fi
           fi
           {
@@ -1131,9 +1123,6 @@ jobs:
               echo "Warm-ups excluded per type (tap drops play+pause warm-ups): $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations per kind: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Counting: $(jq -r '.counting // "unknown"' artifacts/benchmark/frame-counters.json). Published before the harness deleted its telemetry directory; counts and main telemetry (\`interaction-telemetry.jsonl\`) are in the \`benchmark-interaction\` artifact."
             else
               echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
-            fi
-            if [ -s artifacts/benchmark/scrub-drag-report.json ]; then
-              echo "Scrub drag report: $(jq -r '"\(length) iterations, drags committed \(map(.dragsCommitted) | add) / attempted \(map(.dragsAttempted) | add), tap fallbacks \(map(select(.fellBackToTap)) | length)"' artifacts/benchmark/scrub-drag-report.json 2>/dev/null || echo present) (in the \`benchmark-interaction\` artifact)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ ! -s artifacts/benchmark/frame-counters.json ]; then
