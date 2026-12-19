@@ -179,6 +179,38 @@ private func longSentence(_ subject: String) -> String {
     #expect(SpokenPlanBuilder.ordinalPrefix(for: unordered[0]) == nil)
 }
 
+@Test func nestedListsKeepDocumentOrderAndOwnOrdinals() throws {
+    let html = page(
+        """
+        <p>\(longSentence("The opening paragraph of the article"))</p>
+        <ol>
+        <li>Outer first item</li>
+        <li>Outer second item
+        <ul><li>Inner bullet a</li><li>Inner bullet b</li></ul>
+        </li>
+        <li>Outer third item
+        <ol><li>Deep first</li><li>Deep second</li></ol>
+        </li>
+        </ol>
+        <p>\(longSentence("The closing paragraph of the article"))</p>
+        """
+    )
+    let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
+    let items = result.blocks.filter { $0.kind == .list }
+    #expect(items.map(\.text) == [
+        "Outer first item",
+        "Outer second item",
+        "Inner bullet a",
+        "Inner bullet b",
+        "Outer third item",
+        "Deep first",
+        "Deep second",
+    ])
+    // Nested ordered runs number from one inside their own list; the
+    // parent's third item keeps the parent's count across the child list.
+    #expect(items.map(\.ordinal) == [1, 2, nil, nil, 3, 1, 2])
+}
+
 @Test func linkHrefStoredAndBareURLSpeaksDomain() throws {
     let html = page(
         """
