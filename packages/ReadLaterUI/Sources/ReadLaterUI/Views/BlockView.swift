@@ -117,10 +117,13 @@ public struct BlockView: View {
                     .font(Theme.body())
                     .monospacedDigit()
                     .foregroundStyle(Theme.inkSecondary)
+                    // Bottom-align the marker in one body line box: the text
+                    // view puts the first prose baseline at the bottom of the
+                    // fixed line height, so centering lifts the marker.
                     .frame(
                         minWidth: ReaderMetrics.listMarkerGutter,
                         minHeight: ReaderMetrics.bodyLineHeight,
-                        alignment: .trailing
+                        alignment: .bottomTrailing
                     )
                     .accessibilityHidden(true)
             }
