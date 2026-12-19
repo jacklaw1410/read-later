@@ -76,6 +76,10 @@ targets:
           CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
           CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
         Developer:
+          # TEMPORARY PROBE (throwaway branch): executable name matches
+          # the bundle-id suffix (`reader`) for the XCTHitchMetric
+          # positive control. Product name untouched, Release untouched.
+          EXECUTABLE_NAME: reader
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
           CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
           CODE_SIGNING_ALLOWED[sdk=macosx*]: YES

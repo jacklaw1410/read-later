@@ -26,6 +26,78 @@ enum DebugProbes {
             FrameCounter.shared.start()
         }
         #endif
+        startHitchWatcherIfRequested()
+        startHeavyWatcherIfRequested()
+    }
+
+    /// TEMPORARY PROBE (XCTHitchMetric scroll-flick probe, throwaway
+    /// branch): watches the `--debug.hitchTrigger` path; when it
+    /// appears, deletes it, opens a playback frame window in an
+    /// earlier runloop turn, waits ~0.2 s so pre-freeze frames are
+    /// recorded, then records `debug.hitch`, freezes the main thread
+    /// for `--debug.hitchMs`, and records `debug.hitchDone`. Keeps
+    /// watching so every measure iteration can trigger.
+    private static func startHitchWatcherIfRequested() {
+        guard let path = DebugLaunch.options.hitchTriggerPath else { return }
+        let hitchMs = DebugLaunch.options.hitchMs
+        let hub = TelemetryHub.shared
+        DispatchQueue.global(qos: .userInitiated).async {
+            while true {
+                if FileManager.default.fileExists(atPath: path) {
+                    try? FileManager.default.removeItem(atPath: path)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            DebugFrameMonitor.shared.notePlaybackWindow()
+                        }
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                        DispatchQueue.main.async {
+                            hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
+                            Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
+                            hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
+                        }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+    }
+
+    /// TEMPORARY PROBE (throwaway branch): watches the
+    /// `--debug.heavyTrigger` path; when it appears, deletes it, arms
+    /// the per-frame busy work for ~1.5 s on the main thread, and logs
+    /// `debug.heavyStart`. Keeps watching for later iterations.
+    private static func startHeavyWatcherIfRequested() {
+        guard let path = DebugLaunch.options.heavyTriggerPath,
+              DebugLaunch.options.scrollHeavyMs > 0
+        else { return }
+        let hub = TelemetryHub.shared
+        DispatchQueue.global(qos: .userInitiated).async {
+            while true {
+                if FileManager.default.fileExists(atPath: path) {
+                    try? FileManager.default.removeItem(atPath: path)
+                    DispatchQueue.main.async {
+                        HeavyScrollProbe.activeUntil = ProcessInfo.processInfo.systemUptime + 1.5
+                        hub.record(TelemetryName.debugHeavyStart, fields: ["armed": "true"])
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+    }
+}
+
+/// TEMPORARY PROBE (throwaway branch): while armed, burns the given
+/// milliseconds of main-thread work per frame. Driven from the
+/// RootView overlay's TimelineView body.
+enum HeavyScrollProbe {
+    static var activeUntil: TimeInterval = 0
+
+    static func burnIfArmed(milliseconds: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now < activeUntil else { return }
+        let deadline = now + Double(milliseconds) / 1000
+        while ProcessInfo.processInfo.systemUptime < deadline {}
     }
 }
 

@@ -981,6 +981,17 @@ jobs:
           fi
           echo "records=$records" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
+      # TEMPORARY PROBE (throwaway branch): runner facts for the
+      # XCTHitchMetric investigation — virtualized? what display?
+      - name: TEMPORARY PROBE runner facts
+        if: matrix.suite == 'interaction'
+        run: |
+          echo "--- TEMPORARY PROBE runner facts ---"
+          sw_vers || true
+          echo "hv_vmm_present: $(sysctl -n kern.hv_vmm_present 2>/dev/null || echo unknown)"
+          echo "hw.model: $(sysctl -n hw.model 2>/dev/null || echo unknown)"
+          system_profiler SPHardwareDataType SPDisplaysDataType 2>/dev/null | head -60 || true
+          echo "--- end TEMPORARY PROBE runner facts ---"
       - name: run the measured suite
         id: gate
         continue-on-error: true
@@ -1981,6 +1992,9 @@ jobs:
           # NOT observable in a 3s no-playback macOS launch and inertness
           # rests on token absence in both Release binaries:
           #   voice, voice-pace (playback only), animations, appearance,
+          #   hitchTrigger/hitchMs/scrollHeavyMs/heavyTrigger (TEMPORARY
+          #   PROBE, throwaway branch; a launch never creates the trigger
+          #   files),
           #   locale (pure UI pins, no readback), autoplay and frames
           #   (iOS-only call sites; a macOS launch proves nothing about
           #   them), and the preset facets other than reset.
@@ -2129,6 +2143,10 @@ jobs:
               storeDir) value="$INERT_TMP/store" ;;
               snapshot) value="$INERT_TMP/snapshots" ;;
               benchmarkExit) value="firstFrame" ;;
+              hitchTrigger) value="$INERT_TMP/hitch-trigger" ;;
+              hitchMs) value="250" ;;
+              scrollHeavyMs) value="35" ;;
+              heavyTrigger) value="$INERT_TMP/heavy-trigger" ;;
               marker) value="3" ;;
               frames) value="" ;;
               *)
@@ -2174,5 +2192,5 @@ jobs:
             fi
             quit_app
           done
-          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
+          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames hitchTrigger hitchMs scrollHeavyMs heavyTrigger."
 
