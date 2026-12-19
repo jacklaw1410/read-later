@@ -9,11 +9,12 @@ import ReadLaterCore
 /// The demo document behind the entry flow. One document, every block kind,
 /// spoken filled by the builder so the invariant holds by construction.
 ///
-/// Order: nav first as page chrome, then prose, heading, code, table, figure,
-/// math, quote, pull quote, embed, ordered and unordered list items, aside,
-/// and the footnote body. The
-/// fifth prose block carries the footnote marker that the footnote body
-/// answers. The rare word susurrus and the accented word café exercise the
+/// Order: nav first as page chrome, then prose, ordered and unordered list
+/// items, heading, code, table, figure, math, quote, pull quote, embed, the
+/// fifth prose block, an aside, and the footnote body. The fifth prose block
+/// carries the footnote marker that the footnote body answers. Lists sit
+/// early because appended blocks at the document end sit beyond what
+/// wash-follow scrolls to. The rare word susurrus and the accented word café exercise the
 /// miss card and the accent path without editing data.
 public enum ArticleLibrary {
     public static let title = "The Quiet Power of Slow Reading"
@@ -61,6 +62,46 @@ public enum ArticleLibrary {
                 confidence: 0.98,
                 reason: "element: p",
                 text: "A fast reader harvests conclusions. A slow reader keeps the whole field. Give a paragraph unhurried time and secondary meanings surface: the hesitation in a reply, the edge under a polite editorial, the faint susurrus of pages turning in a quiet room. None of this is decoration. Comprehension research keeps finding the same pattern, which is that readers who pause to paraphrase remember more a week later than readers who push on. Speed gets you through the text. Slowness lets the text get through to you, and the difference shows the next time someone asks what the piece actually claimed. Teachers see it every term: the student who read twice, slowly, out-argues the student who skimmed five sources. Depth beats coverage when the test is understanding rather than recall of headlines. One unbroken token, supercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocious, carries the wash across the line break, and the chip has to follow it onto the next row instead of landing between the lines. That is the whole point of this paragraph. 慢讀讓注意力回到句子本身一字一句地停留與咀嚼在每一個段落與每一句話之間速度退場而理解留下來這就是慢讀的練習慢讀讓注意力回到句子本身一字一句地停留與咀嚼在每一個段落與每一句話之間速度退場而理解留下來這就是慢讀的練習。"
+            ),
+            // Per-item list blocks, so the snapshot harness shows the
+            // ordinals and the unordered bullet in the reader gutter.
+            Block(
+                id: 16,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Keep the phone in another room while you read.",
+                ordinal: 1
+            ),
+            Block(
+                id: 17,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Give each essay twenty unbroken minutes before judging it.",
+                ordinal: 2
+            ),
+            Block(
+                id: 18,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Reread the passage that resisted you; resistance marks the place where the meaning lives.",
+                ordinal: 3
+            ),
+            Block(
+                id: 19,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Put the phone in another room before you start."
+            ),
+            Block(
+                id: 20,
+                kind: .list,
+                confidence: 0.93,
+                reason: "element: li",
+                text: "Make tea and sit where the light falls on the page."
             ),
             Block(
                 id: 4,
@@ -147,46 +188,6 @@ public enum ArticleLibrary {
                 confidence: 0.91,
                 reason: "element: iframe",
                 text: "Embedded video player · audio skips"
-            ),
-            // Per-item list blocks, so the snapshot harness shows the
-            // ordinals and the unordered bullet in the reader gutter.
-            Block(
-                id: 16,
-                kind: .list,
-                confidence: 0.93,
-                reason: "element: li",
-                text: "Keep the phone in another room while you read.",
-                ordinal: 1
-            ),
-            Block(
-                id: 17,
-                kind: .list,
-                confidence: 0.93,
-                reason: "element: li",
-                text: "Give each essay twenty unbroken minutes before judging it.",
-                ordinal: 2
-            ),
-            Block(
-                id: 18,
-                kind: .list,
-                confidence: 0.93,
-                reason: "element: li",
-                text: "Reread the passage that resisted you; resistance marks the place where the meaning lives.",
-                ordinal: 3
-            ),
-            Block(
-                id: 19,
-                kind: .list,
-                confidence: 0.93,
-                reason: "element: li",
-                text: "Put the phone in another room before you start."
-            ),
-            Block(
-                id: 20,
-                kind: .list,
-                confidence: 0.93,
-                reason: "element: li",
-                text: "Make tea and sit where the light falls on the page."
             ),
             Block(
                 id: 21,
