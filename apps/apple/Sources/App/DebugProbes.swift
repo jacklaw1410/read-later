@@ -43,7 +43,10 @@ enum DebugProbes {
         // TEMPORARY CALIBRATION: while the animation overlay is on, keep
         // opening playback frame windows so emitted
         // `frame.playback_window` events prove frames were produced.
-        if DebugLaunch.options.calibrationAnimationEnabled {
+        // Disabled when a hitch trigger is armed: the watcher then owns
+        // the window, started deterministically around the freeze.
+        if DebugLaunch.options.calibrationAnimationEnabled,
+           DebugLaunch.options.hitchTriggerPath == nil {
             calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     DebugFrameMonitor.shared.notePlaybackWindowIfIdle()
@@ -57,13 +60,16 @@ enum DebugProbes {
             while true {
                 if FileManager.default.fileExists(atPath: path) {
                     try? FileManager.default.removeItem(atPath: path)
-                    hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
                     DispatchQueue.main.async {
-                        // Start the frame window right before the freeze
-                        // so the freeze gap lands inside it.
+                        // Fresh window first, then let frames establish a
+                        // pre-freeze baseline BEFORE the freeze, so the
+                        // freeze gap sits between two recorded frames
+                        // inside one ~1 s playback window.
                         MainActor.assumeIsolated {
                             DebugFrameMonitor.shared.notePlaybackWindow()
                         }
+                        Thread.sleep(forTimeInterval: 0.2)
+                        hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
                         Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
                         hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
                     }

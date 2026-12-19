@@ -247,6 +247,9 @@ final class InteractionPerformanceTests: XCTestCase {
             if triggerFreeze {
                 let doneBaseline = calibrationEventCount(directory: dir) { $0.event == TelemetryName.debugHitchDone }
                 let gapBaseline = calibrationEventCount(directory: dir, Self.freezeGapEvent)
+                let playbackBaseline = calibrationEventCount(directory: dir) {
+                    $0.event == TelemetryName.framePlaybackWindow
+                }
                 FileManager.default.createFile(atPath: triggerPath, contents: Data())
                 let consumed = waitForNewCalibrationEvent(
                     directory: dir, baseline: doneBaseline, timeout: 5) { $0.event == TelemetryName.debugHitchDone }
@@ -255,9 +258,17 @@ final class InteractionPerformanceTests: XCTestCase {
                     "calibration trigger was not consumed: no new debug.hitchDone in telemetry")
                 let gapSeen = waitForNewCalibrationEvent(
                     directory: dir, baseline: gapBaseline, timeout: 4, predicate: Self.freezeGapEvent)
+                let observedGap = calibrationEvents(directory: dir)
+                    .filter { $0.event == TelemetryName.framePlaybackWindow }
+                    .dropFirst(playbackBaseline)
+                    .compactMap { Double($0.fields["longestGapMs"] ?? "") }
+                    .max() ?? -1
+                print("CALIBRATION freeze-gap observed longestGapMs=\(observedGap)")
                 XCTAssertTrue(
                     gapSeen,
-                    "freeze gap not observed: no new frame.playback_window with longestGapMs >= 150")
+                    "freeze gap not observed: max new longestGapMs = \(observedGap), expected >= 150")
+                // Let the 1 s playback window emit before stopMeasuring.
+                Thread.sleep(forTimeInterval: 1.5)
             } else {
                 let frameBaseline = calibrationEventCount(directory: dir, Self.activeFramesEvent)
                 let framesSeen = waitForNewCalibrationEvent(
