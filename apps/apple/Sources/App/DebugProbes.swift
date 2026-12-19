@@ -60,18 +60,21 @@ enum DebugProbes {
             while true {
                 if FileManager.default.fileExists(atPath: path) {
                     try? FileManager.default.removeItem(atPath: path)
+                    // Phase matters: the window must open in an earlier
+                    // runloop turn and record ~0.3 s of pre-freeze frames
+                    // before the freeze, or the freeze gap has no
+                    // recorded frame before it (iteration 3's flaw).
                     DispatchQueue.main.async {
-                        // Fresh window first, then let frames establish a
-                        // pre-freeze baseline BEFORE the freeze, so the
-                        // freeze gap sits between two recorded frames
-                        // inside one ~1 s playback window.
                         MainActor.assumeIsolated {
                             DebugFrameMonitor.shared.notePlaybackWindow()
                         }
-                        Thread.sleep(forTimeInterval: 0.2)
-                        hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
-                        Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
-                        hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+                        DispatchQueue.main.async {
+                            hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
+                            Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
+                            hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
+                        }
                     }
                 }
                 Thread.sleep(forTimeInterval: 0.05)

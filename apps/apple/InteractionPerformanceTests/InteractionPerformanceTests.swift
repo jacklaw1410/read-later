@@ -222,18 +222,24 @@ final class InteractionPerformanceTests: XCTestCase {
         }
         XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
         Thread.sleep(forTimeInterval: 0.5)
-        let calib = AppLauncher.launch(extraArguments: [
+        // NoHitch must not arm the trigger at all: with a trigger path
+        // set, the app disables its repeating frame timer (the watcher
+        // owns windows), leaving NoHitch with nothing to prove frames.
+        var calibArguments = [
             "--debug.article=reader-presentation-fixture",
             "--debug.voice=scripted",
             "--debug.voice-pace=2000",
             // Own temp dir: sharing the harness telemetry dir with the
-            // just-terminated shared app hung the launch on the last wave.
+            // just-terminated shared app hung the launch on an earlier wave.
             "--debug.telemetryDir=\(dir.path)",
             "--debug.storeDir=\(store.path)",
             "--debug.calibrationAnimation=1",
-            "--debug.hitchTrigger=\(triggerPath)",
             "--debug.hitchMs=250",
-        ])
+        ]
+        if triggerFreeze {
+            calibArguments.append("--debug.hitchTrigger=\(triggerPath)")
+        }
+        let calib = AppLauncher.launch(extraArguments: calibArguments)
         defer { calib.terminate() }
         openFixture(calib)
         ensurePlaying(calib)
@@ -256,8 +262,10 @@ final class InteractionPerformanceTests: XCTestCase {
                 XCTAssertTrue(
                     consumed,
                     "calibration trigger was not consumed: no new debug.hitchDone in telemetry")
-                let gapSeen = waitForNewCalibrationEvent(
-                    directory: dir, baseline: gapBaseline, timeout: 4, predicate: Self.freezeGapEvent)
+                // Let the 1 s playback window (opened ~0.3 s before the
+                // freeze) emit before asserting on it.
+                Thread.sleep(forTimeInterval: 1.5)
+                let gapSeen = calibrationEventCount(directory: dir, Self.freezeGapEvent) > gapBaseline
                 let observedGap = calibrationEvents(directory: dir)
                     .filter { $0.event == TelemetryName.framePlaybackWindow }
                     .dropFirst(playbackBaseline)
@@ -267,8 +275,6 @@ final class InteractionPerformanceTests: XCTestCase {
                 XCTAssertTrue(
                     gapSeen,
                     "freeze gap not observed: max new longestGapMs = \(observedGap), expected >= 150")
-                // Let the 1 s playback window emit before stopMeasuring.
-                Thread.sleep(forTimeInterval: 1.5)
             } else {
                 let frameBaseline = calibrationEventCount(directory: dir, Self.activeFramesEvent)
                 let framesSeen = waitForNewCalibrationEvent(
