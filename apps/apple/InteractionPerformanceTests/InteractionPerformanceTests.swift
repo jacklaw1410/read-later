@@ -444,8 +444,11 @@ final class InteractionPerformanceTests: XCTestCase {
         JourneySteps.front(app)
         for index in 0 ..< (sweep.count - 1) {
             let fraction = sweep[index + 1]
-            guard let (_, total) = Self.progressWordTotal(JourneySteps.displayedValue(progress)), total > 0 else {
-                XCTFail("scrub iteration \(iteration) drag \(index): cannot read total words from progress value")
+            let before = scrubWordState(app, progress)
+            guard let total = before.total, total > 0 else {
+                XCTFail(
+                    "scrub iteration \(iteration) drag \(index): cannot read total words; "
+                        + "observed progress value '\(before.observed)'")
                 return
             }
             let expected = min(max(Int((Double(fraction) * Double(total)).rounded()), 0), total - 1)
@@ -456,18 +459,56 @@ final class InteractionPerformanceTests: XCTestCase {
             #else
             start.press(forDuration: 0.1, thenDragTo: end)
             #endif
-            let predicate = NSPredicate(format: "value ENDSWITH %@", " · \(expected)/\(total)")
-            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: progress)
-            let landed = XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
+            let landed = waitForScrubWord(app, progress, expected: expected, total: total, timeout: 5)
             guard landed else {
+                let after = scrubWordState(app, progress)
                 XCTFail(
                     "scrub iteration \(iteration) drag \(index) to fraction \(fraction) "
                         + "did not commit: expected word \(expected)/\(total), "
-                        + "observed value '\(JourneySteps.displayedValue(progress))'")
+                        + "observed progress value '\(after.observed)'")
                 return
             }
             Thread.sleep(forTimeInterval: 0.15)
         }
+    }
+
+    /// Reads the wash word from whichever accessibility surface XCUI
+    /// answers on this platform: the rail's value, the clock's value
+    /// (same `timeLabel` text), or the rail's label. macOS XCUI is
+    /// known to lag SwiftUI accessibility values (ReadingTests skips
+    /// the progress-value journey there), so all three are tried.
+    private func scrubWordState(
+        _ app: XCUIApplication, _ progress: XCUIElement
+    ) -> (word: Int?, total: Int?, observed: String) {
+        let clock = app.descendants(matching: .any)[AccessibilityID.clock]
+        let candidates = [
+            JourneySteps.displayedValue(progress),
+            JourneySteps.displayedValue(clock),
+            progress.label,
+        ]
+        for candidate in candidates where !candidate.isEmpty {
+            if let parsed = Self.progressWordTotal(candidate) {
+                return (parsed.word, parsed.total, candidate)
+            }
+        }
+        let observed = candidates.map { $0.isEmpty ? "<empty>" : $0 }.joined(separator: " | ")
+        return (nil, nil, observed)
+    }
+
+    /// Polls until either surface reports exactly `expected/total`.
+    /// Playback advancing the word is not acceptance: only equality
+    /// with the endpoint-implied word lands the drag.
+    private func waitForScrubWord(
+        _ app: XCUIApplication, _ progress: XCUIElement,
+        expected: Int, total: Int, timeout: TimeInterval
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let state = scrubWordState(app, progress)
+            if state.word == expected, state.total == total { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return false
     }
 
     /// Parses `"HH:MM left · word/total"` (Finished uses the same tail).
