@@ -32,44 +32,36 @@ public struct SettingsView: View {
         NavigationStack {
             SheetChrome(title: "Settings", onClose: onClose) {
                 List {
-                    Section {
-                        Picker("Appearance", selection: $appearance) {
-                            ForEach(Appearance.allCases, id: \.rawValue) { option in
-                                Text(option.title).tag(option.rawValue)
-                            }
+                    sectionTitleRow("Appearance")
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(Appearance.allCases, id: \.rawValue) { option in
+                            Text(option.title).tag(option.rawValue)
                         }
-                        .pickerStyle(.segmented)
-                        .accessibilityLabel("Appearance")
-                        .accessibilityIdentifier(AccessibilityID.settingsAppearance)
-                        .sheetRowChrome()
-                    } header: {
-                        sectionTitle("Appearance")
-                            .listRowInsets(sectionHeaderInsets)
                     }
-                    Section {
-                        Picker("Side", selection: $playOnTrailing) {
-                            Text("Right").tag(true)
-                            Text("Left").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityLabel("Play button side")
-                        .accessibilityIdentifier(AccessibilityID.settingsHandedness)
-                        .sheetRowChrome()
-                    } header: {
-                        sectionTitle("Play button")
-                            .listRowInsets(sectionHeaderInsets)
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Appearance")
+                    .accessibilityIdentifier(AccessibilityID.settingsAppearance)
+                    .sheetRowChrome()
+
+                    sectionTitleRow("Play button")
+                    Picker("Side", selection: $playOnTrailing) {
+                        Text("Right").tag(true)
+                        Text("Left").tag(false)
                     }
-                    Section {
-                        NavigationLink("Dictionaries") {
-                            DictionariesSettings(packs: packs)
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Play button side")
+                    .accessibilityIdentifier(AccessibilityID.settingsHandedness)
+                    .sheetRowChrome()
+
+                    NavigationLink("Dictionaries") {
+                        DictionariesSettings(packs: packs)
+                    }
+                    .sheetRowChrome()
+                    if diagnostics.isEnabled {
+                        NavigationLink("Diagnostics") {
+                            DiagnosticsView(diagnostics: diagnostics)
                         }
                         .sheetRowChrome()
-                        if diagnostics.isEnabled {
-                            NavigationLink("Diagnostics") {
-                                DiagnosticsView(diagnostics: diagnostics)
-                            }
-                            .sheetRowChrome()
-                        }
                     }
                 }
                 .listStyle(.plain)
@@ -95,8 +87,13 @@ public struct SettingsView: View {
         )
     }
 
-    private func sectionTitle(_ title: String) -> some View {
+    private func sectionTitleRow(_ title: String) -> some View {
         SheetEyebrow(title: title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .listRowInsets(sectionHeaderInsets)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Theme.paper)
     }
 }
 
