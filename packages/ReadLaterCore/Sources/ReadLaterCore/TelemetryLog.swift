@@ -114,6 +114,8 @@ public enum TelemetryName {
     // branch): main-thread freeze trigger evidence. Remove with the probe.
     public static let debugHitch = "debug.hitch"
     public static let debugHitchDone = "debug.hitchDone"
+    // TEMPORARY PROBE (throwaway branch): heavy-scroll arm evidence.
+    public static let debugHeavyStart = "debug.heavyStart"
 }
 
 /// Append-only JSONL measurement log. The app writes it; the analyst takes it

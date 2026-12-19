@@ -108,6 +108,21 @@ struct RootView: View {
         .transaction { transaction in
             if debugDisablesMotion { transaction.disablesAnimations = true }
         }
+        #if DEBUG || DEVELOPER
+        // TEMPORARY PROBE (throwaway branch): while heavy-scroll is
+        // armed, burn main-thread time every refresh so the flick
+        // runs with genuinely late frames.
+        .overlay {
+            if DebugLaunch.options.scrollHeavyMs > 0 {
+                TimelineView(.periodic(from: .now, by: 1.0 / 60.0)) { _ in
+                    let _ = HeavyScrollProbe.burnIfArmed(
+                        milliseconds: DebugLaunch.options.scrollHeavyMs)
+                    Color.clear
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        #endif
         .sheet(isPresented: $bound.isSettingsPresented) {
             SettingsView(packs: registry, diagnostics: diagnostics)
         }

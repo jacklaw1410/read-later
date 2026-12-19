@@ -197,20 +197,30 @@ final class InteractionPerformanceTests: XCTestCase {
     #if os(macOS)
     @available(macOS 26.0, *)
     func testXCTHitchMetricScrollFlick() {
-        scrollFlickProbe(triggerFreeze: false)
+        scrollFlickProbe(mode: .flick)
     }
 
     @available(macOS 26.0, *)
     func testXCTHitchMetricScrollFlickFreeze() {
-        scrollFlickProbe(triggerFreeze: true)
+        scrollFlickProbe(mode: .freeze)
     }
 
     @available(macOS 26.0, *)
-    private func scrollFlickProbe(triggerFreeze: Bool) {
+    func testXCTHitchMetricScrollFlickHeavy() {
+        scrollFlickProbe(mode: .heavy)
+    }
+
+    private enum ScrollProbeMode {
+        case flick, freeze, heavy
+    }
+
+    @available(macOS 26.0, *)
+    private func scrollFlickProbe(mode: ScrollProbeMode) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-hitch-scroll-\(UUID().uuidString)", isDirectory: true)
         let store = dir.appendingPathComponent("store", isDirectory: true)
         let triggerPath = dir.appendingPathComponent("hitch-trigger").path
+        let heavyPath = dir.appendingPathComponent("heavy-trigger").path
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
@@ -225,10 +235,16 @@ final class InteractionPerformanceTests: XCTestCase {
             "--debug.voice-pace=2000",
             "--debug.telemetryDir=\(dir.path)",
             "--debug.storeDir=\(store.path)",
-            "--debug.hitchMs=250",
         ]
-        if triggerFreeze {
+        switch mode {
+        case .flick:
+            break
+        case .freeze:
+            arguments.append("--debug.hitchMs=250")
             arguments.append("--debug.hitchTrigger=\(triggerPath)")
+        case .heavy:
+            arguments.append("--debug.scrollHeavyMs=35")
+            arguments.append("--debug.heavyTrigger=\(heavyPath)")
         }
         let probe = AppLauncher.launch(extraArguments: arguments)
         defer { probe.terminate() }
@@ -237,13 +253,20 @@ final class InteractionPerformanceTests: XCTestCase {
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader scroll surface is missing")
         // Reader settled outside the measure (WWDC25 pattern).
         Thread.sleep(forTimeInterval: 0.6)
-        var movedValues: [String] = []
+        var frameDeltas: [String] = []
+        var heavyConsumed: [Bool] = []
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         options.iterationCount = 3
         measure(metrics: [XCTHitchMetric(application: probe)], options: options) {
+            let frameBefore = probeBlockMinY(probe)
             startMeasuring()
-            if triggerFreeze {
+            switch mode {
+            case .flick:
+                wash.swipeUp(velocity: .fast)
+                Thread.sleep(forTimeInterval: 0.8)
+                stopMeasuring()
+            case .freeze:
                 let doneBaseline = probeEventCount(directory: dir) { $0.event == TelemetryName.debugHitchDone }
                 let gapBaseline = probeEventCount(directory: dir, Self.probeFreezeGapEvent)
                 let playbackBaseline = probeEventCount(directory: dir) {
@@ -269,22 +292,45 @@ final class InteractionPerformanceTests: XCTestCase {
                 XCTAssertTrue(
                     gapSeen,
                     "freeze gap not observed: max new longestGapMs = \(observedGap), expected >= 150")
-            } else {
-                let before = JourneySteps.displayedValue(wash)
+            case .heavy:
+                let heavyBaseline = probeEventCount(directory: dir) { $0.event == TelemetryName.debugHeavyStart }
+                FileManager.default.createFile(atPath: heavyPath, contents: Data())
+                let consumed = waitForNewProbeEvent(
+                    directory: dir, baseline: heavyBaseline, timeout: 1) { $0.event == TelemetryName.debugHeavyStart }
+                heavyConsumed.append(consumed)
                 wash.swipeUp(velocity: .fast)
-                Thread.sleep(forTimeInterval: 0.8)
+                Thread.sleep(forTimeInterval: 1.0)
                 stopMeasuring()
-                movedValues.append("\(before) -> \(JourneySteps.displayedValue(wash))")
+                // Let the heavy window expire outside the measure.
+                Thread.sleep(forTimeInterval: 0.8)
+            }
+            let frameAfter = probeBlockMinY(probe)
+            if let frameBefore, let frameAfter {
+                frameDeltas.append("\(frameBefore) -> \(frameAfter) (delta \(frameAfter - frameBefore))")
+            } else {
+                frameDeltas.append("missing linkedBlock frame (before=\(String(describing: frameBefore)), after=\(String(describing: frameAfter)))")
             }
             wash.swipeDown(velocity: .fast)
             Thread.sleep(forTimeInterval: 0.4)
         }
-        if !triggerFreeze {
+        XCTAssertTrue(
+            frameDeltas.contains { delta in
+                guard let value = Double(delta.components(separatedBy: "(delta ").last?.trimmingCharacters(in: CharacterSet(charactersIn: ")")) ?? "") else { return false }
+                return abs(value) > 10
+            },
+            "scroll never moved the linked block >10pt in any iteration; observed frames: \(frameDeltas)")
+        if mode == .heavy {
             XCTAssertTrue(
-                movedValues.contains { $0.components(separatedBy: " -> ").first != $0.components(separatedBy: " -> ").last },
-                "scroll flick never moved the wash surface; observed values: \(movedValues)")
+                heavyConsumed.count == 3 && heavyConsumed.allSatisfy { $0 },
+                "heavy trigger not consumed every iteration; per-iteration: \(heavyConsumed)")
         }
     }
+
+    private func probeBlockMinY(_ probe: XCUIApplication) -> CGFloat? {
+        let block = linkedBlock(probe)
+        return block.exists ? block.frame.minY : nil
+    }
+
     #endif
 
     // TEMPORARY PROBE helpers (throwaway branch): baseline-counted waits
