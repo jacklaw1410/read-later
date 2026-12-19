@@ -14,18 +14,25 @@ import AppKit
 public struct SettingsView: View {
     private let packs: any CapabilityPacks
     private let diagnostics: any DiagnosticsExporting
+    private let onClose: (() -> Void)?
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
     @AppStorage(HandednessStore.storageKey) private var playOnTrailing = true
 
-    public init(packs: any CapabilityPacks, diagnostics: any DiagnosticsExporting) {
+    public init(
+        packs: any CapabilityPacks,
+        diagnostics: any DiagnosticsExporting,
+        onClose: (() -> Void)? = nil
+    ) {
         self.packs = packs
         self.diagnostics = diagnostics
+        self.onClose = onClose
     }
 
     public var body: some View {
         NavigationStack {
-            List {
-                Section("Appearance") {
+            SheetChrome(title: "Settings", onClose: onClose) {
+                List {
+                    sectionTitleRow("Appearance")
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.rawValue) { option in
                             Text(option.title).tag(option.rawValue)
@@ -34,8 +41,9 @@ public struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .accessibilityLabel("Appearance")
                     .accessibilityIdentifier(AccessibilityID.settingsAppearance)
-                }
-                Section("Play button") {
+                    .sheetRowChrome()
+
+                    sectionTitleRow("Play button")
                     Picker("Side", selection: $playOnTrailing) {
                         Text("Right").tag(true)
                         Text("Left").tag(false)
@@ -43,21 +51,49 @@ public struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .accessibilityLabel("Play button side")
                     .accessibilityIdentifier(AccessibilityID.settingsHandedness)
-                }
-                NavigationLink("Dictionaries") {
-                    DictionariesSettings(packs: packs)
-                }
-                if diagnostics.isEnabled {
-                    NavigationLink("Diagnostics") {
-                        DiagnosticsView(diagnostics: diagnostics)
+                    .sheetRowChrome()
+
+                    NavigationLink("Dictionaries") {
+                        DictionariesSettings(packs: packs)
+                    }
+                    .sheetRowChrome()
+                    if diagnostics.isEnabled {
+                        NavigationLink("Diagnostics") {
+                            DiagnosticsView(diagnostics: diagnostics)
+                        }
+                        .sheetRowChrome()
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(Theme.paper)
             }
-            .navigationTitle("Settings")
+            #if canImport(UIKit)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
         }
         // A macOS sheet sizes to its content, and a List asks for very
         // little. The floor keeps the sheet readable on both platforms.
         .frame(minWidth: 360, minHeight: 420)
+        .background(Theme.paper)
+    }
+
+    private var sectionHeaderInsets: EdgeInsets {
+        EdgeInsets(
+            top: Theme.paragraphGap,
+            leading: Theme.sheetGutter,
+            bottom: Theme.controlGap,
+            trailing: Theme.sheetGutter
+        )
+    }
+
+    private func sectionTitleRow(_ title: String) -> some View {
+        SheetEyebrow(title: title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .listRowInsets(sectionHeaderInsets)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Theme.paper)
     }
 }
 
