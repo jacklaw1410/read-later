@@ -108,16 +108,6 @@ struct RootView: View {
         .transaction { transaction in
             if debugDisablesMotion { transaction.disablesAnimations = true }
         }
-        #if DEBUG || DEVELOPER
-        // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-        // continuous animation so frames genuinely update every refresh
-        // while the hitch trigger freezes the main thread.
-        .overlay {
-            if DebugLaunch.options.calibrationAnimationEnabled {
-                CalibrationAnimationOverlay()
-            }
-        }
-        #endif
         .sheet(isPresented: $bound.isSettingsPresented) {
             SettingsView(packs: registry, diagnostics: diagnostics)
         }
@@ -619,23 +609,3 @@ struct ReaderChrome: View, Equatable {
         .overlay(Divider(), alignment: .bottom)
     }
 }
-
-#if DEBUG || DEVELOPER
-/// TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-/// a shape that moves on every refresh tick, so the display link is
-/// genuinely active while the hitch trigger freezes the main thread.
-private struct CalibrationAnimationOverlay: View {
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let phase = timeline.date.timeIntervalSinceReferenceDate
-                .truncatingRemainder(dividingBy: 2)
-            Circle()
-                .fill(Color.red.opacity(0.35))
-                .frame(width: 24, height: 24)
-                .offset(x: CGFloat(phase * 100 - 100), y: -200)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .allowsHitTesting(false)
-    }
-}
-#endif

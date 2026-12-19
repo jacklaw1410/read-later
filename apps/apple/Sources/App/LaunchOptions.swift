@@ -29,9 +29,6 @@ import ReadLaterUI
 ///     --debug.storeDir=/tmp/store
 ///     --debug.snapshot=/tmp/snapshots
 ///     --debug.benchmarkExit=firstFrame
-///     --debug.calibrationAnimation=1   (TEMPORARY #184 calibration)
-///     --debug.hitchTrigger=/tmp/hitch  (TEMPORARY #184 calibration)
-///     --debug.hitchMs=250              (TEMPORARY #184 calibration)
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.
@@ -105,12 +102,6 @@ struct LaunchOptions: Equatable, Sendable {
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
     private(set) var benchmarkExit: BenchmarkExit?
-    // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-    // continuous animation overlay + main-thread freeze trigger used to
-    // prove XCTHitchMetric under known conditions.
-    private(set) var calibrationAnimationEnabled = false
-    private(set) var hitchTriggerPath: String?
-    private(set) var hitchMs = 250
     /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
@@ -247,28 +238,6 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
-        // TEMPORARY CALIBRATION (#184 stage B, remove before final head).
-        if let raw = values["calibrationAnimation"] {
-            switch raw {
-            case "1", "true", "on":
-                calibrationAnimationEnabled = true
-            case "0", "false", "off":
-                calibrationAnimationEnabled = false
-            default:
-                warnings.append("ignored calibrationAnimation=\(raw): expected 1, true or on")
-            }
-        }
-        if let raw = values["hitchTrigger"], !raw.isEmpty {
-            hitchTriggerPath = raw
-        }
-        if let raw = values["hitchMs"] {
-            if let parsed = Int(raw), parsed > 0 {
-                hitchMs = min(parsed, 5000)
-            } else {
-                warnings.append("ignored hitchMs=\(raw): expected a positive number")
-            }
-        }
-
         for key in values.keys where !Self.knownKeys.contains(key) {
             warnings.append("ignored unknown flag \(Self.flagPrefix)\(key)")
         }
@@ -291,7 +260,6 @@ struct LaunchOptions: Equatable, Sendable {
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
         "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
-        "calibrationAnimation", "hitchTrigger", "hitchMs",
     ]
 
     private static func pace(from raw: String?) -> Int? {

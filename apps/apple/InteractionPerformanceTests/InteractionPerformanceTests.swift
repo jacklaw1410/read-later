@@ -186,150 +186,8 @@ final class InteractionPerformanceTests: XCTestCase {
             ensurePlaying(app)
             scrubAct(app)
         }
-        // TEMPORARY CALIBRATION (#184 stage B, remove before final head).
-        measureKind("scrub", precondition: { ensurePlaying(app) }, act: { scrubAct(app) }, includeHitchMetric: true)
+        measureKind("scrub") { ensurePlaying(app) } act: { scrubAct(app) }
         assertStoreUsed()
-    }
-
-    // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-    // prove XCTHitchMetric registers a known main-thread freeze under
-    // continuous animation, and stays quiet without one. Metric values
-    // are read from the xcresult/artifacts, not asserted, so a zero
-    // reading still yields decisive data; the trigger-consumption
-    // assertion (debug.hitchDone telemetry) is the hard gate.
-    #if os(macOS)
-    @available(macOS 26.0, *)
-    func testXCTHitchMetricCalibrationNoHitch() {
-        calibrationRun(triggerFreeze: false)
-    }
-
-    @available(macOS 26.0, *)
-    func testXCTHitchMetricCalibrationHitch() {
-        calibrationRun(triggerFreeze: true)
-    }
-
-    @available(macOS 26.0, *)
-    private func calibrationRun(triggerFreeze: Bool) {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("readlater-hitch-cal-\(UUID().uuidString)", isDirectory: true)
-        let store = dir.appendingPathComponent("store", isDirectory: true)
-        let triggerPath = dir.appendingPathComponent("hitch-trigger").path
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        } catch {
-            XCTFail("calibration setup failed: \(error)")
-            return
-        }
-        XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
-        Thread.sleep(forTimeInterval: 0.5)
-        // NoHitch must not arm the trigger at all: with a trigger path
-        // set, the app disables its repeating frame timer (the watcher
-        // owns windows), leaving NoHitch with nothing to prove frames.
-        var calibArguments = [
-            "--debug.article=reader-presentation-fixture",
-            "--debug.voice=scripted",
-            "--debug.voice-pace=2000",
-            // Own temp dir: sharing the harness telemetry dir with the
-            // just-terminated shared app hung the launch on an earlier wave.
-            "--debug.telemetryDir=\(dir.path)",
-            "--debug.storeDir=\(store.path)",
-            "--debug.calibrationAnimation=1",
-            "--debug.hitchMs=250",
-        ]
-        if triggerFreeze {
-            calibArguments.append("--debug.hitchTrigger=\(triggerPath)")
-        }
-        let calib = AppLauncher.launch(extraArguments: calibArguments)
-        defer { calib.terminate() }
-        openFixture(calib)
-        ensurePlaying(calib)
-        // Animation settling outside the measure (WWDC25 pattern).
-        Thread.sleep(forTimeInterval: 0.6)
-        let options = XCTMeasureOptions()
-        options.invocationOptions = [.manuallyStart, .manuallyStop]
-        options.iterationCount = 2
-        measure(metrics: [XCTHitchMetric(application: calib)], options: options) {
-            startMeasuring()
-            if triggerFreeze {
-                let doneBaseline = calibrationEventCount(directory: dir) { $0.event == TelemetryName.debugHitchDone }
-                let gapBaseline = calibrationEventCount(directory: dir, Self.freezeGapEvent)
-                let playbackBaseline = calibrationEventCount(directory: dir) {
-                    $0.event == TelemetryName.framePlaybackWindow
-                }
-                FileManager.default.createFile(atPath: triggerPath, contents: Data())
-                let consumed = waitForNewCalibrationEvent(
-                    directory: dir, baseline: doneBaseline, timeout: 5) { $0.event == TelemetryName.debugHitchDone }
-                XCTAssertTrue(
-                    consumed,
-                    "calibration trigger was not consumed: no new debug.hitchDone in telemetry")
-                // Let the 1 s playback window (opened ~0.3 s before the
-                // freeze) emit before asserting on it.
-                Thread.sleep(forTimeInterval: 1.5)
-                let gapSeen = calibrationEventCount(directory: dir, Self.freezeGapEvent) > gapBaseline
-                let observedGap = calibrationEvents(directory: dir)
-                    .filter { $0.event == TelemetryName.framePlaybackWindow }
-                    .dropFirst(playbackBaseline)
-                    .compactMap { Double($0.fields["longestGapMs"] ?? "") }
-                    .max() ?? -1
-                print("CALIBRATION freeze-gap observed longestGapMs=\(observedGap)")
-                XCTAssertTrue(
-                    gapSeen,
-                    "freeze gap not observed: max new longestGapMs = \(observedGap), expected >= 150")
-            } else {
-                let frameBaseline = calibrationEventCount(directory: dir, Self.activeFramesEvent)
-                let framesSeen = waitForNewCalibrationEvent(
-                    directory: dir, baseline: frameBaseline, timeout: 4, predicate: Self.activeFramesEvent)
-                XCTAssertTrue(
-                    framesSeen,
-                    "frames not demonstrably active: no new frame.playback_window with frames > 0")
-            }
-            Thread.sleep(forTimeInterval: 1.0)
-            stopMeasuring()
-        }
-    }
-    #endif
-
-    // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-    // frame-proof predicates over the shared telemetry file. Baselines
-    // are counted before each iteration's trigger, so a historical
-    // event can never satisfy a later iteration.
-    private static func activeFramesEvent(_ event: TelemetryEvent) -> Bool {
-        event.event == TelemetryName.framePlaybackWindow
-            && Int(event.fields["frames"] ?? "") != nil
-            && (Int(event.fields["frames"] ?? "") ?? 0) > 0
-    }
-
-    private static func freezeGapEvent(_ event: TelemetryEvent) -> Bool {
-        event.event == TelemetryName.framePlaybackWindow
-            && (Double(event.fields["longestGapMs"] ?? "") ?? 0) >= 150
-    }
-
-    private func calibrationEvents(directory: URL) -> [TelemetryEvent] {
-        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8)
-        else { return [] }
-        let decoder = JSONDecoder()
-        return text.split(separator: "\n").compactMap {
-            try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
-        }
-    }
-
-    private func calibrationEventCount(
-        directory: URL, _ predicate: (TelemetryEvent) -> Bool
-    ) -> Int {
-        calibrationEvents(directory: directory).filter(predicate).count
-    }
-
-    private func waitForNewCalibrationEvent(
-        directory: URL, baseline: Int, timeout: TimeInterval, predicate: (TelemetryEvent) -> Bool
-    ) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if calibrationEventCount(directory: directory, predicate) > baseline { return true }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        return calibrationEventCount(directory: directory, predicate) > baseline
     }
 
     func testSpeedPerformance() {
@@ -408,21 +266,12 @@ final class InteractionPerformanceTests: XCTestCase {
     private func measureKind(
         _ name: String,
         precondition: () -> Void,
-        act: () -> Void,
-        includeHitchMetric: Bool = false
+        act: () -> Void
     ) {
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         options.iterationCount = measured
-        var metrics: [XCTMetric] = [Self.metric(name)]
-        // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-        // sample XCTHitchMetric alongside the signpost on the scrub act.
-        #if os(macOS)
-        if includeHitchMetric, #available(macOS 26.0, *), let running = app {
-            metrics.append(XCTHitchMetric(application: running))
-        }
-        #endif
-        measure(metrics: metrics, options: options) {
+        measure(metrics: [Self.metric(name)], options: options) {
             precondition()
             startMeasuring()
             act()

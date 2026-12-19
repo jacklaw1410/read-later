@@ -26,60 +26,6 @@ enum DebugProbes {
             FrameCounter.shared.start()
         }
         #endif
-        startHitchWatcherIfRequested()
-    }
-
-    /// TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-    /// watches the `--debug.hitchTrigger` path; when it appears, deletes
-    /// it, logs `debug.hitch`, freezes the main thread for
-    /// `--debug.hitchMs`, then logs `debug.hitchDone`. Paired with the
-    /// continuous animation overlay (`--debug.calibrationAnimation=1`)
-    /// so XCTHitchMetric sees a guaranteed freeze under active frames.
-    // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
-    // keeps the repeating playback-window timer alive for the process.
-    private static var calibrationTimer: Timer?
-
-    private static func startHitchWatcherIfRequested() {
-        // TEMPORARY CALIBRATION: while the animation overlay is on, keep
-        // opening playback frame windows so emitted
-        // `frame.playback_window` events prove frames were produced.
-        // Disabled when a hitch trigger is armed: the watcher then owns
-        // the window, started deterministically around the freeze.
-        if DebugLaunch.options.calibrationAnimationEnabled,
-           DebugLaunch.options.hitchTriggerPath == nil {
-            calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
-                MainActor.assumeIsolated {
-                    DebugFrameMonitor.shared.notePlaybackWindowIfIdle()
-                }
-            }
-        }
-        guard let path = DebugLaunch.options.hitchTriggerPath else { return }
-        let hitchMs = DebugLaunch.options.hitchMs
-        let hub = TelemetryHub.shared
-        DispatchQueue.global(qos: .userInitiated).async {
-            while true {
-                if FileManager.default.fileExists(atPath: path) {
-                    try? FileManager.default.removeItem(atPath: path)
-                    // Phase matters: the window must open in an earlier
-                    // runloop turn and record ~0.3 s of pre-freeze frames
-                    // before the freeze, or the freeze gap has no
-                    // recorded frame before it (iteration 3's flaw).
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            DebugFrameMonitor.shared.notePlaybackWindow()
-                        }
-                    }
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
-                        DispatchQueue.main.async {
-                            hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
-                            Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
-                            hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
-                        }
-                    }
-                }
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-        }
     }
 }
 

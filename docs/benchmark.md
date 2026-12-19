@@ -169,13 +169,26 @@ consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
 `xcode-27` runner and move run to run there too; no limit is considered
 on that evidence.
 
-`XCTHitchMetric` was explored once, off-CI, on 2026-12-10: two dispatch
-runs used a temporary in-app freeze hook to
-measure it around a deliberate 250 ms main-thread block as wired, and
-it emitted its series but stayed at `[0,0]` in both hitch and no-hitch
-variants. The hook was removed after the experiment and is not part of
-CI; no gate was built on the metric and none is implied. The frame
-counters above remain diagnostics surfacing from real runs.
+`XCTHitchMetric` was calibrated twice and is not adopted. The first
+trial (2026-12-10) used a temporary freeze hook around launch and stayed
+at `[0,0]`; it was later judged inconclusive because `measure` wrapped
+launch and the block could land between draws. The second calibration
+followed Apple's usage on the pinned runner: the app launched and the
+reader settled outside `measure`, a continuous SwiftUI animation ran
+under a temporary launch flag, and a 250 ms main-thread freeze was
+triggered by a file the test created inside `measure`, with a no-freeze
+control in the same suite. Telemetry proved each trigger consumed and
+the freeze held, and the custom frame window recorded the same freeze
+as a ~260 ms adjacent-frame gap with pre-freeze and post-freeze frames
+present. `XCTHitchMetric` exported
+`com.apple.dt.XCTMetric_Hitch-reader.number`,
+`...total.duration` and `...time.ratio` as `[0,0]` for the freeze
+variant, the no-freeze variant and six real scrub iterations. The
+metric therefore reports zero on this runner even for a frame gap the
+display-link recorder sees; frame windows and signposts remain the
+measured signals. The temporary hook and tests were removed after the
+calibration and are not part of CI; no gate was built on the metric and
+none is implied.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:
