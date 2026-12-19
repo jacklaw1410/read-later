@@ -197,14 +197,18 @@ final class InteractionPerformanceTests: XCTestCase {
     // are read from the xcresult/artifacts, not asserted, so a zero
     // reading still yields decisive data; the trigger-consumption
     // assertion (debug.hitchDone telemetry) is the hard gate.
+    #if os(macOS)
+    @available(macOS 26.0, *)
     func testXCTHitchMetricCalibrationNoHitch() {
         calibrationRun(triggerFreeze: false)
     }
 
+    @available(macOS 26.0, *)
     func testXCTHitchMetricCalibrationHitch() {
         calibrationRun(triggerFreeze: true)
     }
 
+    @available(macOS 26.0, *)
     private func calibrationRun(triggerFreeze: Bool) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("readlater-hitch-cal-\(UUID().uuidString)", isDirectory: true)
@@ -249,6 +253,7 @@ final class InteractionPerformanceTests: XCTestCase {
             stopMeasuring()
         }
     }
+    #endif
 
     private func pollCalibrationTelemetry(directory: URL, event expected: String) -> Bool {
         let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
@@ -352,9 +357,11 @@ final class InteractionPerformanceTests: XCTestCase {
         var metrics: [XCTMetric] = [Self.metric(name)]
         // TEMPORARY CALIBRATION (#184 stage B, remove before final head):
         // sample XCTHitchMetric alongside the signpost on the scrub act.
-        if includeHitchMetric, let running = app {
+        #if os(macOS)
+        if includeHitchMetric, #available(macOS 26.0, *), let running = app {
             metrics.append(XCTHitchMetric(application: running))
         }
+        #endif
         measure(metrics: metrics, options: options) {
             precondition()
             startMeasuring()
