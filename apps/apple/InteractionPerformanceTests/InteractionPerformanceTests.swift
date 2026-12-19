@@ -222,13 +222,13 @@ final class InteractionPerformanceTests: XCTestCase {
         }
         XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
         Thread.sleep(forTimeInterval: 0.5)
-        // Telemetry goes to the shared harness directory so calibration
-        // events land in the uploaded benchmark-interaction artifact.
         let calib = AppLauncher.launch(extraArguments: [
             "--debug.article=reader-presentation-fixture",
             "--debug.voice=scripted",
             "--debug.voice-pace=2000",
-            "--debug.telemetryDir=\(directory.path)",
+            // Own temp dir: sharing the harness telemetry dir with the
+            // just-terminated shared app hung the launch on the last wave.
+            "--debug.telemetryDir=\(dir.path)",
             "--debug.storeDir=\(store.path)",
             "--debug.calibrationAnimation=1",
             "--debug.hitchTrigger=\(triggerPath)",
@@ -245,23 +245,23 @@ final class InteractionPerformanceTests: XCTestCase {
         measure(metrics: [XCTHitchMetric(application: calib)], options: options) {
             startMeasuring()
             if triggerFreeze {
-                let doneBaseline = calibrationEventCount { $0.event == TelemetryName.debugHitchDone }
-                let gapBaseline = calibrationEventCount(Self.freezeGapEvent)
+                let doneBaseline = calibrationEventCount(directory: dir) { $0.event == TelemetryName.debugHitchDone }
+                let gapBaseline = calibrationEventCount(directory: dir, Self.freezeGapEvent)
                 FileManager.default.createFile(atPath: triggerPath, contents: Data())
                 let consumed = waitForNewCalibrationEvent(
-                    baseline: doneBaseline, timeout: 5) { $0.event == TelemetryName.debugHitchDone }
+                    directory: dir, baseline: doneBaseline, timeout: 5) { $0.event == TelemetryName.debugHitchDone }
                 XCTAssertTrue(
                     consumed,
                     "calibration trigger was not consumed: no new debug.hitchDone in telemetry")
                 let gapSeen = waitForNewCalibrationEvent(
-                    baseline: gapBaseline, timeout: 4, predicate: Self.freezeGapEvent)
+                    directory: dir, baseline: gapBaseline, timeout: 4, predicate: Self.freezeGapEvent)
                 XCTAssertTrue(
                     gapSeen,
                     "freeze gap not observed: no new frame.playback_window with longestGapMs >= 150")
             } else {
-                let frameBaseline = calibrationEventCount(Self.activeFramesEvent)
+                let frameBaseline = calibrationEventCount(directory: dir, Self.activeFramesEvent)
                 let framesSeen = waitForNewCalibrationEvent(
-                    baseline: frameBaseline, timeout: 4, predicate: Self.activeFramesEvent)
+                    directory: dir, baseline: frameBaseline, timeout: 4, predicate: Self.activeFramesEvent)
                 XCTAssertTrue(
                     framesSeen,
                     "frames not demonstrably active: no new frame.playback_window with frames > 0")
@@ -287,7 +287,7 @@ final class InteractionPerformanceTests: XCTestCase {
             && (Double(event.fields["longestGapMs"] ?? "") ?? 0) >= 150
     }
 
-    private func calibrationEvents() -> [TelemetryEvent] {
+    private func calibrationEvents(directory: URL) -> [TelemetryEvent] {
         let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
         guard let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8)
@@ -298,19 +298,21 @@ final class InteractionPerformanceTests: XCTestCase {
         }
     }
 
-    private func calibrationEventCount(_ predicate: (TelemetryEvent) -> Bool) -> Int {
-        calibrationEvents().filter(predicate).count
+    private func calibrationEventCount(
+        directory: URL, _ predicate: (TelemetryEvent) -> Bool
+    ) -> Int {
+        calibrationEvents(directory: directory).filter(predicate).count
     }
 
     private func waitForNewCalibrationEvent(
-        baseline: Int, timeout: TimeInterval, predicate: (TelemetryEvent) -> Bool
+        directory: URL, baseline: Int, timeout: TimeInterval, predicate: (TelemetryEvent) -> Bool
     ) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if calibrationEventCount(predicate) > baseline { return true }
+            if calibrationEventCount(directory: directory, predicate) > baseline { return true }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        return calibrationEventCount(predicate) > baseline
+        return calibrationEventCount(directory: directory, predicate) > baseline
     }
 
     func testSpeedPerformance() {
