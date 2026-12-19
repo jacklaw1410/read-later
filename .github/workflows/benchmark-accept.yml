@@ -6,6 +6,13 @@ name: benchmark-accept
 # pull request. It verifies the newest completed benchmark artefact for the
 # current head SHA, then writes `records/accepted/<sha>.json`. A later commit
 # has a different SHA, so it is judged on its own numbers.
+#
+# Native gate (#129): when the legacy telemetry judge has no regression to
+# accept, the job falls back to the newest apple.yml run for the head and
+# writes per-suite records under the native prefix instead; the enforced
+# gate jobs read those (or the legacy v1 record) and do not block the
+# accepted SHA. Note issue_comment workflows run from `main`, so the
+# native fallback exists only once this file is merged.
 
 on:
   issue_comment:
@@ -25,6 +32,10 @@ env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
   PREFIX: benchmarks/v1
+  # Native gate prefix; keep in sync with PREFIX in apple.yml. The native
+  # acceptance path below writes per-suite records under this prefix,
+  # which the apple.yml gate jobs read before failing a regressed SHA.
+  NATIVE_PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   REPO: ${{ github.repository }}
   PR: ${{ github.event.issue.number }}
   LOGIN: ${{ github.event.comment.user.login }}
@@ -99,6 +110,87 @@ jobs:
         run: |
           set -euo pipefail
           message() { echo "message=$*" >> "$GITHUB_OUTPUT"; }
+          REASON="${COMMENT_BODY#/benchmark accept}"
+
+          # Native gate acceptance (#129): when the legacy telemetry
+          # judge has nothing to accept, look at the latest apple.yml
+          # run for this head instead. Suites whose final classification
+          # is regression or variance-after-retry get a per-suite record
+          # at $NATIVE_PREFIX/<suite>/records/accepted/<sha>.json; the
+          # rerun gate job reads it and does not block this SHA. Returns
+          # 1 (with no message) when no native regression exists, so the
+          # caller keeps its original telemetry message.
+          try_native_accept() {
+            if [ -z "${REASON//[[:space:]]/}" ]; then
+              message "Not accepted: add a reason after \`/benchmark accept\`."
+              exit 1
+            fi
+            local run_json run_id run_url regressed suite dir cls kind f item key code now
+            run_json="$(gh run list --repo "$REPO" --workflow apple.yml \
+              --commit "$SHA" --limit 50 \
+              --json databaseId,conclusion,createdAt,event,url |
+              jq -c '[.[]
+                     | select(.event == "pull_request" or .event == "workflow_dispatch")
+                     | select(.conclusion != "" and .conclusion != "cancelled")]
+                    | sort_by(.createdAt) | last')"
+            if [ "$run_json" = "null" ] || [ -z "$run_json" ]; then
+              return 1
+            fi
+            run_id="$(jq -r .databaseId <<<"$run_json")"
+            run_url="$(jq -r .url <<<"$run_json")"
+            regressed=""
+            for suite in stage launch interaction; do
+              dir="artifacts/native-accept/$suite"
+              rm -rf "$dir"
+              gh run download "$run_id" --repo "$REPO" \
+                --name "benchmark-$suite" --dir "$dir" 2>/dev/null || continue
+              cls=""
+              for f in classification.json classification-2.json classification-1.json; do
+                cls="$(find "$dir" -name "$f" -print -quit 2>/dev/null || true)"
+                if [ -n "$cls" ]; then break; fi
+              done
+              if [ -z "$cls" ]; then continue; fi
+              kind="$(jq -r '.kind // empty' "$cls")"
+              case "$kind" in
+                regression|variance) regressed="$regressed $suite:$kind" ;;
+              esac
+            done
+            if [ -z "$regressed" ]; then
+              return 1
+            fi
+            now="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+            if [ "$now" != "$SHA" ]; then
+              message "Not accepted: the head moved from \`$SHA\` to \`$now\` while the acceptance ran. Comment again on the new head."
+              exit 1
+            fi
+            for item in $regressed; do
+              suite="${item%%:*}"
+              kind="${item##*:}"
+              key="$NATIVE_PREFIX/$suite/records/accepted/$SHA.json"
+              code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors -o artifacts/accepted-existing.json -w '%{http_code}' "$PUBLIC/$key" || true)"
+              if [ "$code" = "200" ] && jq -e --arg sha "$SHA" '.head_sha == $sha' artifacts/accepted-existing.json >/dev/null 2>&1; then
+                continue
+              fi
+              jq -n --arg sha "$SHA" --arg suite "$suite" --arg kind "$kind" \
+                --arg by "$LOGIN" --arg reason "$REASON" --arg run_url "$run_url" \
+                '{head_sha: $sha, suite: $suite, kind: $kind, accepted_by: $by,
+                  reason: $reason, run_url: $run_url,
+                  source: "benchmark-accept native gate path (#129)"}' \
+                > artifacts/accepted.json
+              npx --yes wrangler@4 r2 object put \
+                "$BUCKET/$key" \
+                --file artifacts/accepted.json \
+                --content-type application/json \
+                --cache-control "public, max-age=31536000, immutable" \
+                --remote >/dev/null
+            done
+            if gh run rerun "$run_id" --repo "$REPO"; then
+              message "Accepted head \`$SHA\` for native gate run #$run_id by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
+            else
+              message "Accepted head \`$SHA\` for native gate run #$run_id by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
+            fi
+            return 0
+          }
 
           STATE="$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)"
           if [ "$STATE" != "OPEN" ]; then
@@ -120,6 +212,9 @@ jobs:
                    | select(.conclusion != "" and .conclusion != "cancelled")]
                   | sort_by(.createdAt) | last')"
           if [ "$RUN" = "null" ] || [ -z "$RUN" ]; then
+            if try_native_accept; then
+              exit 0
+            fi
             message "Not accepted: no completed \`benchmark\` run for head \`$SHA\`. Push a commit and let the gate run."
             exit 1
           fi
@@ -137,15 +232,13 @@ jobs:
           case "$STATUS" in
             regression|rebaseline) ;;
             *)
+              if try_native_accept; then
+                exit 0
+              fi
               message "Nothing to accept: run #$RUN_ID for head \`$SHA\` has status \`$STATUS\`."
               exit 1
               ;;
           esac
-          REASON="${COMMENT_BODY#/benchmark accept}"
-          if [ -z "${REASON//[[:space:]]/}" ]; then
-            message "Not accepted: add a reason after \`/benchmark accept\`."
-            exit 1
-          fi
 
           code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
             -o artifacts/baseline/latest.json -w '%{http_code}' \
@@ -183,6 +276,9 @@ jobs:
           case "$STATUS" in
             regression|rebaseline) ;;
             *)
+              if try_native_accept; then
+                exit 0
+              fi
               message "Nothing to accept: against the current pointer the run is \`$STATUS\`."
               exit 1
               ;;

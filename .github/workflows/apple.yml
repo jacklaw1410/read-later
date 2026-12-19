@@ -33,6 +33,10 @@ on:
         description: "Record a main benchmark run without running the gate jobs (main only)"
         type: boolean
         default: false
+      report_only:
+        description: "Rollback opt-out for this dispatch: gate comparison verdicts warn instead of failing (default: enforced)"
+        type: boolean
+        default: false
 
 # One concurrency group for the merged apple + benchmark workflow, keyed
 # by the head SHA a run measures. A newer push supersedes the older run.
@@ -805,10 +809,13 @@ jobs:
   # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
   # the build still proves the debug surface is compiled out.
   # Native benchmark gate, merged from the former benchmark.yml. The gate
-  # jobs are report-only on pull requests; `record` publishes baselines on
-  # main only, from its benchmark-write environment. A workflow_dispatch
-  # with `record_only` set skips the gate; the record job's own main-only
-  # condition still decides whether anything is recorded.
+  # jobs are enforced by default (#129): a regression or variance-after-
+  # retry verdict fails the job. Report-only survives only as the rollback
+  # opt-out (see ENFORCE_GATE in the gate job env and docs/benchmark.md
+  # "Enforcement"); `record` publishes baselines on main only, from its
+  # benchmark-write environment. A workflow_dispatch with `record_only` set
+  # skips the gate; the record job's own main-only condition still decides
+  # whether anything is recorded.
   gate:
     name: gate (${{ matrix.suite }})
     if: >-
@@ -853,6 +860,14 @@ jobs:
             configuration: Developer
             bench-iterations: "6"
     env:
+      # Enforcement (#129): on by default everywhere the gate runs. The
+      # switch is now only the rollback opt-out: enforced unless this
+      # dispatch sets report_only or the repo variable
+      # BENCHMARK_GATE_REPORT_ONLY is "true" (the persistent rollback,
+      # which also reaches pull-request runs). Either opt-out renders
+      # "false" and comparison verdicts warn instead of failing; see
+      # docs/benchmark.md "Enforcement".
+      ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
@@ -1340,9 +1355,15 @@ jobs:
             classification=artifacts/benchmark/classification-2.json
           fi
           # Hard failures: no measurement, a missing or malformed
-          # classification, a structural finding, or a real measured-suite
-          # failure. A comparison verdict (regression, variance after its
-          # retry, or inconclusive) is a warning and the job stays green.
+          # classification, a structural finding, a real measured-suite
+          # failure, and — by default, ENFORCE_GATE "true" — a regression
+          # or a variance after its retry. Report-only (ENFORCE_GATE
+          # "false") is the rollback opt-out only: the same verdicts warn
+          # and the job stays green. A recorded acceptance for HEAD_SHA
+          # (#128 mechanism, native or legacy record) unblocks that SHA
+          # under enforcement. An inconclusive verdict warns in both
+          # modes: with too small a window it carries no statistical
+          # basis to block on.
           if [ ! -f "$classification" ]; then
             echo "::error::the performance comparison produced no classification"
             exit 1
@@ -1395,10 +1416,40 @@ jobs:
           fi
           case "$kind" in
             regression|variance)
-              echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; the gate is report-only"
+              if [ "${ENFORCE_GATE:-true}" = "true" ]; then
+                # #128 acceptance: a recorded acceptance for this exact
+                # head SHA unblocks it. The native per-suite record is
+                # written by benchmark-accept.yml's native path; the v1
+                # record is the legacy telemetry-judge path. Fail
+                # closed: a missing, unreachable, or mismatched record
+                # never unblocks.
+                accepted_key=""
+                for key in \
+                  "$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json" \
+                  "benchmarks/v1/records/accepted/$HEAD_SHA.json"; do
+                  code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$key" || true)"
+                  if [ "$code" = "200" ] \
+                    && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' artifacts/benchmark/accepted-check.json >/dev/null 2>&1; then
+                    accepted_key="$key"
+                    break
+                  fi
+                done
+                if [ -n "$accepted_key" ]; then
+                  echo "::notice::the native $SUITE benchmark gate failed ($kind) for $HEAD_SHA but an acceptance is recorded ($accepted_key); the accepted SHA is not blocked; delta=$delta threshold=$threshold moved=$moved"
+                else
+                  echo "::error::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
+                  exit 1
+                fi
+              else
+                echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+              fi
               ;;
             inconclusive)
-              echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; the gate is report-only"
+              if [ "${ENFORCE_GATE:-true}" = "true" ]; then
+                echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; window too small to block"
+              else
+                echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+              fi
               ;;
             pass) ;;
           esac
