@@ -340,7 +340,14 @@ final class _WashedTextView: NSTextView {
         else { return }
 
         let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-        var box = layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
+        // First fragment, not the union box: a wrapping mark's union midY
+        // sits between lines. Revealing its first row is enough.
+        layoutManager.ensureLayout(for: container)
+        guard var box = lineFragmentGlyphBoxes(
+            for: glyphRange,
+            manager: layoutManager,
+            container: container
+        ).first else { return }
         box.origin.x += textContainerOrigin.x
         box.origin.y += textContainerOrigin.y
         let inDocument = convert(box, to: document)
@@ -373,6 +380,26 @@ final class _WashedTextView: NSTextView {
         needsDisplay = true
     }
 
+    /// Glyph boxes, in container coordinates, one per line fragment the
+    /// glyph range touches. `washFragmentGlyphRanges` owns the split.
+    private func lineFragmentGlyphBoxes(
+        for glyphRange: NSRange,
+        manager: NSLayoutManager,
+        container: NSTextContainer
+    ) -> [CGRect] {
+        var fragmentRanges: [NSRange] = []
+        manager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, lineRange, _ in
+            fragmentRanges.append(lineRange)
+        }
+        return washFragmentGlyphRanges(
+            markGlyphRange: glyphRange,
+            lineFragmentGlyphRanges: fragmentRanges
+        ).compactMap { fragmentRange in
+            let box = manager.boundingRect(forGlyphRange: fragmentRange, in: container)
+            return box.isEmpty ? nil : box
+        }
+    }
+
     private func drawWashChips(in rect: NSRect) {
         guard let layoutManager, let container = textContainer, let storage = textStorage else { return }
         // Geometry queries below read the layout manager. Mid-scroll it can be
@@ -387,8 +414,15 @@ final class _WashedTextView: NSTextView {
             else { continue }
 
             let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-            let glyphBox = layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
-            guard !glyphBox.isEmpty else { continue }
+            // One chip per line fragment the mark touches. A wrapping slot's
+            // whole-range bounding rect is the union of its lines and lands
+            // between them; per-fragment boxes sit on the glyphs in every row.
+            let glyphBoxes = lineFragmentGlyphBoxes(
+                for: glyphRange,
+                manager: layoutManager,
+                container: container
+            )
+            guard !glyphBoxes.isEmpty else { continue }
 
             let font = storage.attribute(.font, at: mark.range.location, effectiveRange: nil) as? NSFont
                 ?? NSFont.systemFont(ofSize: 17)
@@ -401,39 +435,41 @@ final class _WashedTextView: NSTextView {
             // fragment, not inside the container: on the fifth line it still
             // says 26, which put every chip on the first line. `washChipBox`
             // owns the nudge that puts the chip on the type box.
-            let box = washChipBox(
-                glyphBox: glyphBox,
-                origin: origin,
-                ascender: font.ascender,
-                descender: font.descender
-            )
-
-            let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
-            chip.fill.setFill()
-            path.fill()
-
-            if let ring = chip.ring {
-                // An inset ring, as the prototype draws it: a shape cue that
-                // survives greyscale, so which word holds the voice never
-                // depends on telling amber from grey amber.
-                let width = chip.ringWidth
-                let inner = NSBezierPath(
-                    roundedRect: box.insetBy(dx: width / 2, dy: width / 2),
-                    xRadius: 4,
-                    yRadius: 4
+            for glyphBox in glyphBoxes {
+                let box = washChipBox(
+                    glyphBox: glyphBox,
+                    origin: origin,
+                    ascender: font.ascender,
+                    descender: font.descender
                 )
-                ring.setStroke()
-                inner.lineWidth = width
-                inner.stroke()
-            }
 
-            if mark.emphasis == .paused {
-                drawDottedUnderline(in: NSRect(
-                    x: box.minX + 3,
-                    y: box.minY,
-                    width: box.width - 6,
-                    height: box.height
-                ), colour: Theme.platformPausedRing, baseline: box.maxY)
+                let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
+                chip.fill.setFill()
+                path.fill()
+
+                if let ring = chip.ring {
+                    // An inset ring, as the prototype draws it: a shape cue that
+                    // survives greyscale, so which word holds the voice never
+                    // depends on telling amber from grey amber.
+                    let width = chip.ringWidth
+                    let inner = NSBezierPath(
+                        roundedRect: box.insetBy(dx: width / 2, dy: width / 2),
+                        xRadius: 4,
+                        yRadius: 4
+                    )
+                    ring.setStroke()
+                    inner.lineWidth = width
+                    inner.stroke()
+                }
+
+                if mark.emphasis == .paused {
+                    drawDottedUnderline(in: NSRect(
+                        x: box.minX + 3,
+                        y: box.minY,
+                        width: box.width - 6,
+                        height: box.height
+                    ), colour: Theme.platformPausedRing, baseline: box.maxY)
+                }
             }
         }
 
@@ -938,8 +974,13 @@ final class _WashedTextView: UITextView {
         else { return }
 
         let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-        var box = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-        guard !box.isEmpty else { return }
+        // First fragment, not the union box, as on macOS.
+        textContainer.layoutManager?.ensureLayout(for: textContainer)
+        guard var box = lineFragmentGlyphBoxes(
+            for: glyphRange,
+            manager: layoutManager,
+            container: textContainer
+        ).first else { return }
         box.origin.x += textContainerInset.left
         box.origin.y += textContainerInset.top
         let inScroll = convert(box, to: scrollView)
@@ -971,6 +1012,26 @@ final class _WashedTextView: UITextView {
         super.draw(rect)
     }
 
+    /// Glyph boxes, in container coordinates, one per line fragment the
+    /// glyph range touches. `washFragmentGlyphRanges` owns the split.
+    private func lineFragmentGlyphBoxes(
+        for glyphRange: NSRange,
+        manager: NSLayoutManager,
+        container: NSTextContainer
+    ) -> [CGRect] {
+        var fragmentRanges: [NSRange] = []
+        manager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, lineRange, _ in
+            fragmentRanges.append(lineRange)
+        }
+        return washFragmentGlyphRanges(
+            markGlyphRange: glyphRange,
+            lineFragmentGlyphRanges: fragmentRanges
+        ).compactMap { fragmentRange in
+            let box = manager.boundingRect(forGlyphRange: fragmentRange, in: container)
+            return box.isEmpty ? nil : box
+        }
+    }
+
     private func drawWashChips(in rect: CGRect) {
         let storage: NSTextStorage = textStorage
         let manager = layoutManager
@@ -985,43 +1046,51 @@ final class _WashedTextView: UITextView {
             else { continue }
 
             let glyphRange = manager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-            let glyphBox = manager.boundingRect(forGlyphRange: glyphRange, in: container)
-            guard !glyphBox.isEmpty else { continue }
+            // One chip per line fragment the mark touches, as on macOS: the
+            // whole-range union box lands between lines for a wrapping slot.
+            let glyphBoxes = lineFragmentGlyphBoxes(
+                for: glyphRange,
+                manager: manager,
+                container: container
+            )
+            guard !glyphBoxes.isEmpty else { continue }
 
             let font = storage.attribute(.font, at: mark.range.location, effectiveRange: nil) as? UIFont
                 ?? UIFont.systemFont(ofSize: 17)
-            let box = washChipBox(
-                glyphBox: glyphBox,
-                origin: origin,
-                ascender: font.ascender,
-                descender: font.descender
-            )
-            guard box.intersects(rect) else { continue }
-
-            let path = UIBezierPath(roundedRect: box, cornerRadius: Theme.chipRadius)
-            chip.fill.setFill()
-            path.fill()
-
-            if let ring = chip.ring {
-                // An inset ring, as the prototype draws it: a shape cue that
-                // survives greyscale, so which word holds the voice never
-                // depends on telling amber from grey amber.
-                let inner = UIBezierPath(
-                    roundedRect: box.insetBy(dx: chip.ringWidth / 2, dy: chip.ringWidth / 2),
-                    cornerRadius: Theme.chipRadius
+            for glyphBox in glyphBoxes {
+                let box = washChipBox(
+                    glyphBox: glyphBox,
+                    origin: origin,
+                    ascender: font.ascender,
+                    descender: font.descender
                 )
-                ring.setStroke()
-                inner.lineWidth = chip.ringWidth
-                inner.stroke()
-            }
+                guard box.intersects(rect) else { continue }
 
-            if mark.emphasis == .paused {
-                drawDottedUnderline(in: CGRect(
-                    x: box.minX + 3,
-                    y: box.minY,
-                    width: box.width - 6,
-                    height: box.height
-                ), colour: Theme.platformPausedRing, baseline: box.maxY)
+                let path = UIBezierPath(roundedRect: box, cornerRadius: Theme.chipRadius)
+                chip.fill.setFill()
+                path.fill()
+
+                if let ring = chip.ring {
+                    // An inset ring, as the prototype draws it: a shape cue that
+                    // survives greyscale, so which word holds the voice never
+                    // depends on telling amber from grey amber.
+                    let inner = UIBezierPath(
+                        roundedRect: box.insetBy(dx: chip.ringWidth / 2, dy: chip.ringWidth / 2),
+                        cornerRadius: Theme.chipRadius
+                    )
+                    ring.setStroke()
+                    inner.lineWidth = chip.ringWidth
+                    inner.stroke()
+                }
+
+                if mark.emphasis == .paused {
+                    drawDottedUnderline(in: CGRect(
+                        x: box.minX + 3,
+                        y: box.minY,
+                        width: box.width - 6,
+                        height: box.height
+                    ), colour: Theme.platformPausedRing, baseline: box.maxY)
+                }
             }
         }
 

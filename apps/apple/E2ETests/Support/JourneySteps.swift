@@ -179,6 +179,30 @@ enum JourneySteps {
         #endif
     }
 
+    /// Empties the prefilled entry field without touching the board:
+    /// select all, then delete.
+    static func clearField(_ field: XCUIElement, in app: XCUIApplication) {
+        #if os(macOS)
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        #else
+        focus(app, field)
+        selectAll(in: app)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        #endif
+    }
+
+    /// Selects all text in the focused field via the edit menu (iOS).
+    static func selectAll(in app: XCUIApplication) {
+        let selectAll = app.menuItems["Select All"]
+        XCTAssertTrue(
+            selectAll.waitForExistence(timeout: Waits.state),
+            "no Select All menu over the field"
+        )
+        selectAll.tap()
+    }
+
     /// The entry field's keyboard toolbar exposes its Done action as an
     /// `Other`, not a `Button`, so query by the shared identifier.
     private static func doneButton(_ app: XCUIApplication) -> XCUIElement {
