@@ -66,7 +66,7 @@ public enum ArticleLibrary {
             // Per-item list blocks, so the snapshot harness shows the
             // ordinals and the unordered bullet in the reader gutter.
             Block(
-                id: 16,
+                id: 4,
                 kind: .list,
                 confidence: 0.93,
                 reason: "element: li",
@@ -74,7 +74,7 @@ public enum ArticleLibrary {
                 ordinal: 1
             ),
             Block(
-                id: 17,
+                id: 5,
                 kind: .list,
                 confidence: 0.93,
                 reason: "element: li",
@@ -82,7 +82,7 @@ public enum ArticleLibrary {
                 ordinal: 2
             ),
             Block(
-                id: 18,
+                id: 6,
                 kind: .list,
                 confidence: 0.93,
                 reason: "element: li",
@@ -90,42 +90,42 @@ public enum ArticleLibrary {
                 ordinal: 3
             ),
             Block(
-                id: 19,
+                id: 7,
                 kind: .list,
                 confidence: 0.93,
                 reason: "element: li",
                 text: "Put the phone in another room before you start."
             ),
             Block(
-                id: 20,
+                id: 8,
                 kind: .list,
                 confidence: 0.93,
                 reason: "element: li",
                 text: "Make tea and sit where the light falls on the page."
             ),
             Block(
-                id: 4,
+                id: 9,
                 kind: .prose,
                 confidence: 0.98,
                 reason: "element: p",
                 text: "Setting matters more than we admit. A phone buzzes, while a café hums, and the hum is kinder because it asks for nothing. Slow readers choose their rooms the way cooks choose their knives, with care and without apology. Put the phone in another room. Make tea. Sit where the light falls on the page instead of the screen. These are not rituals of nostalgia. They are load-bearing walls, small structures that hold attention up when willpower sags. Build the room first, and the reading follows, in any language and at any age. Noise is not the enemy; demand is. A room that asks nothing of you gives everything back, page after page, until the chapter ends and the tea is cold."
             ),
             Block(
-                id: 5,
+                id: 10,
                 kind: .prose,
                 confidence: 0.98,
                 reason: "element: p",
                 text: "Consider what a week of slow reading actually changes. First, stamina returns. A reader who finishes one long essay without checking a feed discovers the muscle still exists, and muscles remember being used. Second, taste sharpens. When every sentence gets its full second, weak transitions show and strong ones sing, so the reader starts to notice craft instead of merely consuming conclusions. Third, memory deepens, because elaboration is the engine of recall and slowness is elaboration with the brakes off. None of this requires a cabin, a sabbatical, or a new device. It requires twenty minutes, a chair, and a willingness to be unreachable for a little while. Start smaller than you think. Ten pages a day is a book a month, and a book a month is twelve books a year, which is more than most shelves hold of books actually finished. The arithmetic of patience is generous and it compounds quietly. Keep a pencil nearby, not to annotate for posterity but to slow the hand to the speed of the eye. Underline one true sentence per page. Copy it out if it earns the ink. Months later the notebook becomes a second book, shorter than the first and entirely yours, built sentence by sentence from other writers’ best lines. A paragraph reread is not a paragraph repeated. It is a paragraph met twice, under different light, by a slightly different reader, and the second meeting is usually the one that keeps."
             ),
             Block(
-                id: 6,
+                id: 11,
                 kind: .prose,
                 confidence: 0.97,
                 reason: "element: p",
                 text: "Begin tonight. Read one page slowly, then close the book and say back what it claimed. Linger on the last line, and let it keep its echo.",
                 children: [
                     Block(
-                        id: 7,
+                        id: 12,
                         kind: .footnoteMarker,
                         confidence: 0.9,
                         reason: "element: sup",
@@ -134,56 +134,56 @@ public enum ArticleLibrary {
                 ]
             ),
             Block(
-                id: 8,
+                id: 13,
                 kind: .heading,
                 confidence: 0.96,
                 reason: "element: h2",
                 text: "Why the pace matters"
             ),
             Block(
-                id: 9,
+                id: 14,
                 kind: .code,
                 confidence: 0.99,
                 reason: "element: pre",
                 text: "const pace = 140; // words per minute\nconst msPerWord = 60000 / pace; // about 429 ms per word"
             ),
             Block(
-                id: 10,
+                id: 15,
                 kind: .table,
                 confidence: 0.94,
                 reason: "element: table",
                 text: "Pace | WPM | Feel\nSlow | 120 | dwelling\nSteady | 140 | even\nFast | 200 | skimming"
             ),
             Block(
-                id: 11,
+                id: 16,
                 kind: .figure,
                 confidence: 0.92,
                 reason: "element: figcaption",
                 text: "A reader at a wooden desk, page held at eye level in the late light."
             ),
             Block(
-                id: 12,
+                id: 17,
                 kind: .math,
                 confidence: 0.93,
                 reason: "element: math",
                 text: "x = (−b ± √(b² − 4ac)) / 2a"
             ),
             Block(
-                id: 13,
+                id: 18,
                 kind: .quote,
                 confidence: 0.95,
                 reason: "element: blockquote",
                 text: "Attention is a practice, not a talent."
             ),
             Block(
-                id: 14,
+                id: 19,
                 kind: .pullQuote,
                 confidence: 0.9,
                 reason: "element: aside",
                 text: "To read slowly is to refuse the attention economy."
             ),
             Block(
-                id: 15,
+                id: 20,
                 kind: .embed,
                 confidence: 0.91,
                 reason: "element: iframe",
