@@ -26,6 +26,40 @@ enum DebugProbes {
             FrameCounter.shared.start()
         }
         #endif
+        startHitchWatcherIfRequested()
+    }
+
+    /// TEMPORARY PROBE (XCTHitchMetric scroll-flick probe, throwaway
+    /// branch): watches the `--debug.hitchTrigger` path; when it
+    /// appears, deletes it, opens a playback frame window in an
+    /// earlier runloop turn, waits ~0.2 s so pre-freeze frames are
+    /// recorded, then records `debug.hitch`, freezes the main thread
+    /// for `--debug.hitchMs`, and records `debug.hitchDone`. Keeps
+    /// watching so every measure iteration can trigger.
+    private static func startHitchWatcherIfRequested() {
+        guard let path = DebugLaunch.options.hitchTriggerPath else { return }
+        let hitchMs = DebugLaunch.options.hitchMs
+        let hub = TelemetryHub.shared
+        DispatchQueue.global(qos: .userInitiated).async {
+            while true {
+                if FileManager.default.fileExists(atPath: path) {
+                    try? FileManager.default.removeItem(atPath: path)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            DebugFrameMonitor.shared.notePlaybackWindow()
+                        }
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                        DispatchQueue.main.async {
+                            hub.record(TelemetryName.debugHitch, fields: ["hitchMs": String(hitchMs)])
+                            Thread.sleep(forTimeInterval: Double(hitchMs) / 1000)
+                            hub.record(TelemetryName.debugHitchDone, fields: ["hitchMs": String(hitchMs)])
+                        }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
     }
 }
 

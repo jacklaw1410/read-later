@@ -29,6 +29,8 @@ import ReadLaterUI
 ///     --debug.storeDir=/tmp/store
 ///     --debug.snapshot=/tmp/snapshots
 ///     --debug.benchmarkExit=firstFrame
+///     --debug.hitchTrigger=/tmp/hitch  (TEMPORARY PROBE, throwaway branch)
+///     --debug.hitchMs=250              (TEMPORARY PROBE, throwaway branch)
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.
@@ -102,6 +104,11 @@ struct LaunchOptions: Equatable, Sendable {
     /// Exit as soon as a named launch mark lands, so the harness never has
     /// to kill the app and lose a buffered line. Nil = stay running.
     private(set) var benchmarkExit: BenchmarkExit?
+    // TEMPORARY PROBE (XCTHitchMetric scroll-flick probe, throwaway
+    // branch): main-thread freeze trigger for calibration. Remove with
+    // the probe.
+    private(set) var hitchTriggerPath: String?
+    private(set) var hitchMs = 250
     /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
@@ -238,6 +245,18 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        // TEMPORARY PROBE (throwaway branch, remove with the probe).
+        if let raw = values["hitchTrigger"], !raw.isEmpty {
+            hitchTriggerPath = raw
+        }
+        if let raw = values["hitchMs"] {
+            if let parsed = Int(raw), parsed > 0 {
+                hitchMs = min(parsed, 5000)
+            } else {
+                warnings.append("ignored hitchMs=\(raw): expected a positive number")
+            }
+        }
+
         for key in values.keys where !Self.knownKeys.contains(key) {
             warnings.append("ignored unknown flag \(Self.flagPrefix)\(key)")
         }
@@ -260,6 +279,7 @@ struct LaunchOptions: Equatable, Sendable {
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
         "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
+        "hitchTrigger", "hitchMs",
     ]
 
     private static func pace(from raw: String?) -> Int? {

@@ -1981,6 +1981,8 @@ jobs:
           # NOT observable in a 3s no-playback macOS launch and inertness
           # rests on token absence in both Release binaries:
           #   voice, voice-pace (playback only), animations, appearance,
+          #   hitchTrigger/hitchMs (TEMPORARY PROBE, throwaway branch; a
+          #   launch never creates the trigger file),
           #   locale (pure UI pins, no readback), autoplay and frames
           #   (iOS-only call sites; a macOS launch proves nothing about
           #   them), and the preset facets other than reset.
@@ -2129,6 +2131,8 @@ jobs:
               storeDir) value="$INERT_TMP/store" ;;
               snapshot) value="$INERT_TMP/snapshots" ;;
               benchmarkExit) value="firstFrame" ;;
+              hitchTrigger) value="$INERT_TMP/hitch-trigger" ;;
+              hitchMs) value="250" ;;
               marker) value="3" ;;
               frames) value="" ;;
               *)
@@ -2174,5 +2178,5 @@ jobs:
             fi
             quit_app
           done
-          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
+          echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames hitchTrigger hitchMs."
 

@@ -188,6 +188,140 @@ final class InteractionPerformanceTests: XCTestCase {
         assertStoreUsed()
     }
 
+    // TEMPORARY PROBE (XCTHitchMetric scroll-flick probe, throwaway
+    // branch): WWDC25 pattern — launch and settle outside `measure`,
+    // then fast flicks inside it. The freeze variant adds a deliberate
+    // 250 ms main-thread freeze triggered by a file created inside
+    // `measure`. Metric values are read from the xcresult/artifacts;
+    // assertions here prove the flick moved and the freeze landed.
+    #if os(macOS)
+    @available(macOS 26.0, *)
+    func testXCTHitchMetricScrollFlick() {
+        scrollFlickProbe(triggerFreeze: false)
+    }
+
+    @available(macOS 26.0, *)
+    func testXCTHitchMetricScrollFlickFreeze() {
+        scrollFlickProbe(triggerFreeze: true)
+    }
+
+    @available(macOS 26.0, *)
+    private func scrollFlickProbe(triggerFreeze: Bool) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("readlater-hitch-scroll-\(UUID().uuidString)", isDirectory: true)
+        let store = dir.appendingPathComponent("store", isDirectory: true)
+        let triggerPath = dir.appendingPathComponent("hitch-trigger").path
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            XCTFail("probe setup failed: \(error)")
+            return
+        }
+        XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
+        Thread.sleep(forTimeInterval: 0.5)
+        var arguments = [
+            "--debug.article=reader-presentation-fixture",
+            "--debug.voice=scripted",
+            "--debug.voice-pace=2000",
+            "--debug.telemetryDir=\(dir.path)",
+            "--debug.storeDir=\(store.path)",
+            "--debug.hitchMs=250",
+        ]
+        if triggerFreeze {
+            arguments.append("--debug.hitchTrigger=\(triggerPath)")
+        }
+        let probe = AppLauncher.launch(extraArguments: arguments)
+        defer { probe.terminate() }
+        openFixture(probe)
+        let wash = probe.scrollViews[AccessibilityID.readerWash]
+        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader scroll surface is missing")
+        // Reader settled outside the measure (WWDC25 pattern).
+        Thread.sleep(forTimeInterval: 0.6)
+        var movedValues: [String] = []
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        options.iterationCount = 3
+        measure(metrics: [XCTHitchMetric(application: probe)], options: options) {
+            startMeasuring()
+            if triggerFreeze {
+                let doneBaseline = probeEventCount(directory: dir) { $0.event == TelemetryName.debugHitchDone }
+                let gapBaseline = probeEventCount(directory: dir, Self.probeFreezeGapEvent)
+                let playbackBaseline = probeEventCount(directory: dir) {
+                    $0.event == TelemetryName.framePlaybackWindow
+                }
+                FileManager.default.createFile(atPath: triggerPath, contents: Data())
+                wash.swipeUp(velocity: .fast)
+                Thread.sleep(forTimeInterval: 1.0)
+                stopMeasuring()
+                let consumed = waitForNewProbeEvent(
+                    directory: dir, baseline: doneBaseline, timeout: 5) { $0.event == TelemetryName.debugHitchDone }
+                XCTAssertTrue(
+                    consumed,
+                    "probe trigger was not consumed: no new debug.hitchDone in telemetry")
+                let gapSeen = waitForNewProbeEvent(
+                    directory: dir, baseline: gapBaseline, timeout: 4, predicate: Self.probeFreezeGapEvent)
+                let observedGap = probeEvents(directory: dir)
+                    .filter { $0.event == TelemetryName.framePlaybackWindow }
+                    .dropFirst(playbackBaseline)
+                    .compactMap { Double($0.fields["longestGapMs"] ?? "") }
+                    .max() ?? -1
+                print("PROBE freeze-gap observed longestGapMs=\(observedGap)")
+                XCTAssertTrue(
+                    gapSeen,
+                    "freeze gap not observed: max new longestGapMs = \(observedGap), expected >= 150")
+            } else {
+                let before = JourneySteps.displayedValue(wash)
+                wash.swipeUp(velocity: .fast)
+                Thread.sleep(forTimeInterval: 0.8)
+                stopMeasuring()
+                movedValues.append("\(before) -> \(JourneySteps.displayedValue(wash))")
+            }
+            wash.swipeDown(velocity: .fast)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        if !triggerFreeze {
+            XCTAssertTrue(
+                movedValues.contains { $0.components(separatedBy: " -> ").first != $0.components(separatedBy: " -> ").last },
+                "scroll flick never moved the wash surface; observed values: \(movedValues)")
+        }
+    }
+    #endif
+
+    // TEMPORARY PROBE helpers (throwaway branch): baseline-counted waits
+    // over the probe app's own telemetry file.
+    private static func probeFreezeGapEvent(_ event: TelemetryEvent) -> Bool {
+        event.event == TelemetryName.framePlaybackWindow
+            && (Double(event.fields["longestGapMs"] ?? "") ?? 0) >= 150
+    }
+
+    private func probeEvents(directory: URL) -> [TelemetryEvent] {
+        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8)
+        else { return [] }
+        let decoder = JSONDecoder()
+        return text.split(separator: "\n").compactMap {
+            try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
+        }
+    }
+
+    private func probeEventCount(
+        directory: URL, _ predicate: (TelemetryEvent) -> Bool
+    ) -> Int {
+        probeEvents(directory: directory).filter(predicate).count
+    }
+
+    private func waitForNewProbeEvent(
+        directory: URL, baseline: Int, timeout: TimeInterval, predicate: (TelemetryEvent) -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if probeEventCount(directory: directory, predicate) > baseline { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return probeEventCount(directory: directory, predicate) > baseline
+    }
+
     func testSpeedPerformance() {
         for _ in 0 ..< warmups {
             ensurePlaying(app)
