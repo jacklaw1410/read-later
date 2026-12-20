@@ -238,7 +238,8 @@ playing, playing-scrolled, hold, footnote, middle blocks, notes, miss-offer,
 miss-resolved and hit.
 
 A SwiftUI sheet is its own window on macOS, so the library and settings
-captures grab the attached sheet, not the parent behind it. The model owns the
+captures grab the attached sheet, not the parent behind it. On iOS the sheet is
+presented in the same window, so those captures include it. The model owns the
 two presentation flags, so the harness raises the same sheets the buttons
 raise.
 
@@ -255,13 +256,16 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args \
 ```
 
 The harness forces light appearance, `en` locale and disabled animations inside
-the app, ignoring debug flags and host settings, and pins AppKit's appearance to
-match. It writes `snapshot-complete.json` after the final case, or
+the app, ignoring debug flags and host settings, and pins the platform
+appearance to match. It writes `snapshot-complete.json` after the final case, or
 `snapshot-failed.json` when a capture or readiness check fails.
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
-The harness pins the window to 430 × 760, so two runs of the same build write
-the same pixels. Open the app bundle with `open -n`, as in the command above.
+On macOS the harness pins the window to 430 × 760, so two runs of the same build
+write the same pixels. On the iPhone simulator it captures the real window at
+the simulator's native screen bounds and scale and records the actual pixel size
+in the marker. `SnapshotiOSCaptureTests` proves that path in the `e2e-full` iOS
+job. Open the app bundle with `open -n`, as in the command above.
 Running `Contents/MacOS/ReadLater` directly writes no captures.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the

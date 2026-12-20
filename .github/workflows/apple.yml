@@ -638,12 +638,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # 38 E2E methods minus 4 reviewed skips: the fixture journeys that
       # cannot run on a stock simulator, plus the iOS 27 paste journey,
       # currently quarantined on stock simulators. The device latency
       # legs live in the interaction harness as manual device-destination
       # runs, so they no longer skip here.
-      MIN_PASSED: "30"
+      MIN_PASSED: "31"
       EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
