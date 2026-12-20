@@ -4,7 +4,8 @@ import SwiftUI
 /// Speed stack: minus, read-out, plus. Speed only changes on tap, so the
 /// stack rarely changes while the rail re-evaluates. Data-only `Equatable`:
 /// the tap closures read speed at tap time and speed changes only through
-/// these controls, so a skipped value never goes stale.
+/// these controls, so a skipped value never goes stale. Call sites apply
+/// `.equatable()`.
 struct SpeedStepper: View, Equatable {
     let speed: Float
     let ladderOpen: Binding<Bool>
@@ -18,6 +19,7 @@ struct SpeedStepper: View, Equatable {
     var body: some View {
         VStack(spacing: 0) {
             IconButton(systemName: "minus", label: "Decrease speed") { onStep(-1) }
+                .equatable()
                 .accessibilityIdentifier(AccessibilityID.railSpeedMinus)
 
             Button { onStep(1) } label: {
@@ -39,6 +41,7 @@ struct SpeedStepper: View, Equatable {
             }
 
             IconButton(systemName: "plus", label: "Increase speed") { onStep(1) }
+                .equatable()
                 .accessibilityIdentifier(AccessibilityID.railSpeedPlus)
         }
         .background(Theme.surface)
@@ -120,6 +123,7 @@ public struct RailView: View {
             onStep: { stepSpeed($0) },
             onSpeed: onSpeed
         )
+        .equatable()
     }
 
     private var ladderOverlay: some View {

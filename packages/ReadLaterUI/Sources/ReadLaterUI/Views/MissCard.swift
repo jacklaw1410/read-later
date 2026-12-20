@@ -81,6 +81,7 @@ public struct MissCardView: View {
                     .foregroundStyle(Theme.ink)
                     .accessibilityIdentifier(AccessibilityID.missWord)
                 IconButton(systemName: "speaker.wave.2", label: "Pronounce \(word)", action: onPronounce)
+                    .equatable()
                     .accessibilityIdentifier(AccessibilityID.missPronounce)
                     // The 44 pt box would grow the word row. These margins match the prototype's `.pronounce`.
                     .padding(.vertical, -10)
