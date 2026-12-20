@@ -264,6 +264,28 @@ The harness pins the window to 430 × 760, so two runs of the same build write
 the same pixels. Open the app bundle with `open -n`, as in the command above.
 Running `Contents/MacOS/ReadLater` directly writes no captures.
 
+### Visual baselines
+
+`apps/apple/VisualTests` is the `ReadLaterVisualTests` UI-test bundle (scheme
+`ReadLater-Visual`). It launches the real app once per mode with
+`--debug.snapshot`, `--debug.storeDir` and `--debug.preset=e2e`, then compares
+every registry capture with the committed PNG under
+`apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The first mode is
+`macos-430x760-light`.
+
+```bash
+cd apps/apple
+xcodegen generate
+xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+  -configuration Developer -destination 'platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+Verify is the default and never writes a reference. To update baselines, opt in
+with `READ_LATER_VISUAL_RECORD=1`; add `READ_LATER_VISUAL_CASE=<case>` and/or
+`READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed comparisons
+attach the actual capture and a diff image to the result bundle.
+
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances
 the wash itself (`simulateWash`, Debug and Developer builds) at the measured reference

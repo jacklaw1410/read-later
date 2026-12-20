@@ -32,6 +32,9 @@ packages:
     path: ../../packages/ReadLaterPacks
   ReadLaterStore:
     path: ../../packages/ReadLaterStore
+  SnapshotTesting:
+    url: https://github.com/pointfreeco/swift-snapshot-testing
+    exactVersion: 1.19.7
 
 targets:
   ReadLater:
@@ -207,6 +210,30 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
+  # One UI-test bundle for the visual mode matrix. The first active mode is
+  # macOS 430x760 light; iOS destinations are wired for the follow-up ticket.
+  ReadLaterVisualTests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS, macOS]
+    bundleId: app.readlater.reader.visualtests
+    sources:
+      - path: VisualTests
+        excludes:
+          - __Snapshots__
+    dependencies:
+      - target: ReadLater
+      - package: SnapshotTesting
+        product: SnapshotTesting
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.visualtests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ReadLater
+        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
+        CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
+        CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
+        CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+
 schemes:
   ReadLater:
     build:
@@ -251,3 +278,16 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterInteractionPerformanceTests
+
+  ReadLater-Visual:
+    build:
+      targets:
+        ReadLater: all
+        ReadLaterVisualTests: [test]
+    run:
+      config: Developer
+    test:
+      config: Developer
+      gatherCoverageData: false
+      targets:
+        - ReadLaterVisualTests

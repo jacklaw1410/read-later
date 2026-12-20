@@ -21,6 +21,7 @@ apps/apple/Config/*.xcconfig
 # Test output
 *.xcresult
 TestResults/
+apps/apple/VisualTests/**/__Failures__/
 
 # Editor
 .vscode/

@@ -1,0 +1,70 @@
+name: visual-record-temp
+
+# Temporary one-off recorder for issue #210. Builds the visual test bundle and
+# runs it with READ_LATER_VISUAL_RECORD=1 to capture the initial committed
+# baselines on the macOS runner. Deleted before the PR is finalized.
+on:
+  push:
+    paths:
+      - apps/apple/VisualTests/**
+      - .github/workflows/visual-record-temp.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+        id: xcode
+      - name: stub Developer.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: build visual bundle for testing, Developer (macOS)
+        working-directory: apps/apple
+        run: |
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj \
+            -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterVisualTests \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO
+      - name: record visual baselines (macOS light)
+        working-directory: apps/apple
+        env:
+          READ_LATER_VISUAL_RECORD: "1"
+        run: |
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -resultBundlePath artifacts/visual-record.xcresult \
+            -only-testing:ReadLaterVisualTests \
+            CODE_SIGNING_ALLOWED=NO
+      - name: upload recorded baselines
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-record-snapshots
+          path: |
+            apps/apple/VisualTests/__Snapshots__
+            apps/apple/artifacts/visual-record.xcresult
+          if-no-files-found: warn
+          retention-days: 7
