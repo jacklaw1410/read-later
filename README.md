@@ -282,9 +282,10 @@ xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
 ```
 
 Verify is the default and never writes a reference. To update baselines, opt in
-with `READ_LATER_VISUAL_RECORD=1`; add `READ_LATER_VISUAL_CASE=<case>` and/or
-`READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed comparisons
-attach the actual capture and a diff image to the result bundle.
+with `TEST_RUNNER_READ_LATER_VISUAL_RECORD=1`; add
+`TEST_RUNNER_READ_LATER_VISUAL_CASE=<case>` and/or
+`TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed
+comparisons attach the actual capture and a diff image to the result bundle.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances

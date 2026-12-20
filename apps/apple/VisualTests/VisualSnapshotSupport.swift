@@ -48,9 +48,9 @@ struct VisualSelection: Sendable {
     let modeFilter: Set<String>?
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        isRecording = environment[Self.recordKey] == "1"
-        caseFilter = Self.parseList(environment[Self.caseKey])
-        modeFilter = Self.parseList(environment[Self.modeKey])
+        isRecording = Self.value(for: Self.recordKey, in: environment) == "1"
+        caseFilter = Self.parseList(Self.value(for: Self.caseKey, in: environment))
+        modeFilter = Self.parseList(Self.value(for: Self.modeKey, in: environment))
     }
 
     init(isRecording: Bool, caseFilter: Set<String>? = nil, modeFilter: Set<String>? = nil) {
@@ -70,6 +70,13 @@ struct VisualSelection: Sendable {
         if let modeFilter, !modeFilter.contains(modeID) { return false }
         if let caseFilter, !caseFilter.contains(caseName) { return false }
         return true
+    }
+
+    /// xcodebuild passes host variables into a UI test runner only when they
+    /// carry the `TEST_RUNNER_` prefix (which it strips before the process
+    /// starts). Accept both names so in-process tests and xcodebuild work.
+    private static func value(for key: String, in environment: [String: String]) -> String? {
+        environment[key] ?? environment["TEST_RUNNER_\(key)"]
     }
 
     private static func parseList(_ raw: String?) -> Set<String>? {

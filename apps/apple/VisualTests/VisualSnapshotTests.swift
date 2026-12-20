@@ -113,6 +113,18 @@ final class VisualSnapshotTests: XCTestCase {
         XCTAssertFalse(selection.records(caseName: "01b-library", modeID: selectedMode.id))
         XCTAssertFalse(selection.records(caseName: "01-entry", modeID: otherMode.id))
 
+        let prefixed = VisualSelection(
+            environment: [
+                "TEST_RUNNER_\(VisualSelection.recordKey)": "1",
+                "TEST_RUNNER_\(VisualSelection.caseKey)": "01-entry",
+                "TEST_RUNNER_\(VisualSelection.modeKey)": selectedMode.id,
+            ]
+        )
+        XCTAssertTrue(prefixed.isRecording)
+        XCTAssertTrue(prefixed.records(caseName: "01-entry", modeID: selectedMode.id))
+        XCTAssertFalse(prefixed.records(caseName: "01b-library", modeID: selectedMode.id))
+        XCTAssertFalse(prefixed.records(caseName: "01-entry", modeID: otherMode.id))
+
         let recorded = try store.update(
             actualPNG: replacement,
             mode: selectedMode,

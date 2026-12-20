@@ -692,7 +692,9 @@ jobs:
         working-directory: apps/apple
         env:
           # Explicit verify default. Record mode is opt-in on a workstation.
-          READ_LATER_VISUAL_RECORD: "0"
+          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
+          # runner, which strips the prefix.
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-macos.xcresult
           mkdir -p artifacts

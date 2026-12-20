@@ -48,7 +48,7 @@ jobs:
       - name: record visual baselines (macOS light)
         working-directory: apps/apple
         env:
-          READ_LATER_VISUAL_RECORD: "1"
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "1"
         run: |
           mkdir -p artifacts
           xcodebuild test-without-building \
