@@ -179,8 +179,13 @@ cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
   -derivedDataPath build -configuration Developer build
-open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
+open -n ./build/Build/Products/Developer/ReadLater.app --args \
+  --debug.preset=e2e --debug.appearance=light --debug.animations=off --debug.locale=en \
+  --debug.snapshot=/tmp/rlsnap
 ```
+
+The harness writes `snapshot-complete.json` after the final case, or
+`snapshot-failed.json` when a pin or readiness check fails.
 
 PNGs land in `/tmp/rlsnap`. This is the canonical Developer invocation from
 root README §7. Running the binary directly produces no captures. Use `open -n`.

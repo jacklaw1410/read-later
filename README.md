@@ -248,8 +248,15 @@ cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
   -derivedDataPath build -configuration Developer build
-open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
+open -n ./build/Build/Products/Developer/ReadLater.app --args \
+  --debug.preset=e2e --debug.appearance=light --debug.animations=off --debug.locale=en \
+  --debug.snapshot=/tmp/rlsnap
 ```
+
+The harness applies appearance, animations and locale explicitly, and refuses a
+launch that leaves them implicit. It writes `snapshot-complete.json` after the
+final case, or `snapshot-failed.json` when a window pin or readiness check
+fails.
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
 The harness pins the window to 430 × 760, so two runs of the same build write

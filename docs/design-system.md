@@ -91,7 +91,8 @@ Compare snapshots with `apps/apple/Sources/App/SnapshotHarness.swift`. Build the
 Developer app and open the bundle; the canonical command is in root README §7:
 
 ```bash
-open -n ReadLater.app --args --debug.snapshot=<dir>
+open -n ReadLater.app --args --debug.preset=e2e --debug.appearance=light \
+  --debug.animations=off --debug.locale=en --debug.snapshot=<dir>
 ```
 
 The harness pins the window to 430 × 760, so two runs produce the same pixels.
