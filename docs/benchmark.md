@@ -376,8 +376,9 @@ classification, an unexpected classification kind, a structural
 classification finding (any finding kind other than `median-regression`,
 `within-run-variance`, `single-fixture-driver`, `window-too-small`, or
 `no-baseline`), or a failed measured suite. Adding the checks as required
-in branch protection is the post-merge owner flip; see
-[Enforcement](#enforcement-129).
+in branch protection is the post-merge owner flip; do it only after the
+current-regime clean-run prerequisites under
+[Enforcement](#enforcement-129) hold.
 A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
@@ -411,16 +412,26 @@ regime-matching runs carries no statistical basis to block on.
 
 The code default is enforced on merge. Making the gate block merges also
 needs the branch-protection flip, which is an owner/admin action and is
-not done by the code change or claimed by it. After merge:
+not done by the code change or claimed by it. Do not flip it until:
 
-1. Add these exact required status checks (job names from `apple.yml`)
-   in branch protection (or a ruleset) for `main`:
-   - `gate (stage)`
-   - `gate (launch)`
-   - `gate (interaction)`
-2. Decide path-filter handling: the gate jobs run only when the workflow
-   triggers (path-filtered), so a required check a given pull request
-   never triggers can wait indefinitely.
+1. The current runner-image regime has enough matching main records to
+   classify (at least 10; 20 preferred) instead of `inconclusive`. A runner
+   image change starts a new regime and excludes older records; re-seed or
+   accumulate the current regime first.
+2. Two consecutive `main` gate runs under that regime have a final `pass`
+   classification, after any variance retry, for every suite. Record their
+   run IDs and classifications on #129.
+
+After those hold, add these exact required status checks (job names from
+`apple.yml`) in branch protection (or a ruleset) for `main`:
+
+- `gate (stage)`
+- `gate (launch)`
+- `gate (interaction)`
+
+Then decide path-filter handling: the gate jobs run only when the
+workflow triggers (path-filtered), so a required check a given pull
+request never triggers can wait indefinitely.
 
 ### How to roll back
 
@@ -432,19 +443,24 @@ the `report_only` input instead; the variable still wins for other runs.
 Rollback and enforcement proofs: on the throwaway deliberate-regression
 branch (`0.15 s` sleep in the stage harness extract path, never landed),
 the same head SHA run by default fails `gate (stage)` red, and run with
-the rollback opt-out passes `gate (stage)` green with the regression as a
-warning. Run links are recorded in the #129 pull request; the synthetic
-branch is deleted after use.
+the dispatch input `report_only=true` passes `gate (stage)` green with
+the regression as a warning. Run links are recorded in the #129 pull
+request; the synthetic branch is deleted after use. The persistent
+`BENCHMARK_GATE_REPORT_ONLY` variable path must also be exercised once
+after merge before the required-check flip: set it, dispatch, confirm
+`ENFORCE_GATE: false`, then delete it. #187 tracks that check.
 
 ### Two clean main runs
 
 Seeding completed under #155 (compressed into one period; see the
-seeding record committed with the bootstrap docs). The evidence for
-enforcement is two consecutive `main` gate runs after seeding completion
-whose classifications pass for every suite, with comparable published
-baselines. The run ids and verdicts are listed in the #129 pull request;
-each run's `gate (<suite>)` job summary carries its classification, and
-`history.json` per suite carries the regime-matching record keys.
+seeding record committed with the bootstrap docs), and two consecutive
+`main` gate dispatches then classified final `pass` for every suite.
+Those runs predate the later runner-image rotation recorded in R2. A
+runner image change starts a new regime, so they are procedure evidence,
+not current-regime proof. Before the required-check flip, confirm the
+current regime's window is populated and repeat two consecutive `main`
+gate runs with final `pass` (after any variance retry) for all three
+suites.
 
 ### Acceptance under enforcement (#128, native path #187)
 
@@ -458,14 +474,16 @@ on a missing or head-mismatched record:
   run for the head and writes `benchmarks/v1/records/accepted/<sha>.json`.
 - Native (#187, this change): when the telemetry judge has no regression
   to accept, the same workflow reads the newest `apple.yml` run's
-  per-suite classifications and writes
-  `benchmarks/native/<prefix>/<suite>/records/accepted/<sha>.json` for
-  each regressed suite, then reruns the apple workflow.
+  per-suite final classifications and writes
+  `$PREFIX/<suite>/records/accepted/<sha>.json` for each regressed suite
+  (including `accepted_at`), then reruns the apple workflow.
 
 Note: `issue_comment` workflows run from `main`, so the native recording
-fallback exists only once merged. The gate-side read (this change) is
-proven live pre-merge; the recording fallback's first live loop is traced
-in the #129 pull request and completes post-merge.
+fallback exists only once merged. The gate-side missing or mismatched
+record → blocked direction is proven live pre-merge; the record-present →
+unblocked direction is stub-tested here and completes in the post-merge
+#187 live loop. A failed accepted-record write fails the acceptance
+without posting an Accepted comment.
 
 ## Main
 
