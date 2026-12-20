@@ -82,7 +82,9 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ReaderScrollView {
         let scrollView = ReaderScrollView()
-        scrollView.hasVerticalScroller = true
+        // Hide the vertical scroller: the rail thumb and clock carry position.
+        // Wide tables keep their own horizontal scroll indicator.
+        scrollView.hasVerticalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -314,7 +316,9 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     func makeUIView(context: Context) -> ReaderScrollView {
         let scrollView = ReaderScrollView()
         scrollView.alwaysBounceVertical = true
-        scrollView.showsVerticalScrollIndicator = true
+        // Hide the vertical indicator: the rail thumb and clock carry position.
+        // Wide tables keep their own horizontal scroll indicator.
+        scrollView.showsVerticalScrollIndicator = false
         scrollView.backgroundColor = .clear
         // SwiftUI already places the surface inside the safe area; automatic
         // adjustment would add a second inset and shift the document.

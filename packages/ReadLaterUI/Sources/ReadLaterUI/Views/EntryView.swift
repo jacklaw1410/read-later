@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 /// The first screen: one field, a status strip, one Open button, and a
-/// loadline that appears below the button on the first open.
+/// loadline that appears below the button only while loading.
 public struct EntryView: View {
     private let telemetry: TelemetryHub
     private let onOpen: (ReadLaterCore.Document, EntrySource, FetchedPage?) -> Void
@@ -21,8 +21,6 @@ public struct EntryView: View {
 
     @State private var inputText: String
     @State private var state: EntryState = .idle
-    @State private var hasAttempted = false
-    @State private var settledStage: EntryStage?
     @State private var pulseOn = false
     @State private var shimmerX: CGFloat = -80
     @State private var pasteHover = false
@@ -60,88 +58,7 @@ public struct EntryView: View {
     public var body: some View {
         VStack(spacing: 0) {
             chrome
-            VStack(alignment: .leading, spacing: 0) {
-                Text(EntryCopy.heading)
-                .font(Theme.title())
-                .foregroundStyle(Theme.ink)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 12)
-            Text(EntryCopy.description)
-                .font(Theme.caption())
-                .foregroundStyle(Theme.inkSecondary)
-                .padding(.top, 4)
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $inputText)
-                    .scrollContentBackground(.hidden)
-                    .font(.system(size: 15))
-                    .frame(minHeight: 88, maxHeight: 132)
-                    .padding(6)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.cardRadius)
-                            .stroke(Theme.line, lineWidth: 1)
-                    )
-                    .accessibilityLabel(EntryCopy.fieldLabel)
-                    .accessibilityIdentifier(AccessibilityID.entryLinkField)
-                    .disabled(isLoading)
-                    .focused($fieldFocused)
-                if trimmedInput.isEmpty {
-                    Text(EntryCopy.fieldPlaceholder)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .padding(.horizontal, 12)
-                        // The editor draws its text below its padding by the
-                        // platform text-container inset. iOS is 6 + 8 by
-                        // UITextView default. macOS measured: placeholder
-                        // glyph top 183 pt vs real-text 179.5 pt at padding
-                        // 9, so 6 meets the text.
-                        #if os(macOS)
-                        .padding(.vertical, 6)
-                        #else
-                        .padding(.vertical, 14)
-                        #endif
-                        .allowsHitTesting(false)
-                }
-            }
-            .padding(.top, 12)
-            strip
-                .padding(.top, 12)
-            Button(isLoading ? EntryCopy.opening : EntryCopy.open) {
-                open()
-            }
-            .buttonStyle(PrimaryActionButtonStyle())
-            .padding(.top, 12)
-            .disabled(isLoading)
-            .accessibilityLabel(isLoading ? EntryCopy.opening : EntryCopy.open)
-            .accessibilityIdentifier(AccessibilityID.entryOpen)
-            // Feedback expands below Open. Open never moves.
-            if hasAttempted {
-                loadline
-                    .padding(.top, 12)
-            }
-            if case .refused(let message) = state {
-                Text(message)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.holdInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.buttonRadius)
-                            .fill(Theme.holdSurface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.buttonRadius)
-                            .stroke(Theme.holdBorder, lineWidth: 1)
-                    )
-                    .padding(.top, 8)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(message)
-                    .accessibilityAddTraits(.updatesFrequently)
-                    .accessibilityIdentifier(AccessibilityID.entryError)
-            }
-            Spacer(minLength: 0)
-                .onTapGesture { dismissKeyboard() }
-            }
-            .padding(.horizontal, Theme.screenGutter)
+            scrollableForm
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.paper)
@@ -160,6 +77,114 @@ public struct EntryView: View {
             dismissKeyboard()
             telemetry.markEntryReady()
         }
+    }
+
+    /// The form in a scroll view on iOS only: the scroll view owns
+    /// keyboard avoidance, shrinking and scrolling to the focused field
+    /// so the chrome above it stays pinned below the status bar (#193
+    /// E1), while minHeight keeps the tap-to-dismiss spacer filling tall
+    /// screens. macOS keeps the plain form (and its text editor).
+    @ViewBuilder
+    private var scrollableForm: some View {
+#if os(iOS)
+        GeometryReader { geometry in
+            ScrollView {
+                entryForm
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: geometry.size.height,
+                        alignment: .topLeading
+                    )
+            }
+        }
+#else
+        entryForm
+#endif
+    }
+
+    private var entryForm: some View {
+        VStack(alignment: .leading, spacing: 0) {
+                        Text(EntryCopy.heading)
+                        .font(Theme.title())
+                        .foregroundStyle(Theme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 12)
+                    Text(EntryCopy.description)
+                        .font(Theme.caption())
+                        .foregroundStyle(Theme.inkSecondary)
+                        .padding(.top, 4)
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $inputText)
+                            .scrollContentBackground(.hidden)
+                            .font(.system(size: 15))
+                            .frame(minHeight: 88, maxHeight: 132)
+                            .padding(6)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.cardRadius)
+                                    .stroke(Theme.line, lineWidth: 1)
+                            )
+                            .accessibilityLabel(EntryCopy.fieldLabel)
+                            .accessibilityIdentifier(AccessibilityID.entryLinkField)
+                            .disabled(isLoading)
+                            .focused($fieldFocused)
+                        if trimmedInput.isEmpty {
+                            Text(EntryCopy.fieldPlaceholder)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.inkSecondary)
+                                .padding(.horizontal, 12)
+                                // The editor draws its text below its padding by the
+                                // platform text-container inset. iOS is 6 + 8 by
+                                // UITextView default. macOS measured: placeholder
+                                // glyph top 183 pt vs real-text 179.5 pt at padding
+                                // 9, so 6 meets the text.
+                                #if os(macOS)
+                                .padding(.vertical, 6)
+                                #else
+                                .padding(.vertical, 14)
+                                #endif
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.top, 12)
+                    strip
+                        .padding(.top, 12)
+                    Button(isLoading ? EntryCopy.opening : EntryCopy.open) {
+                        open()
+                    }
+                    .buttonStyle(PrimaryActionButtonStyle())
+                    .padding(.top, 12)
+                    .disabled(isLoading)
+                    .accessibilityLabel(isLoading ? EntryCopy.opening : EntryCopy.open)
+                    .accessibilityIdentifier(AccessibilityID.entryOpen)
+                    // Feedback expands below Open. Open never moves.
+                    if state.showsLoadline {
+                        loadline
+                            .padding(.top, 12)
+                    }
+                    if case .refused(let message) = state {
+                        Text(message)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.holdInk)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.buttonRadius)
+                                    .fill(Theme.holdSurface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.buttonRadius)
+                                    .stroke(Theme.holdBorder, lineWidth: 1)
+                            )
+                            .padding(.top, 8)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(message)
+                            .accessibilityAddTraits(.updatesFrequently)
+                            .accessibilityIdentifier(AccessibilityID.entryError)
+                    }
+                    Spacer(minLength: 0)
+                        .onTapGesture { dismissKeyboard() }
+                    }
+                    .padding(.horizontal, Theme.screenGutter)
     }
 
     private var isLoading: Bool {
@@ -363,21 +388,17 @@ public struct EntryView: View {
             + EntryCopy.stripSubtitle(for: kind, value: trimmedInput)
     }
 
+    // The loadline renders only while loading (state.showsLoadline), so
+    // the helpers below read the stage out of the loading case.
     private var shownProgress: Double {
-        switch state {
-        case .idle: return 0
-        case .loading(let stage, _): return stage.progress
-        case .refused: return settledStage?.progress ?? 0
-        }
+        if case .loading(let stage, _) = state { return stage.progress }
+        return 0
     }
 
-    /// The loadline step the bar has reached. Nil before the first stage.
+    /// The loadline step the bar has reached.
     private var currentStep: Int? {
-        switch state {
-        case .idle: return nil
-        case .loading(let stage, _): return stepIndex(for: stage)
-        case .refused: return settledStage.map(stepIndex)
-        }
+        if case .loading(let stage, _) = state { return stepIndex(for: stage) }
+        return nil
     }
 
     private func stepIndex(for stage: EntryStage) -> Int {
@@ -389,15 +410,12 @@ public struct EntryView: View {
     }
 
     private var loadStatus: String {
-        switch state {
-        case .idle: return ""
-        case .loading(let stage, _): return stage.label
-        case .refused: return ""
-        }
+        if case .loading(let stage, _) = state { return stage.label }
+        return ""
     }
 
     /// The loadline: progress bar, Fetch / Clean / Ready ticks, status line.
-    /// Hidden until the first Open; steps stay out of the AT tree.
+    /// Rendered only while loading; steps stay out of the AT tree.
     @ViewBuilder
     private var loadline: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -457,6 +475,7 @@ public struct EntryView: View {
                 .foregroundStyle(Theme.inkSecondary)
                 .accessibilityAddTraits(.updatesFrequently)
         }
+        .accessibilityIdentifier(AccessibilityID.entryLoadline)
         .onAppear {
             if !reduceMotion {
                 withAnimation(
@@ -504,7 +523,6 @@ public struct EntryView: View {
     }
 
     private func setLoading(_ stage: EntryStage) {
-        settledStage = stage
         state = .loading(stage: stage, progress: stage.progress)
     }
 
@@ -520,7 +538,6 @@ public struct EntryView: View {
     }
 
     private func open() {
-        hasAttempted = true
         if trimmedInput.isEmpty {
             state = .refused(
                 clipboardEmpty ? EntryCopy.emptyRefusalNoClipboard : EntryCopy.emptyRefusal

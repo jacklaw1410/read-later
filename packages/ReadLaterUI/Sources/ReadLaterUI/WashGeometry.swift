@@ -95,6 +95,30 @@ public func washScrollTarget(
     return target
 }
 
+/// Per-line pieces of one mark's glyph range, in line order.
+///
+/// A wrapping slot (a long unbroken token, or a whitespace-free CJK run the
+/// tokenizer keeps as one slot) spans several line fragments. The chip must
+/// be drawn once per fragment, intersected with the mark, never as the union
+/// box of the whole glyph range: the union lands between lines. A mark on
+/// one line returns exactly itself, so single-line chips are unchanged.
+/// Pure so tests pin the split without a text view.
+public func washFragmentGlyphRanges(
+    markGlyphRange: NSRange,
+    lineFragmentGlyphRanges: [NSRange]
+) -> [NSRange] {
+    guard markGlyphRange.location != NSNotFound, markGlyphRange.length > 0 else {
+        return []
+    }
+    return lineFragmentGlyphRanges.compactMap { fragmentRange in
+        guard fragmentRange.location != NSNotFound, fragmentRange.length > 0 else {
+            return nil
+        }
+        let intersection = NSIntersectionRange(markGlyphRange, fragmentRange)
+        return intersection.length > 0 ? intersection : nil
+    }
+}
+
 /// The chip behind one word: the type's own box, not the line box. A washed
 /// word is drawn from its font's ascent and descent, so a 19 pt word on a
 /// 31 pt line gets a 23 pt chip. Pure so tests pin the word-not-slab rule.
