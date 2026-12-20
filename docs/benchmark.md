@@ -85,12 +85,12 @@ not use the Debug launch exit hook. The baseline record states
   change. Each kind gets one `measure(metrics:)` block with manual
   start/stop, and calibration plus warm-ups run before `manualStart`,
   outside every sample set.
-- Metric: `lookup.present` (lookup start through card paint) and
-  `reader.open` (Reader open through the first painted frame) are the gated
-  rows. `reader.open` starts after document construction and ends when the
-  first frame is recorded, so launch, seeding, fetch, extraction, spoken-plan
-  construction and document construction are excluded. The other interaction
-  kinds are exported and reported until stable.
+- Metric: `lookup.present` (lookup start through card paint) is the gated
+  row. `reader.open` (Reader open through the first painted frame) starts
+  after document construction and ends when the first frame is recorded, so
+  launch, seeding, fetch, extraction, spoken-plan construction and document
+  construction are excluded. The other interaction kinds, including
+  `reader.open`, are exported and reported until stable.
   The scrub test also exports the reference-only `scrub.hitch` row
   (measured by a custom `XCTMetric` from the app's `frame.scrub_window`
   telemetry) through the same manifest and record pipeline.
@@ -130,6 +130,13 @@ present in every window record and classification needs at least 10.
 Once promoted, `benchmark baseline` and `benchmark report` include it
 in the interaction gate's median/MAD window and seconds floor with no
 new tool or artifact channel. Frame counters remain diagnostics.
+
+`reader.open / long-article` follows the same bootstrap rule: it stays
+`"gated": false` in `benchmarks/native/interaction-rows.json` for this PR so
+the interaction gate can open with the new row while main records begin
+accruing its samples. A later follow-up flips the row to `"gated": true`
+once 20 main records carrying it have landed, then it joins the same
+median/MAD gate with no custom threshold.
 Absolute tiers are an interpretation guide only, never gate thresholds:
 isolated drops are invisible to a reader, a gap over 33 ms reads as
 uneven, and over 100 ms is a hitch. The per-view body-count baseline
