@@ -983,7 +983,7 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 }
 
-private func readTelemetryEvents(_ directory: URL) -> [TelemetryEvent] {
+func readTelemetryEvents(_ directory: URL) -> [TelemetryEvent] {
     let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
     guard let data = try? Data(contentsOf: url),
           let text = String(data: data, encoding: .utf8)

@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// Data-only `Equatable`: the glyphs only change on play/finish transitions,
 /// and the action closures, though recreated with the parent, capture stable
-/// targets.
+/// targets. Call sites apply `.equatable()`.
 public struct BottomTransport: View, Equatable {
     private let isPlaying: Bool
     private let isFinished: Bool
@@ -32,10 +32,13 @@ public struct BottomTransport: View, Equatable {
     public var body: some View {
         HStack(spacing: 0) {
             IconButton(systemName: "chevron.left", label: "Previous sentence") { onStepUtterance(-1) }
+                .equatable()
                 .accessibilityIdentifier(AccessibilityID.railPrevSentence)
             IconButton(systemName: playGlyph, label: playLabel, variant: .circle, action: onPlayPause)
+                .equatable()
                 .accessibilityIdentifier(AccessibilityID.railPlayPause)
             IconButton(systemName: "chevron.right", label: "Next sentence") { onStepUtterance(1) }
+                .equatable()
                 .accessibilityIdentifier(AccessibilityID.railNextSentence)
         }
     }

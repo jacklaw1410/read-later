@@ -76,6 +76,7 @@ final class SignpostEmitter: @unchecked Sendable {
     static let interactionNames: Set<String> = [
         "play", "pause", "scrub", "speed",
         "lookup.hit", "lookup.miss", "lookup.present", "lookup.resume", "card.close",
+        "reader.open",
     ]
 
     func beginInteraction(_ name: String) {
@@ -119,6 +120,7 @@ final class SignpostEmitter: @unchecked Sendable {
         case "lookup.present": return interactionPoster.beginInterval("lookup.present", id: id)
         case "lookup.resume": return interactionPoster.beginInterval("lookup.resume", id: id)
         case "card.close": return interactionPoster.beginInterval("card.close", id: id)
+        case "reader.open": return interactionPoster.beginInterval("reader.open", id: id)
         default: return interactionPoster.beginInterval("play", id: id)
         }
     }
@@ -134,6 +136,7 @@ final class SignpostEmitter: @unchecked Sendable {
         case "lookup.present": interactionPoster.endInterval("lookup.present", state)
         case "lookup.resume": interactionPoster.endInterval("lookup.resume", state)
         case "card.close": interactionPoster.endInterval("card.close", state)
+        case "reader.open": interactionPoster.endInterval("reader.open", state)
         default: break
         }
     }
@@ -329,6 +332,8 @@ public final class TelemetryHub: @unchecked Sendable {
         case TelemetryName.firstWord:
             emitter.event(name)
             emitter.endRun()
+        case TelemetryName.readerFirstFrame:
+            emitter.endInteraction("reader.open")
         case TelemetryName.cardShown:
             // First commit of a lookup card (one main-loop turn past
             // onAppear): the paint end of lookup.present, which began at

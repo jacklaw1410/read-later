@@ -54,6 +54,7 @@ struct LaunchOptions: Equatable, Sendable {
     enum ArticleFixture: String, Equatable, Sendable {
         case readerPresentationFixture = "reader-presentation-fixture"
         case titleRepeatFixture = "title-repeat-fixture"
+        case longArticleFixture = "long-article-fixture"
     }
 
     static let flagPrefix = "--debug."
