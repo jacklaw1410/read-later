@@ -349,9 +349,9 @@ update it.
 
 ## Pull request
 
-`benchmark` runs the stage, launch and interaction suites, all report-only
-in branch protection. Interaction runs on Developer; stage and launch stay
-on Production Release.
+`benchmark` runs the stage, launch and interaction suites. Interaction runs
+on Developer; stage and launch stay on Production Release. Enforcement
+status and the rollback opt-out are under [Enforcement](#enforcement-129).
 
 1. Pull `<suite>/history.json` and up to the newest 40 run-keyed records
    from R2. When the history is absent, fall back to the record named by
@@ -367,17 +367,123 @@ on Production Release.
 6. Report the table, the window count and regime, the classification, and
    the retry result.
 
-The native benchmark gate reports on pull requests and does not block them. A
-`regression`, `variance` (after its retry), or `inconclusive` classification
-is a warning annotation and a successful job; the report is the signal. The
-job still fails on: no measurement, a missing or malformed classification,
-an unexpected classification kind, a structural classification finding (any
-finding kind other than `median-regression`, `within-run-variance`,
-`single-fixture-driver`, `window-too-small`, or `no-baseline`), or a failed
-measured suite. The check is not required in branch protection.
+The native benchmark gate is enforced by default (#129): a `regression` or
+`variance` (after its retry) classification fails the gate job unless a
+recorded acceptance covers the head SHA or the rollback opt-out is set; an
+`inconclusive` classification is a warning annotation and a successful job.
+The job also fails on: no measurement, a missing or malformed
+classification, an unexpected classification kind, a structural
+classification finding (any finding kind other than `median-regression`,
+`within-run-variance`, `single-fixture-driver`, `window-too-small`, or
+`no-baseline`), or a failed measured suite. Adding the checks as required
+in branch protection is the post-merge owner flip; do it only after the
+current-regime clean-run prerequisites under
+[Enforcement](#enforcement-129) hold.
 A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
+
+## Enforcement (#129)
+
+The gate is enforced by default: a `regression` verdict or a `variance`
+after its retry fails the gate job. Report-only mode is removed as a
+default and survives only as the rollback opt-out below. The old telemetry
+judge (`benchmark-telemetry.yml`) stays off; nothing here re-enables it.
+
+### The switch
+
+The `gate` job's `ENFORCE_GATE` env renders `true` — enforced — unless a
+rollback opt-out is set:
+
+- the `report_only` input on a `workflow_dispatch` run (one run only), or
+- the repository variable `BENCHMARK_GATE_REPORT_ONLY` set to `true`
+  (Settings \u2192 Secrets and variables \u2192 Actions \u2192 Variables), the
+  persistent rollback that also reaches pull-request runs, which have no
+  dispatch inputs.
+
+Either opt-out renders `false`: comparison verdicts become warnings and
+the job stays green. Hard failures are the same in both modes \u2014 no
+measurement, a missing or malformed classification, an unexpected
+classification kind, a structural finding, or a failed measured suite.
+An `inconclusive` verdict warns in both modes: a window under 10
+regime-matching runs carries no statistical basis to block on.
+
+### Flipping branch protection (owner/admin, after merge)
+
+The code default is enforced on merge. Making the gate block merges also
+needs the branch-protection flip, which is an owner/admin action and is
+not done by the code change or claimed by it. Do not flip it until:
+
+1. The current runner-image regime has enough matching main records to
+   classify (at least 10; 20 preferred) instead of `inconclusive`. A runner
+   image change starts a new regime and excludes older records; re-seed or
+   accumulate the current regime first.
+2. Two consecutive `main` gate runs under that regime have a final `pass`
+   classification, after any variance retry, for every suite. Record their
+   run IDs and classifications on #129.
+
+After those hold, add these exact required status checks (job names from
+`apple.yml`) in branch protection (or a ruleset) for `main`:
+
+- `gate (stage)`
+- `gate (launch)`
+- `gate (interaction)`
+
+Then decide path-filter handling: the gate jobs run only when the
+workflow triggers (path-filtered), so a required check a given pull
+request never triggers can wait indefinitely.
+
+### How to roll back
+
+Set `BENCHMARK_GATE_REPORT_ONLY` to `true` (or delete it to re-enforce).
+The next gate run is report-only; jobs already in progress are
+unaffected. No revert or merge is needed. For a single dispatch run, set
+the `report_only` input instead; the variable still wins for other runs.
+
+Rollback and enforcement proofs: on the throwaway deliberate-regression
+branch (`0.15 s` sleep in the stage harness extract path, never landed),
+the same head SHA run by default fails `gate (stage)` red, and run with
+the dispatch input `report_only=true` passes `gate (stage)` green with
+the regression as a warning. Run links are recorded in the #129 pull
+request; the synthetic branch is deleted after use. The persistent
+`BENCHMARK_GATE_REPORT_ONLY` variable path must also be exercised once
+after merge before the required-check flip: set it, dispatch, confirm
+`ENFORCE_GATE: false`, then delete it. #187 tracks that check.
+
+### Two clean main runs
+
+Seeding completed under #155 (compressed into one period; see the
+seeding record committed with the bootstrap docs), and two consecutive
+`main` gate dispatches then classified final `pass` for every suite.
+Those runs predate the later runner-image rotation recorded in R2. A
+runner image change starts a new regime, so they are procedure evidence,
+not current-regime proof. Before the required-check flip, confirm the
+current regime's window is populated and repeat two consecutive `main`
+gate runs with final `pass` (after any variance retry) for all three
+suites.
+
+### Acceptance under enforcement (#128, native path #187)
+
+A recorded acceptance unblocks exactly one head SHA; a new commit is
+judged on its own numbers. Comment `/benchmark accept <reason>` on the
+pull request (OWNER/MEMBER/COLLABORATOR only). Two recording paths feed
+the gate, which checks both before failing a regressed SHA, fail-closed
+on a missing or head-mismatched record:
+
+- Legacy (#128): `benchmark-accept.yml` re-judges the newest telemetry
+  run for the head and writes `benchmarks/v1/records/accepted/<sha>.json`.
+- Native (#187, this change): when the telemetry judge has no regression
+  to accept, the same workflow reads the newest `apple.yml` run's
+  per-suite final classifications and writes
+  `$PREFIX/<suite>/records/accepted/<sha>.json` for each regressed suite
+  (including `accepted_at`), then reruns the apple workflow.
+
+Note: `issue_comment` workflows run from `main`, so the native recording
+fallback exists only once merged. The gate-side missing or mismatched
+record → blocked direction is proven live pre-merge; the record-present →
+unblocked direction is stub-tested here and completes in the post-merge
+#187 live loop. A failed accepted-record write fails the acceptance
+without posting an Accepted comment.
 
 ## Main
 
@@ -506,7 +612,7 @@ not a silent skip. The printed report states the window count, regime, both
 scales, multiplier, floor, threshold, and delta.
 
 This classification is the workflow gate verdict on pull requests and
-dispatches (report-only; see Pull request above). The fixed
+dispatches (enforced by default; see Pull request above). The fixed
 25% `classify` path above is legacy tooling, no longer wired into the
 workflow. The downloads are the caller's job: the workflow downloads the
 newest 40 history-keyed records (with the `latest.json` fallback) and
@@ -521,16 +627,17 @@ Stage:
 1. Add a deliberate delay to a gated arm, for example
    `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
 2. Open a pull request with the delay. Once a seeded window exists, the
-   `gate (stage)` report records a `regression` verdict and no retry; the
-   job stays green. Before seeding completes, the same run records
-   `inconclusive` with window count 0.
+   `gate (stage)` report records a `regression` verdict and no retry, and
+   the enforced job fails. Before seeding completes, the same run records
+   `inconclusive` with window count 0 and stays green (see
+   [Enforcement](#enforcement-129)).
 
 Launch:
 
 1. Add a deliberate delay before the first frame, for example
    `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
 2. Open a pull request. The `gate (launch)` report records the failed
-   comparison; the job stays green.
+   comparison and the enforced job fails.
 
 ## Tool
 
