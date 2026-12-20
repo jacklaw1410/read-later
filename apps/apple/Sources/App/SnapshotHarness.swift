@@ -232,7 +232,7 @@ enum SnapshotHarness {
                     await pause(0.6)
                     // Press the real button through the window's event queue;
                     // the progress state lives between the press and the open.
-                    try clickPrimaryAction()
+                    try await clickPrimaryAction(context)
                     await pause(0.35)
                 }
             ),
@@ -254,6 +254,7 @@ enum SnapshotHarness {
                 },
                 prepare: { context in
                     let session = try requireSession(context, "04-playing")
+                    session.detachVoiceWashCallbacks()
                     session.togglePlay()
                     await pause(0.4)
                 }
@@ -513,7 +514,7 @@ enum SnapshotHarness {
     ///
     /// The button is found in this process's own accessibility tree, so the
     /// click follows the layout instead of a remembered coordinate.
-    private static func clickPrimaryAction() throws {
+    private static func clickPrimaryAction(_ context: SnapshotContext) async throws {
         guard let window = mainWindow() else {
             throw SnapshotError.missingWindow("02-entry-progress")
         }
@@ -526,6 +527,10 @@ enum SnapshotHarness {
         let width = window.frame.width
         for fraction in stride(from: 0.52, through: 0.80, by: 0.035) {
             click(at: NSPoint(x: width / 2, y: height * (1 - fraction)), in: window)
+            await pause(0.05)
+            // Stop once the reader opens; later clicks in the sweep would hit
+            // the reader or start a second open and make the frame vary.
+            if context.app.session != nil { return }
         }
     }
 
