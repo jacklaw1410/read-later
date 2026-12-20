@@ -33,6 +33,13 @@
       "gated": false
     },
     {
+      "test": "InteractionPerformanceTests/testScrubPerformance()",
+      "metric": "app.readlater.scrub.hitch",
+      "arm": "scrub.hitch",
+      "fixture": "presentation",
+      "gated": false
+    },
+    {
       "test": "InteractionPerformanceTests/testSpeedPerformance()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-speed.duration",
       "arm": "speed",

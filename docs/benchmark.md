@@ -81,6 +81,9 @@ not use the Debug launch exit hook. The baseline record states
   warm-ups run before `manualStart`, outside every sample set.
 - Metric: `lookup.present` (lookup start through card paint) is the gated
   row. The other eight kinds are exported and reported until stable.
+  The scrub test also exports the reference-only `scrub.hitch` row
+  (measured by a custom `XCTMetric` from the app's `frame.scrub_window`
+  telemetry) through the same manifest and record pipeline.
   `lookup.hit` and `lookup.miss` are handling-only intervals (telemetry
   plus card-state assignment around the resolution): the interval name
   is the outcome, which is known only when the provider returns, so no
@@ -93,23 +96,38 @@ not use the Debug launch exit hook. The baseline record states
   "Frame counters and `XCTHitchMetric`" below.
 
 Measuring note (#184, Tier 1): the scrub test measures current main
-only — there is no A/B mode. `benchmark scrub` reduces one set of
-current-run telemetry artifacts to two reported metrics per frame-window
-type (`frame.scrub_window` primary; tap/speed/playback windows share the
-shape): dropped frames per window (median headline, mean, worst window)
-and the worst single gap, with windows/total frames/dropped % as context
-only. Counting is warmup-inclusive. Historical comparison belongs to the
-N=20 window via `benchmark baseline` once hitch rows are promoted into
-records — that promotion is future follow-up work (with per-unit floor
-generalization), not part of #184's PR. Absolute tiers are an
-interpretation guide only, never gate thresholds: isolated drops are
-invisible to a reader, a gap over 33 ms reads as uneven, and over 100 ms
-is a hitch. The per-view body-count baseline recorded on #23 was a
-one-off exploration measurement: temporary instrumentation was applied
-on measurement branches only and removed after the runs; those numbers
-remain the recorded baseline on #23, but no body-count machinery ships
-or gates in CI, and ongoing CI observes frame windows and signposts
-only.
+only — there is no A/B mode. `testScrubPerformance` exports a second,
+reference-only row, `scrub.hitch / presentation`
+(`app.readlater.scrub.hitch`), through the same manifest, `Record`, R2
+history, `benchmark baseline` and `benchmark report` path as the gated
+signpost rows. A custom `XCTMetric` returns one sample per measured
+scrub iteration: the worst adjacent-frame gap in seconds across that
+iteration's four drag-release `frame.scrub_window` events, read from the
+app's telemetry between the metric's start and stop timestamps after
+waiting for all four windows to flush. Warm-up iterations and setup
+reset clicks fall outside that bracket. The existing `scrub` signpost
+row remains the commit-handler interval; `scrub.hitch` is the
+frame-window measure.
+
+Now vs later: `scrub.hitch` stays `"gated": false` in
+`benchmarks/native/interaction-rows.json` for this PR. Reference rows
+are recorded and reported but never affect the gate verdict. Main
+records accumulate its samples in R2 history. A later follow-up flips
+that manifest row to `"gated": true` after 20 main records carrying the
+row have landed: the newest N=20 baseline window must then consist
+entirely of records carrying the row, because a gated row must be
+present in every window record and classification needs at least 10.
+Once promoted, `benchmark baseline` and `benchmark report` include it
+in the interaction gate's median/MAD window and seconds floor with no
+new tool or artifact channel. Frame counters remain diagnostics.
+Absolute tiers are an interpretation guide only, never gate thresholds:
+isolated drops are invisible to a reader, a gap over 33 ms reads as
+uneven, and over 100 ms is a hitch. The per-view body-count baseline
+recorded on #23 was a one-off exploration measurement: temporary
+instrumentation was applied on measurement branches only and removed
+after the runs; those numbers remain the recorded baseline on #23, but
+no body-count machinery ships or gates in CI, and ongoing CI observes
+frame windows and signposts only.
 
 Lookup ground truth is telemetry, not the card element: the harness
 polls `lookup.start` (word) paired with the following `lookup.hit` or

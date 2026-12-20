@@ -38,6 +38,9 @@ final class InteractionPerformanceTests: XCTestCase {
     private let hitPointY: CGFloat = 0.25
     private let missPointY: CGFloat = 0.75
     private let candidateXs: [CGFloat] = [0.1, 0.05, 0.02, 0.08]
+    /// One interval per adjacent pair in the scrub rail sweep.
+    private static let scrubSweep: [CGFloat] = [0.08, 0.24, 0.40, 0.56, 0.72]
+    private static let scrubDragsPerIteration = scrubSweep.count - 1
 
     /// The harness methods that need the setUp launch. The latency
     /// extension methods launch their own app (or skip before touching
@@ -186,7 +189,15 @@ final class InteractionPerformanceTests: XCTestCase {
             ensurePlaying(app)
             scrubAct(app)
         }
-        measureKind("scrub") { ensurePlaying(app) } act: { scrubAct(app) }
+        measureKind(
+            "scrub",
+            extraMetrics: [
+                ScrubHitchMetric(
+                    directory: directory,
+                    expectedWindows: Self.scrubDragsPerIteration
+                )
+            ]
+        ) { ensurePlaying(app) } act: { scrubAct(app) }
         assertStoreUsed()
     }
 
@@ -265,13 +276,15 @@ final class InteractionPerformanceTests: XCTestCase {
     /// the observed state change before `stopMeasuring()`.
     private func measureKind(
         _ name: String,
+        extraMetrics: [XCTMetric] = [],
         precondition: () -> Void,
         act: () -> Void
     ) {
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         options.iterationCount = measured
-        measure(metrics: [Self.metric(name)], options: options) {
+        let metrics = [Self.metric(name)] + extraMetrics
+        measure(metrics: metrics, options: options) {
             precondition()
             startMeasuring()
             act()
@@ -346,7 +359,7 @@ final class InteractionPerformanceTests: XCTestCase {
             progress.waitForExistence(timeout: Waits.screen),
             "the reading progress element is missing"
         )
-        let sweep: [CGFloat] = scrubForwardNext ? [0.08, 0.24, 0.40, 0.56, 0.72] : [0.72, 0.56, 0.40, 0.24, 0.08]
+        let sweep: [CGFloat] = scrubForwardNext ? Self.scrubSweep : Array(Self.scrubSweep.reversed())
         scrubForwardNext.toggle()
         let iteration = scrubIteration
         scrubIteration += 1
@@ -840,14 +853,7 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private func telemetryEvents() -> [TelemetryEvent] {
-        let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8)
-        else { return [] }
-        let decoder = JSONDecoder()
-        return text.split(separator: "\n").compactMap {
-            try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
-        }
+        readTelemetryEvents(directory)
     }
 
     // MARK: - Frame counters (#174, diagnostics)
@@ -974,5 +980,111 @@ final class InteractionPerformanceTests: XCTestCase {
         return env["TEST_RUNNER_\(name)"].flatMap(Int.init)
             ?? env[name].flatMap(Int.init)
             ?? fallback
+    }
+}
+
+private func readTelemetryEvents(_ directory: URL) -> [TelemetryEvent] {
+    let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+    guard let data = try? Data(contentsOf: url),
+          let text = String(data: data, encoding: .utf8)
+    else { return [] }
+    let decoder = JSONDecoder()
+    return text.split(separator: "\n").compactMap {
+        try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
+    }
+}
+
+/// #184 scrub hitch metric: the worst adjacent-frame gap across the
+/// measured scrub iteration's drag windows, in seconds. The app writes
+/// `frame.scrub_window` telemetry on each drag release; this metric reads
+/// only the events between its own `willBeginMeasuring` and
+/// `didStopMeasuring` timestamps, so warm-up and setup reset clicks never
+/// enter the sample. It exports through the standard interaction manifest
+/// as a reference row; promoting it to gated is a later manifest change
+/// after main records carrying the row accumulate.
+private final class ScrubHitchMetric: NSObject, XCTMetric {
+    private static let measurementID = "app.readlater.scrub.hitch"
+    private static let isoStyle: Date.ISO8601FormatStyle =
+        .iso8601.year().month().day().time(includingFractionalSeconds: true)
+
+    private let directory: URL
+    private let expectedWindows: Int
+    private var started: Date?
+    private var stopped: Date?
+
+    init(directory: URL, expectedWindows: Int) {
+        self.directory = directory
+        self.expectedWindows = expectedWindows
+        super.init()
+    }
+
+    func copy(with zone: NSZone? = nil) -> Any {
+        ScrubHitchMetric(directory: directory, expectedWindows: expectedWindows)
+    }
+
+    func willBeginMeasuring() {
+        started = Date()
+    }
+
+    func didStopMeasuring() {
+        stopped = Date()
+    }
+
+    func reportMeasurements(
+        from startTime: XCTPerformanceMeasurementTimestamp,
+        to endTime: XCTPerformanceMeasurementTimestamp
+    ) throws -> [XCTPerformanceMeasurement] {
+        guard let started, let stopped else {
+            throw NSError(
+                domain: Self.measurementID, code: 1,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "scrub hitch measurement was not bracketed by the metric lifecycle"
+                ])
+        }
+        let start = Self.isoStyle.format(started)
+        let end = Self.isoStyle.format(stopped)
+        // The app's telemetry log buffers writes for its flush delay. Poll
+        // the shared directory until all drag-release windows for this
+        // iteration have reached disk, with a bounded deadline so a missing
+        // record fails instead of silently measuring a stale sample.
+        let deadline = Date().addingTimeInterval(5)
+        var windows: [TelemetryEvent] = []
+        repeat {
+            windows = readTelemetryEvents(directory).filter {
+                $0.event == TelemetryName.frameScrubWindow
+                    && $0.iso >= start && $0.iso <= end
+            }
+            if windows.count >= expectedWindows || Date() >= deadline { break }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while true
+        guard windows.count >= expectedWindows,
+              let worstMs = windows.compactMap(Self.longestGapMs).max(), worstMs > 0
+        else {
+            throw NSError(
+                domain: Self.measurementID, code: 2,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "incomplete frame.scrub_window set in measured interval \(start)...\(end) "
+                        + "(windows: \(windows.count), expected: \(expectedWindows))"
+                ])
+        }
+        return [
+            XCTPerformanceMeasurement(
+                identifier: Self.measurementID,
+                displayName: "Scrub Hitch",
+                doubleValue: worstMs / 1_000.0,
+                unitSymbol: "s"
+            )
+        ]
+    }
+
+    private static func longestGapMs(_ event: TelemetryEvent) -> Double? {
+        if let gaps = event.fields["gapsMs"] {
+            return gaps.split(separator: ",")
+                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                .max()
+        }
+        return event.fields["longestGapMs"].flatMap(Double.init)
     }
 }
