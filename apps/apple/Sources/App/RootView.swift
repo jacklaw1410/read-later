@@ -524,10 +524,7 @@ struct ReaderScreen: View {
 /// cannot invalidate it. The dot reads follow state, the menu reads finished
 /// state, and neither reads per-word state. The dot now follows follow state
 /// alone; an off-screen wash is the wash resume control's job.
-///
-/// Data-only (closures ignored): these plain values often stay equal while
-/// the screen re-evaluates for playback or lookup.
-struct ReaderChrome: View, Equatable {
+struct ReaderChrome: View {
     let title: String
     let isFollowing: Bool
     let isFinished: Bool
@@ -540,13 +537,6 @@ struct ReaderChrome: View, Equatable {
     let onToggleFollow: () -> Void
     let onReplay: () -> Void
     let onToggleMarked: () -> Void
-
-    nonisolated static func == (lhs: ReaderChrome, rhs: ReaderChrome) -> Bool {
-        lhs.title == rhs.title
-            && lhs.isFollowing == rhs.isFollowing
-            && lhs.isFinished == rhs.isFinished
-            && lhs.isMarkedFinished == rhs.isMarkedFinished
-    }
 
     var body: some View {
         HStack(spacing: 8) {

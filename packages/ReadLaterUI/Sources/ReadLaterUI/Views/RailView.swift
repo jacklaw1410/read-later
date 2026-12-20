@@ -2,18 +2,12 @@ import ReadLaterCore
 import SwiftUI
 
 /// Speed stack: minus, read-out, plus. Speed only changes on tap, so the
-/// stack rarely changes while the rail re-evaluates. Data-only `Equatable`:
-/// the tap closures read speed at tap time and speed changes only through
-/// these controls, so a skipped value never goes stale.
-struct SpeedStepper: View, Equatable {
+/// stack rarely changes while the rail re-evaluates.
+struct SpeedStepper: View {
     let speed: Float
     let ladderOpen: Binding<Bool>
     let onStep: (Int) -> Void
     let onSpeed: (Float) -> Void
-
-    nonisolated static func == (lhs: SpeedStepper, rhs: SpeedStepper) -> Bool {
-        lhs.speed == rhs.speed
-    }
 
     var body: some View {
         VStack(spacing: 0) {

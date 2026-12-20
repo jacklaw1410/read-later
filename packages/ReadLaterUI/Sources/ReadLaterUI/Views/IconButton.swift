@@ -15,17 +15,13 @@ public enum IconButtonVariant: Sendable, Equatable {
 ///
 /// The box is `Theme.minTarget` on each side and takes every tap. The glyph
 /// is `Theme.icon()`, so the size and weight come from `typography.icon`.
-public struct IconGlyph: View, Equatable {
+public struct IconGlyph: View {
     private let systemName: String
     private let variant: IconButtonVariant
 
     public init(systemName: String, variant: IconButtonVariant = .quiet) {
         self.systemName = systemName
         self.variant = variant
-    }
-
-    nonisolated public static func == (lhs: IconGlyph, rhs: IconGlyph) -> Bool {
-        lhs.systemName == rhs.systemName && lhs.variant == rhs.variant
     }
 
     public var body: some View {
@@ -54,7 +50,7 @@ public struct IconGlyph: View, Equatable {
 
 /// An icon-only action. The label is required, because a glyph has no text
 /// for VoiceOver to read.
-public struct IconButton: View, Equatable {
+public struct IconButton: View {
     private let systemName: String
     private let label: String
     private let variant: IconButtonVariant
@@ -70,14 +66,6 @@ public struct IconButton: View, Equatable {
         self.label = label
         self.variant = variant
         self.action = action
-    }
-
-    /// Data-only: the action closure is recreated on every parent evaluation
-    /// but captures a stable target, so it never distinguishes one.
-    nonisolated public static func == (lhs: IconButton, rhs: IconButton) -> Bool {
-        lhs.systemName == rhs.systemName
-            && lhs.label == rhs.label
-            && lhs.variant == rhs.variant
     }
 
     public var body: some View {

@@ -3,11 +3,7 @@ import SwiftUI
 /// Play and sentence chevrons for the bottom bar. The chevrons point left and
 /// right for previous and next sentence. The identifiers are the canonical
 /// rail IDs, so each control keeps one identifier for the tests.
-///
-/// Data-only `Equatable`: the glyphs only change on play/finish transitions,
-/// and the action closures, though recreated with the parent, capture stable
-/// targets.
-public struct BottomTransport: View, Equatable {
+public struct BottomTransport: View {
     private let isPlaying: Bool
     private let isFinished: Bool
     private let onPlayPause: () -> Void
@@ -23,10 +19,6 @@ public struct BottomTransport: View, Equatable {
         self.isFinished = isFinished
         self.onPlayPause = onPlayPause
         self.onStepUtterance = onStepUtterance
-    }
-
-    nonisolated public static func == (lhs: BottomTransport, rhs: BottomTransport) -> Bool {
-        lhs.isPlaying == rhs.isPlaying && lhs.isFinished == rhs.isFinished
     }
 
     public var body: some View {
