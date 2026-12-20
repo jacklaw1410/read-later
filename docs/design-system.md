@@ -116,7 +116,7 @@ Add a platform:
 
 | Platform | State | Notes |
 |---|---|---|
-| iOS, macOS | In use | `ThemeTokens.swift` plus `Theme.swift`, plus `ThemeMotion`. 29 colours, 12 type roles, 6 spaces, 6 radii, 4 sizes, 4 motions. |
+| iOS, macOS | In use | `ThemeTokens.swift` plus `Theme.swift`, plus `ThemeMotion`. 29 colours, 12 type roles, 6 spaces, 6 radii, 6 sizes, 5 motions. |
 | CSS | Generated, not imported by a live surface | Prototypes in the research repo predate it. Use it for the next prototype. |
 | Android | Generated, not compiled | Needs a Compose project to compile against. The wash chip must come from glyph bounds, not a fixed rect. Sizes are `dp`; text is `sp`. |
 | Windows | Generated, not compiled | WinUI 3 theme dictionaries. `44` is 44 epx at 100 % scaling. Scale it with the system text scale. |

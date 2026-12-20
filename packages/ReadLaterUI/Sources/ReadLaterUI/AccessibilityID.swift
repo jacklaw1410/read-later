@@ -21,6 +21,7 @@ public enum AccessibilityID {
     public static let entryStepFetch = "entry.step.fetch"
     public static let entryStepClean = "entry.step.clean"
     public static let entryStepReady = "entry.step.ready"
+    public static let entryLoadlineCancel = "entry.loadline.cancel"
 
     public static let readerTitle = "reader.title"
     public static let readerBack = "reader.back"

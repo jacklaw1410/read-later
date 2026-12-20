@@ -109,6 +109,10 @@
 
   --size-chrome: 44px;
 
+  --size-stage-marker: 8px;
+
+  --size-stage-marker-box: 16px;
+
   --motion-wash: 150ms;
   --motion-wash-ease: linear;
 
@@ -120,6 +124,9 @@
 
   --motion-entry-progress: 300ms;
   --motion-entry-progress-ease: cubic-bezier(0.42, 0, 0.58, 1);
+
+  --motion-entry-breathe: 1800ms;
+  --motion-entry-breathe-ease: cubic-bezier(0.42, 0, 0.58, 1);
 
   --type-body-size: 19px;
   --type-body-line: 31px;

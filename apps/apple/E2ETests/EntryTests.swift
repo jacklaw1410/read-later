@@ -74,9 +74,8 @@ final class EntryTests: XCTestCase {
             error.waitForExistence(timeout: Waits.state),
             "a refused Open showed no error"
         )
-        // The Fetch / Clean / Ready steps live inside the loadline
-        // container, so its absence is the steps' absence. (The steps
-        // themselves are accessibility-hidden and cannot be queried.)
+        // The Fetch / Clean / Ready rows live inside the loadline
+        // container, so its absence is the loadline's absence.
         XCTAssertFalse(
             app.descendants(matching: .any)[AccessibilityID.entryLoadline].exists,
             "the loadline stayed rendered above the error"

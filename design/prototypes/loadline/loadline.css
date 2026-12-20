@@ -1,0 +1,819 @@
+/* Prototype styles for the Entry loadline variants.
+   Semantic colours, type and spacing read design/generated/tokens.css.
+   New geometry and motion are local candidate tokens (--proto-*); promote
+   them into design/tokens.json before SwiftUI implementation. */
+
+:root {
+  --proto-rail-height: 6px;
+  --proto-hc-rail-height: 4px;
+  --proto-card-edge: 4px;
+  --proto-marker: 8px;
+  --proto-marker-box: 16px;
+  --proto-scan-duration: 1800ms;
+  --proto-breathe-duration: 1800ms;
+  --proto-swap-duration: var(--motion-screen);
+  --proto-swap-ease: var(--motion-screen-ease);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  background: var(--page-paper);
+}
+
+body {
+  margin: 0;
+  background: var(--page-paper);
+  color: var(--text-body);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: var(--breathing-room) var(--screen-gutter) 56px;
+}
+
+.eyebrow {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-eyebrow-size);
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: var(--type-eyebrow-tracking);
+  text-transform: uppercase;
+  color: var(--text-meta);
+}
+
+.serif {
+  font-family: "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
+}
+
+.page-head {
+  max-width: 760px;
+  margin-bottom: var(--breathing-room);
+}
+
+.page-head h1 {
+  margin: 8px 0 10px;
+  font-family: "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-body);
+}
+
+.lede {
+  margin: 0;
+  font-size: var(--type-player-size);
+  line-height: 1.5;
+  color: var(--text-meta);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 20px;
+  padding: 12px 14px;
+  background: var(--page-surface);
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-card);
+}
+
+.tool-button {
+  appearance: none;
+  min-height: var(--size-min-target);
+  padding: 0 16px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-button);
+  background: var(--ghost-fill);
+  color: var(--text-body);
+  font: 500 var(--type-player-size)/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.tool-button:hover {
+  border-color: var(--text-meta);
+}
+
+.tool-button:focus-visible,
+.text-button:focus-visible,
+.secondary-compact:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--brand-link);
+  outline-offset: 2px;
+}
+
+.scrub-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-height: var(--size-min-target);
+  font-size: var(--type-caption-size);
+  color: var(--text-meta);
+}
+
+.scrub-label input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+  accent-color: var(--brand-link);
+}
+
+.scrub-label output {
+  min-width: 46px;
+  text-align: right;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-mono-size);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-meta);
+}
+
+.check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--size-min-target);
+  font-size: var(--type-caption-size);
+  color: var(--text-meta);
+  cursor: pointer;
+}
+
+.check-label input {
+  accent-color: var(--brand-link);
+}
+
+.timeline-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 0 0;
+  font-size: var(--type-caption-size);
+  color: var(--text-meta);
+}
+
+.timeline-key b {
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.cancel-note {
+  min-height: 18px;
+  margin: 6px 0 0;
+  font-size: var(--type-caption-size);
+  color: var(--brand-link);
+}
+
+.variants {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 24px;
+}
+
+.variant {
+  min-width: 0;
+}
+
+.variant-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.variant-head h2 {
+  margin: 4px 0 0;
+  font-family: "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  font-size: var(--type-heading-size);
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.variant-tag {
+  flex: none;
+  margin: 2px 0 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-pill);
+  background: var(--page-surface);
+  font-size: var(--type-mono-size);
+  color: var(--text-meta);
+  white-space: nowrap;
+}
+
+.stage-frame {
+  background: var(--page-paper);
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-card);
+  padding: var(--screen-gutter);
+}
+
+.mock-entry {
+  max-width: 430px;
+  margin: 0 auto;
+}
+
+.mock-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 72px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-button);
+  background: var(--page-surface);
+  transition: border-color var(--motion-wash) var(--motion-wash-ease),
+    box-shadow var(--motion-wash) var(--motion-wash-ease);
+}
+
+.mock-field.is-focused {
+  border-color: var(--brand-link);
+  box-shadow: 0 0 0 2px var(--brand-link);
+}
+
+.field-label {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-mono-size);
+  color: var(--text-meta);
+  letter-spacing: 0.04em;
+}
+
+.field-value {
+  font-size: var(--type-player-size);
+  line-height: 1.4;
+  color: var(--text-body);
+}
+
+.mock-open {
+  width: 100%;
+  min-height: var(--size-min-target);
+  margin-top: 10px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-button);
+  background: var(--page-surface);
+  color: var(--text-meta);
+  font: 600 var(--type-player-size)/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+
+.loadline {
+  margin-top: 12px;
+}
+
+.loadline[data-visible="false"] {
+  visibility: hidden;
+}
+
+/* Shared marker: dot, active dot, or check */
+.marker {
+  position: relative;
+  flex: none;
+  width: var(--proto-marker-box);
+  height: var(--proto-marker-box);
+}
+
+.marker::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--proto-marker);
+  height: var(--proto-marker);
+  margin: calc(var(--proto-marker) / -2) 0 0 calc(var(--proto-marker) / -2);
+  border-radius: 50%;
+  background: var(--line-hair);
+}
+
+.marker::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 8px;
+  margin: -5px 0 0 -2px;
+  border-right: 1.5px solid var(--brand-link);
+  border-bottom: 1.5px solid var(--brand-link);
+  transform: rotate(45deg);
+  opacity: 0;
+}
+
+.stage-row.is-done .marker::before {
+  opacity: 0;
+}
+
+.stage-row.is-done .marker::after {
+  opacity: 1;
+}
+
+.stage-row.is-active .marker::before {
+  background: var(--brand-link);
+}
+
+/* Shared text controls */
+.text-button {
+  appearance: none;
+  min-height: var(--size-min-target);
+  min-width: var(--size-min-target);
+  padding: 0 8px;
+  margin-right: -8px;
+  border: 0;
+  background: transparent;
+  color: var(--brand-link);
+  font: 600 var(--type-caption-size)/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.secondary-compact {
+  appearance: none;
+  min-height: var(--size-min-target);
+  padding: 0 14px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-button);
+  background: var(--ghost-fill);
+  color: var(--text-body);
+  font: 500 var(--type-caption-size)/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.secondary-compact:hover,
+.text-button:hover {
+  opacity: 0.8;
+}
+
+/* ---------- Variant A: Quiet Rail ---------- */
+
+.rail-segments {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--inline-gap);
+}
+
+.rail-seg {
+  position: relative;
+  height: var(--proto-rail-height);
+  border-radius: var(--radius-pill);
+  background: var(--line-hair);
+  overflow: hidden;
+}
+
+.rail-seg i {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--brand-link);
+  opacity: 0;
+}
+
+.rail-seg.is-done i {
+  opacity: 1;
+}
+
+.rail-seg.is-active i {
+  width: 38%;
+  opacity: 1;
+  will-change: transform, opacity;
+}
+
+.rail-labels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--inline-gap);
+  margin-top: var(--control-gap);
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-chip-size);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: var(--type-chip-tracking);
+  text-transform: uppercase;
+  color: var(--text-meta);
+}
+
+.rail-labels span {
+  white-space: nowrap;
+}
+
+.rail-labels span.is-done {
+  color: var(--text-body);
+}
+
+.rail-labels span.is-active {
+  color: var(--brand-link);
+}
+
+.rail-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  min-height: var(--size-min-target);
+  margin-top: 2px;
+}
+
+.rail-status {
+  min-width: 0;
+  font-size: var(--type-caption-size);
+  line-height: 1.35;
+  color: var(--text-body);
+}
+
+.rail-time {
+  margin-left: auto;
+  flex: none;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-mono-size);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-meta);
+}
+
+.rail-time:empty {
+  display: none;
+}
+
+.rail-status + .text-button {
+  margin-left: auto;
+}
+
+/* ---------- Variant B: Progressive Dock ---------- */
+
+.dock-compact {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  min-height: 28px;
+}
+
+.dock-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dock-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-hair);
+}
+
+.dock-dot.is-done,
+.dock-dot.is-active {
+  background: var(--brand-link);
+}
+
+.dock-compact-label {
+  font-size: var(--type-note-size);
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--text-body);
+}
+
+.dock-dot.is-active + .dock-compact-label,
+.dock-compact-label.is-active {
+  color: var(--text-body);
+}
+
+.dock-full {
+  display: none;
+}
+
+.dock[data-expanded="true"] .dock-compact {
+  display: none;
+}
+
+.dock[data-expanded="true"] .dock-full {
+  display: block;
+}
+
+.dock-top,
+.hc-top,
+.receipt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 18px;
+}
+
+.dock-time,
+.hc-time,
+.receipt-time {
+  flex: none;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-mono-size);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-meta);
+}
+
+.dock-list,
+.receipt-list {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  font-size: var(--type-note-size);
+  line-height: 1.35;
+  color: var(--text-meta);
+}
+
+.stage-row.is-done {
+  color: var(--text-body);
+}
+
+.stage-row.is-active .stage-name {
+  color: var(--text-body);
+  font-weight: 600;
+}
+
+.dock-detail,
+.receipt-detail {
+  min-height: 36px;
+  margin: 2px 0 0 24px;
+  font-size: var(--type-caption-size);
+  line-height: 1.4;
+  color: var(--text-meta);
+}
+
+.dock-note,
+.receipt-message {
+  display: block;
+  font-size: var(--type-caption-size);
+  line-height: 1.4;
+  color: var(--text-meta);
+}
+
+.dock-note {
+  margin: 2px 0 0 24px;
+}
+
+.dock-note:empty {
+  display: none;
+}
+
+.dock-late,
+.receipt-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--size-min-target);
+  margin: 2px 0 0 24px;
+}
+
+.dock-late[hidden],
+.receipt-foot[hidden] {
+  display: none;
+}
+
+.late-copy,
+.receipt-message:not(:empty) {
+  font-size: var(--type-caption-size);
+  line-height: 1.35;
+  color: var(--text-body);
+}
+
+.receipt-foot {
+  margin-top: 4px;
+}
+
+/* ---------- Variant C: Headline Card ---------- */
+
+.headline-card,
+.receipt-card {
+  position: relative;
+  background: var(--page-surface);
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-card);
+}
+
+.headline-card {
+  padding: var(--paragraph-gap);
+}
+
+.hc-title {
+  margin: 10px 0 4px;
+  font-size: var(--type-heading-size);
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text-body);
+}
+
+.hc-detail {
+  min-height: 18px;
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: 1.45;
+  color: var(--text-meta);
+}
+
+.hc-note {
+  min-height: 18px;
+  margin: 4px 0 0;
+  font-size: var(--type-caption-size);
+  line-height: 1.45;
+  color: var(--text-meta);
+}
+
+.hc-rail {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--inline-gap);
+  margin-top: 14px;
+}
+
+.hc-seg {
+  display: block;
+  height: var(--proto-hc-rail-height);
+  border-radius: var(--radius-pill);
+  background: var(--line-hair);
+}
+
+.hc-seg.is-done {
+  background: var(--brand-link);
+}
+
+.hc-seg.is-active {
+  background: var(--brand-link);
+  opacity: 0.35;
+}
+
+.hc-late {
+  display: flex;
+  margin-top: 2px;
+}
+
+.hc-late[hidden] {
+  display: none;
+}
+
+.hc-late .secondary-compact {
+  margin-top: 8px;
+}
+
+/* ---------- Variant D: Preparation Receipt ---------- */
+
+.receipt-card {
+  overflow: hidden;
+  padding: 14px 16px 8px 20px;
+}
+
+.receipt-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--proto-card-edge);
+  background: var(--brand-link);
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes scan {
+  0% {
+    transform: translateX(0);
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(165%);
+    opacity: 0.35;
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* M2: only the active segment scans; no full-width sweep. */
+.rail-seg.is-active i {
+  animation: scan var(--proto-scan-duration) var(--motion-entry-progress-ease) infinite alternate;
+}
+
+/* M1: active dock label breathes gently; no other moving part. */
+.dock-compact-label.is-active {
+  animation: breathe var(--proto-breathe-duration) var(--motion-entry-progress-ease) infinite;
+}
+
+.dock-full .stage-row.is-active .stage-name {
+  animation: breathe var(--proto-breathe-duration) var(--motion-entry-progress-ease) infinite;
+}
+
+/* M3: receipt active marker breathes; headline card stays still. */
+.receipt-card .stage-row.is-active .marker::before {
+  animation: breathe var(--proto-breathe-duration) var(--motion-entry-progress-ease) infinite;
+}
+
+/* Reduce Motion: static stage state only. */
+.reduce-motion .rail-seg.is-active i,
+.reduce-motion .dock-compact-label.is-active,
+.reduce-motion .dock-full .stage-row.is-active .stage-name,
+.reduce-motion .receipt-card .stage-row.is-active .marker::before {
+  animation: none;
+}
+
+.reduce-motion .rail-seg.is-active i {
+  width: 100%;
+  opacity: 0.35;
+  transform: none;
+}
+
+.reduce-motion .mock-field {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-seg.is-active i,
+  .dock-compact-label.is-active,
+  .dock-full .stage-row.is-active .stage-name,
+  .receipt-card .stage-row.is-active .marker::before {
+    animation: none;
+  }
+
+  .rail-seg.is-active i {
+    width: 100%;
+    opacity: 0.35;
+    transform: none;
+  }
+
+  .mock-field {
+    transition: none;
+  }
+}
+
+/* ---------- Responsive and solo preview ---------- */
+
+@media (max-width: 860px) {
+  .variants {
+    grid-template-columns: 1fr;
+  }
+}
+
+body.solo .variant {
+  display: none;
+}
+
+body.solo[data-solo="rail"] [data-variant="rail"],
+body.solo[data-solo="dock"] [data-variant="dock"],
+body.solo[data-solo="headline"] [data-variant="headline"],
+body.solo[data-solo="receipt"] [data-variant="receipt"] {
+  display: block;
+}
+
+body.solo .variants {
+  grid-template-columns: 1fr;
+}
+
+body.solo .stage-frame {
+  max-width: 470px;
+}
+
+.page-foot {
+  margin-top: 36px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-hair);
+  font-size: var(--type-caption-size);
+  line-height: 1.5;
+  color: var(--text-meta);
+}
+
+.page-foot p {
+  margin: 0;
+  max-width: 720px;
+}
