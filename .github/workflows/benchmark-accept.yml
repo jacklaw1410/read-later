@@ -121,10 +121,6 @@ jobs:
           # 1 (with no message) when no native regression exists, so the
           # caller keeps its original telemetry message.
           try_native_accept() {
-            if [ -z "${REASON//[[:space:]]/}" ]; then
-              message "Not accepted: add a reason after \`/benchmark accept\`."
-              exit 1
-            fi
             local run_json run_id run_url regressed suite dir cls kind f item key code now now_iso
             if ! run_json="$(gh run list --repo "$REPO" --workflow apple.yml \
               --commit "$SHA" --limit 50 \
@@ -231,6 +227,11 @@ jobs:
           HEAD_NOW="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
           if [ "$HEAD_NOW" != "$SHA" ]; then
             message "Not accepted: the head moved from \`$SHA\` to \`$HEAD_NOW\` while the acceptance ran. Comment again on the new head."
+            exit 1
+          fi
+          REASON="${COMMENT_BODY#/benchmark accept}"
+          if [ -z "${REASON//[[:space:]]/}" ]; then
+            message "Not accepted: add a reason after \`/benchmark accept\`."
             exit 1
           fi
           RUN="$(gh run list --repo "$REPO" --workflow benchmark-telemetry.yml \
