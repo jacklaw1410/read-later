@@ -383,6 +383,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     }
 
     private func requestScroll(to offset: CGFloat, animated: Bool) {
+        // Keep the out-of-band viewport offset in step with the requested
+        // target so a measurement callback that lands before the platform
+        // scroll view reports its new bounds still anchors to the target.
+        viewport.offset = offset
         scrollToken = scrollToken + 1
         scrollRequest = ReaderScrollRequest(
             token: scrollToken,
