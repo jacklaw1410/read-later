@@ -282,6 +282,7 @@ struct ReaderScreen: View {
                         isPlaying: session.playbackState.isPlaying,
                         onResume: { leaveHold() }
                     )
+                    .equatable()
                     if shouldShowWashResumeControl(
                         washVisible: washVisible,
                         isPlaying: session.playbackState.isPlaying
@@ -289,6 +290,7 @@ struct ReaderScreen: View {
                         WashResumeControl {
                             leaveHold()
                         }
+                        .equatable()
                     }
                 }
             },
@@ -353,6 +355,7 @@ struct ReaderScreen: View {
                 onPlayPause: { session.togglePlay() },
                 onStepUtterance: { session.stepUtterance($0) }
             )
+            .equatable()
         }
         .padding(.leading, Theme.screenGutter)
         .frame(height: Theme.minTarget)
@@ -419,6 +422,7 @@ struct ReaderScreen: View {
             onReplay: { session.togglePlay() },
             onToggleMarked: { session.setMarkedFinished(!session.isMarkedFinished) }
         )
+        .equatable()
     }
 
     /// One value for the follow dot's icon, label and action.
@@ -526,7 +530,8 @@ struct ReaderScreen: View {
 /// alone; an off-screen wash is the wash resume control's job.
 ///
 /// Data-only (closures ignored): these plain values often stay equal while
-/// the screen re-evaluates for playback or lookup.
+/// the screen re-evaluates for playback or lookup. Call sites apply
+/// `.equatable()` so those evaluations skip this bar and its buttons.
 struct ReaderChrome: View, Equatable {
     let title: String
     let isFollowing: Bool
@@ -553,6 +558,7 @@ struct ReaderChrome: View, Equatable {
             IconButton(systemName: "chevron.left", label: "Back to library") {
                 onExit()
             }
+            .equatable()
             .accessibilityIdentifier(AccessibilityID.readerBack)
 
             Spacer(minLength: 8)
@@ -597,6 +603,7 @@ struct ReaderChrome: View, Equatable {
                 }
             } label: {
                 IconGlyph(systemName: "ellipsis")
+                    .equatable()
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)

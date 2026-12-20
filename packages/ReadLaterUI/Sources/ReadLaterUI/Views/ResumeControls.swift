@@ -14,7 +14,8 @@ public struct HoldResumeControl: View, Equatable {
     }
 
     /// Data-only: the action closure is ignored in equality, so a parent that
-    /// re-evaluates for another reason does not re-run this control.
+    /// re-evaluates for another reason does not re-run this control. Call sites
+    /// apply `.equatable()`.
     nonisolated public static func == (lhs: HoldResumeControl, rhs: HoldResumeControl) -> Bool {
         lhs.isHeld == rhs.isHeld && lhs.isPlaying == rhs.isPlaying
     }
@@ -66,7 +67,8 @@ public struct WashResumeControl: View, Equatable {
     }
 
     /// No data: every instance is identical. The parent gates visibility, so
-    /// the control itself never distinguishes a re-evaluation.
+    /// the control itself never distinguishes a re-evaluation. Call sites apply
+    /// `.equatable()`.
     nonisolated public static func == (lhs: WashResumeControl, rhs: WashResumeControl) -> Bool {
         true
     }
