@@ -66,21 +66,31 @@ not use the Debug launch exit hook. The baseline record states
 - Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
 - Test: `InteractionPerformanceTests/testPlayPerformance` and its eight siblings,
   one test method per interaction kind (XCTest records one metric set per
-  method, so each kind launches once in `setUp`).
+  method, so each kind launches once in `setUp`), plus
+  `ReaderOpenPerformanceTests/testReaderOpenPerformance` for initial Reader
+  rendering.
 - Fixture: the reader presentation fixture
   (`--debug.article=reader-presentation-fixture`), seeded into an isolated
   store. Its linked block carries one deterministic hit word (`susurrus`)
-  and one miss word (`zxqv`), so lookup taps are offline and repeatable.
+  and one miss word (`zxqv`), so lookup taps are offline and repeatable. The
+  open test uses the long-article fixture
+  (`--debug.article=long-article-fixture`) in its own isolated store and
+  opens it through the real library-to-Reader path.
 - Driver: XCUITest taps the real reader controls (play/pause, speed
   steppers, the progress rail, words in the wash, the card scrim). The app
   emits `os_signpost` intervals on `app.readlater` / `interaction` for
   `play`, `pause`, `scrub`, `speed`, `lookup.hit`, `lookup.miss`,
-  `lookup.present`, `lookup.resume` and `card.close`, each wrapping only
-  product work from handler entry to the observed state change. Each kind gets one
-  `measure(metrics:)` block with manual start/stop, and calibration plus
-  warm-ups run before `manualStart`, outside every sample set.
-- Metric: `lookup.present` (lookup start through card paint) is the gated
-  row. The other eight kinds are exported and reported until stable.
+  `lookup.present`, `lookup.resume`, `card.close` and `reader.open`, each
+  wrapping only product work from handler entry to the observed state
+  change. Each kind gets one `measure(metrics:)` block with manual
+  start/stop, and calibration plus warm-ups run before `manualStart`,
+  outside every sample set.
+- Metric: `lookup.present` (lookup start through card paint) and
+  `reader.open` (Reader open through the first painted frame) are the gated
+  rows. `reader.open` starts after document construction and ends when the
+  first frame is recorded, so launch, seeding, fetch, extraction, spoken-plan
+  construction and document construction are excluded. The other interaction
+  kinds are exported and reported until stable.
   The scrub test also exports the reference-only `scrub.hitch` row
   (measured by a custom `XCTMetric` from the app's `frame.scrub_window`
   telemetry) through the same manifest and record pipeline.

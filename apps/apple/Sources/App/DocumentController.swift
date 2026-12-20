@@ -115,6 +115,7 @@ final class DocumentController {
         current: ReaderSession?
     ) -> OpenOutcome {
         openSequence += 1
+        telemetry.beginInteraction(TelemetryName.readerOpen)
         let sequence = openSequence
         // Ordering, not durability: the queue keeps the previous session's
         // place behind its save, and this open's work lands after both.
