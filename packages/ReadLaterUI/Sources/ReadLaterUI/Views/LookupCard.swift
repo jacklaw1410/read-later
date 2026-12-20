@@ -48,6 +48,7 @@ public struct LookupCard: View {
                     .foregroundStyle(Theme.ink)
                     .accessibilityIdentifier(AccessibilityID.lookupWord)
                 IconButton(systemName: "speaker.wave.2", label: "Pronounce \(result.word)", action: onPronounce)
+                    .equatable()
                     .accessibilityIdentifier(AccessibilityID.lookupPronounce)
                     // The 44 pt box would grow the word row. These margins match the prototype's `.pronounce`.
                     .padding(.vertical, -10)

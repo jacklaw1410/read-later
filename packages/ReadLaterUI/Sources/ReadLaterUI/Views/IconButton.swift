@@ -15,13 +15,17 @@ public enum IconButtonVariant: Sendable, Equatable {
 ///
 /// The box is `Theme.minTarget` on each side and takes every tap. The glyph
 /// is `Theme.icon()`, so the size and weight come from `typography.icon`.
-public struct IconGlyph: View {
+public struct IconGlyph: View, Equatable {
     private let systemName: String
     private let variant: IconButtonVariant
 
     public init(systemName: String, variant: IconButtonVariant = .quiet) {
         self.systemName = systemName
         self.variant = variant
+    }
+
+    nonisolated public static func == (lhs: IconGlyph, rhs: IconGlyph) -> Bool {
+        lhs.systemName == rhs.systemName && lhs.variant == rhs.variant
     }
 
     public var body: some View {
@@ -50,7 +54,7 @@ public struct IconGlyph: View {
 
 /// An icon-only action. The label is required, because a glyph has no text
 /// for VoiceOver to read.
-public struct IconButton: View {
+public struct IconButton: View, Equatable {
     private let systemName: String
     private let label: String
     private let variant: IconButtonVariant
@@ -68,9 +72,19 @@ public struct IconButton: View {
         self.action = action
     }
 
+    /// Data-only: the action closure is ignored in equality, so a parent that
+    /// re-evaluates for another reason does not re-run this control. Call sites
+    /// apply `.equatable()`.
+    nonisolated public static func == (lhs: IconButton, rhs: IconButton) -> Bool {
+        lhs.systemName == rhs.systemName
+            && lhs.label == rhs.label
+            && lhs.variant == rhs.variant
+    }
+
     public var body: some View {
         Button(action: action) {
             IconGlyph(systemName: systemName, variant: variant)
+                .equatable()
         }
         .buttonStyle(IconButtonStyle(variant: variant))
         .accessibilityLabel(label)

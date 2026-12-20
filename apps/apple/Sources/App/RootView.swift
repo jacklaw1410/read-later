@@ -282,6 +282,7 @@ struct ReaderScreen: View {
                         isPlaying: session.playbackState.isPlaying,
                         onResume: { leaveHold() }
                     )
+                    .equatable()
                     if shouldShowWashResumeControl(
                         washVisible: washVisible,
                         isPlaying: session.playbackState.isPlaying
@@ -289,6 +290,7 @@ struct ReaderScreen: View {
                         WashResumeControl {
                             leaveHold()
                         }
+                        .equatable()
                     }
                 }
             },
@@ -353,6 +355,7 @@ struct ReaderScreen: View {
                 onPlayPause: { session.togglePlay() },
                 onStepUtterance: { session.stepUtterance($0) }
             )
+            .equatable()
         }
         .padding(.leading, Theme.screenGutter)
         .frame(height: Theme.minTarget)
@@ -419,6 +422,7 @@ struct ReaderScreen: View {
             onReplay: { session.togglePlay() },
             onToggleMarked: { session.setMarkedFinished(!session.isMarkedFinished) }
         )
+        .equatable()
     }
 
     /// One value for the follow dot's icon, label and action.
@@ -524,7 +528,11 @@ struct ReaderScreen: View {
 /// cannot invalidate it. The dot reads follow state, the menu reads finished
 /// state, and neither reads per-word state. The dot now follows follow state
 /// alone; an off-screen wash is the wash resume control's job.
-struct ReaderChrome: View {
+///
+/// Data-only (closures ignored): these plain values often stay equal while
+/// the screen re-evaluates for playback or lookup. Call sites apply
+/// `.equatable()` so those evaluations skip this bar and its buttons.
+struct ReaderChrome: View, Equatable {
     let title: String
     let isFollowing: Bool
     let isFinished: Bool
@@ -538,11 +546,19 @@ struct ReaderChrome: View {
     let onReplay: () -> Void
     let onToggleMarked: () -> Void
 
+    nonisolated static func == (lhs: ReaderChrome, rhs: ReaderChrome) -> Bool {
+        lhs.title == rhs.title
+            && lhs.isFollowing == rhs.isFollowing
+            && lhs.isFinished == rhs.isFinished
+            && lhs.isMarkedFinished == rhs.isMarkedFinished
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             IconButton(systemName: "chevron.left", label: "Back to library") {
                 onExit()
             }
+            .equatable()
             .accessibilityIdentifier(AccessibilityID.readerBack)
 
             Spacer(minLength: 8)
@@ -587,6 +603,7 @@ struct ReaderChrome: View {
                 }
             } label: {
                 IconGlyph(systemName: "ellipsis")
+                    .equatable()
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
