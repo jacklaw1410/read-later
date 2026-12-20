@@ -649,6 +649,11 @@ enum SnapshotHarness {
                 continue
             }
             window.isRestorable = false
+            // A resizable titled window is clamped to the screen's visible
+            // height. Drop resizability while pinning so a 760-point content
+            // frame still fits on a short CI display; the captured content is
+            // unchanged, and a window that still refuses the size fails below.
+            window.styleMask = window.styleMask.subtracting(.resizable)
             let actual = window.contentView?.bounds.size ?? .zero
             if fits(actual) { return }
             window.setContentSize(size)
@@ -669,6 +674,7 @@ enum SnapshotHarness {
             abs(actual.width - size.width) < 1 && abs(actual.height - size.height) < 1
         }
         sheet.isRestorable = false
+        sheet.styleMask = sheet.styleMask.subtracting(.resizable)
         for _ in 0 ..< 40 {
             let actual = sheet.contentView?.bounds.size ?? .zero
             if fits(actual) { return }
