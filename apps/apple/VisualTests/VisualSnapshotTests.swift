@@ -56,6 +56,10 @@ final class VisualSnapshotTests: XCTestCase {
                 expectedPNGFiles,
                 "capture set differs from the expected \(Self.expectedCases.count) cases"
             )
+            let diagnostics = capture.marker.diagnostics ?? []
+            if !diagnostics.isEmpty {
+                print("VISUAL_DIAGNOSTICS\n" + diagnostics.joined(separator: "\n"))
+            }
 
             for caseName in Self.expectedCases {
                 guard let png = capture.pngs["\(caseName).png"] else {
@@ -68,7 +72,13 @@ final class VisualSnapshotTests: XCTestCase {
                     caseName: caseName,
                     selection: selection
                 )
-                handle(update, actualPNG: png, caseName: caseName, mode: mode)
+                handle(
+                    update,
+                    actualPNG: png,
+                    caseName: caseName,
+                    mode: mode,
+                    diagnostics: diagnostics
+                )
             }
         }
     }
@@ -248,7 +258,8 @@ final class VisualSnapshotTests: XCTestCase {
         _ update: VisualUpdate,
         actualPNG: Data,
         caseName: String,
-        mode: VisualMode
+        mode: VisualMode,
+        diagnostics: [String]
     ) {
         switch update {
         case .recorded, .skipped:
@@ -274,7 +285,8 @@ final class VisualSnapshotTests: XCTestCase {
                 }
                 let precision = VisualTolerance.precision(for: caseName)
                 XCTFail(
-                    "\(caseName) in \(mode.id) differs at precision \(precision): \(message)"
+                    "\(caseName) in \(mode.id) differs at precision \(precision): \(message)\n"
+                        + diagnostics.joined(separator: "\n")
                 )
             }
         }
@@ -377,6 +389,7 @@ private struct HarnessMarker: Decodable {
     let scale: Double?
     let pixelWidth: Int?
     let pixelHeight: Int?
+    let diagnostics: [String]?
 }
 
 private struct HarnessCapture {

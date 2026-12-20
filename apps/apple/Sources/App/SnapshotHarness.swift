@@ -12,6 +12,7 @@ private struct SnapshotMarker: Codable {
     let scale: Double?
     let pixelWidth: Int?
     let pixelHeight: Int?
+    let diagnostics: [String]?
 }
 
 @MainActor
@@ -109,6 +110,7 @@ enum SnapshotHarness {
         removeMarkers(in: directory)
         let context = SnapshotContext(app: app, registry: registry, telemetry: telemetry, directory: directory)
         var captured: [String] = []
+        var diagnostics: [String] = []
         var scale: Double?
         var pixelWidth: Int?
         var pixelHeight: Int?
@@ -146,6 +148,9 @@ enum SnapshotHarness {
                         : "readiness check did not become true"
                     throw SnapshotError.readinessFailed(item.name, reason)
                 }
+                diagnostics.append(
+                    "\(item.name): \(scrollOffsetText()) wash=\(app.session?.washWordIndex ?? -1) playing=\(app.session?.playbackState.isPlaying ?? false) card=\(app.session?.lookup.state.card != nil)"
+                )
                 let result = try await capture(item, context: context)
                 captured.append(item.name)
                 scale = result.scale
@@ -159,7 +164,8 @@ enum SnapshotHarness {
                 failure: nil,
                 scale: scale,
                 pixelWidth: pixelWidth,
-                pixelHeight: pixelHeight
+                pixelHeight: pixelHeight,
+                diagnostics: diagnostics
             )
             try write(marker, named: completeMarkerName, into: directory)
             print("[snapshot] wrote \(captured.count) captures to \(directory.path)")
@@ -172,7 +178,8 @@ enum SnapshotHarness {
                 failure: message,
                 scale: scale,
                 pixelWidth: pixelWidth,
-                pixelHeight: pixelHeight
+                pixelHeight: pixelHeight,
+                diagnostics: diagnostics
             )
             try? write(marker, named: failureMarkerName, into: directory)
         }
