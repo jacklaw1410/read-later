@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - apps/apple/VisualTests/**
+      - apps/apple/project.yml
       - .github/workflows/visual-record-temp.yml
   workflow_dispatch:
 
