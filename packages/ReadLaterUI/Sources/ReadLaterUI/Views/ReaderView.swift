@@ -122,12 +122,13 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     }
 
     /// Open around a saved word deep in the article, but leave the first word
-    /// at the top so a fresh open shows the header as before.
+    /// at the top so a fresh open shows the header as before. A saved word at
+    /// the first position of a later block still anchors to that block.
     private var initialAnchorSlotID: ReaderSlotID? {
         guard let blockID = washBlockID,
               let item = input.blocks.first(where: { $0.id == blockID }),
-              let wordIndex = item.washCursor.wordIndex,
-              wordIndex > 0 else { return nil }
+              let wordIndex = item.washCursor.wordIndex else { return nil }
+        if wordIndex == 0, blockID == input.blocks.first?.id { return nil }
         return .block(blockID)
     }
 
@@ -224,6 +225,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 if mounted.contains(slot.id) {
                     slotContent(for: slot)
                         .frame(width: layout.columnWidth, alignment: .leading)
+                        // The ZStack proposes the whole canvas height to each
+                        // child. Fix vertical size to the slot's own ideal
+                        // height so flexible content cannot stretch.
+                        .fixedSize(horizontal: false, vertical: true)
                         .background {
                             GeometryReader { geo in
                                 Color.clear.preference(
