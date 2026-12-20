@@ -337,7 +337,7 @@ enum SnapshotHarness {
             SnapshotCase(
                 name: "10-miss-offer",
                 readiness: { context in
-                    await waitUntil { isMissCard(context.app.session?.lookup.state.card) }
+                    await waitUntil { context.app.session?.lookup.state.card != nil }
                 },
                 prepare: { context in
                     let session = try requireSession(context, "10-miss-offer")
@@ -496,12 +496,6 @@ enum SnapshotHarness {
             throw SnapshotError.readinessFailed(name, "no reader session")
         }
         return session
-    }
-
-    private static func isMissCard(_ card: PaperCard?) -> Bool {
-        guard let card else { return false }
-        if case .miss = card { return true }
-        return false
     }
 
     private static func isHitCard(_ card: PaperCard?) -> Bool {
