@@ -203,7 +203,9 @@ A journey can override one field of the preset:
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 | `--debug.snapshot` | a directory for the snapshot harness (§7) |
 
-`--debug.snapshot` starts the harness; the rows above override a preset field.
+`--debug.snapshot` starts the harness, which forces its own snapshot appearance,
+locale and disabled animations; the other rows override a preset field for
+regular Debug launches.
 
 The interaction harness (`InteractionPerformanceTests`) also passes
 `--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
@@ -249,14 +251,13 @@ xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
   -derivedDataPath build -configuration Developer build
 open -n ./build/Build/Products/Developer/ReadLater.app --args \
-  --debug.preset=e2e --debug.appearance=light --debug.animations=off --debug.locale=en \
-  --debug.snapshot=/tmp/rlsnap
+  --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
-The harness applies appearance, animations and locale explicitly, and refuses a
-launch that leaves them implicit. It writes `snapshot-complete.json` after the
-final case, or `snapshot-failed.json` when a window pin or readiness check
-fails.
+The harness forces light appearance, `en` locale and disabled animations inside
+the app, ignoring debug flags and host settings, and pins AppKit's appearance to
+match. It writes `snapshot-complete.json` after the final case, or
+`snapshot-failed.json` when a capture or readiness check fails.
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
 The harness pins the window to 430 × 760, so two runs of the same build write

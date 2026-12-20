@@ -19,14 +19,8 @@ final class SnapshotCaptureTests: XCTestCase {
     private let failureMarker = "snapshot-failed.json"
 
     private struct Marker: Decodable {
-        struct Skipped: Decodable {
-            let name: String
-            let reason: String
-        }
-
         let status: String
         let captured: [String]
-        let skipped: [Skipped]
         let failure: String?
         let scale: Double?
         let pixelWidth: Int?
@@ -64,7 +58,6 @@ final class SnapshotCaptureTests: XCTestCase {
 
         XCTAssertEqual(marker.status, "complete")
         XCTAssertEqual(marker.captured, expectedCases)
-        XCTAssertTrue(marker.skipped.isEmpty, "skipped cases: \(marker.skipped)")
         XCTAssertEqual(try XCTUnwrap(marker.scale), Double(screenScale))
         XCTAssertEqual(try XCTUnwrap(marker.pixelWidth), expectedWidth)
         XCTAssertEqual(try XCTUnwrap(marker.pixelHeight), expectedHeight)
@@ -140,13 +133,11 @@ final class SnapshotCaptureTests: XCTestCase {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
         let app = XCUIApplication()
-        // Apply appearance, motion and locale explicitly so no capture depends
-        // on the host settings. The e2e preset also resets defaults and store.
+        // The snapshot harness owns appearance, motion, and locale, so no
+        // capture depends on host settings or debug overrides. The e2e preset
+        // resets defaults and store.
         app.launchArguments = [
             "--debug.preset=e2e",
-            "--debug.appearance=light",
-            "--debug.animations=off",
-            "--debug.locale=en",
             "--debug.snapshot=\(directory.path)",
             "--debug.storeDir=\(store.path)",
         ]

@@ -173,8 +173,13 @@ struct RootView: View {
     }
 
     /// Debug overrides. Nil in every Production Release build, so the modifiers below
-    /// fall back to the stored choice and the system environment.
+    /// fall back to the stored choice and the system environment. A snapshot
+    /// launch owns its appearance, locale, and motion, ignoring debug flags and
+    /// host settings.
     private var debugAppearance: Appearance? {
+        #if os(macOS) && (DEBUG || DEVELOPER)
+        if SnapshotHarness.isEnabled { return SnapshotHarness.appearance }
+        #endif
         #if DEBUG || DEVELOPER
         return DebugLaunch.options.appearance
         #else
@@ -183,6 +188,9 @@ struct RootView: View {
     }
 
     private var debugLocale: Locale? {
+        #if os(macOS) && (DEBUG || DEVELOPER)
+        if SnapshotHarness.isEnabled { return Locale(identifier: "en") }
+        #endif
         #if DEBUG || DEVELOPER
         return DebugLaunch.options.locale.map(Locale.init(identifier:))
         #else
@@ -191,6 +199,9 @@ struct RootView: View {
     }
 
     private var debugDisablesMotion: Bool {
+        #if os(macOS) && (DEBUG || DEVELOPER)
+        if SnapshotHarness.isEnabled { return true }
+        #endif
         #if DEBUG || DEVELOPER
         let options = DebugLaunch.options
         return options.isActive && !options.animations

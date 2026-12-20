@@ -6,14 +6,8 @@ import ReadLaterUI
 import SwiftUI
 
 private struct SnapshotMarker: Codable {
-    struct Skipped: Codable {
-        let name: String
-        let reason: String
-    }
-
     let status: String
     let captured: [String]
-    let skipped: [Skipped]
     let failure: String?
     let scale: Double?
     let pixelWidth: Int?
@@ -37,33 +31,27 @@ private struct SnapshotCase {
 
     typealias Prepare = @MainActor (SnapshotContext) async throws -> Void
     typealias Readiness = @MainActor (SnapshotContext) async -> Bool
-    typealias Skip = @MainActor (SnapshotContext) -> String?
 
     let name: String
     let surface: Surface
     let prepare: Prepare
     let readiness: Readiness?
-    let skip: Skip?
 
     init(
         name: String,
         surface: Surface = .window,
-        skip: Skip? = nil,
         readiness: Readiness? = nil,
         prepare: @escaping Prepare
     ) {
         self.name = name
         self.surface = surface
-        self.skip = skip
         self.readiness = readiness
         self.prepare = prepare
     }
 }
 
 private enum SnapshotError: Error, CustomStringConvertible {
-    case nondeterministicLaunch(String)
     case missingWindow(String)
-    case windowPinMiss(String, NSSize, NSSize)
     case missingSheet(String)
     case emptyContent(String)
     case pixelSizeMismatch(String, String, String)
@@ -72,12 +60,8 @@ private enum SnapshotError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case let .nondeterministicLaunch(detail):
-            return "launch is not deterministic: \(detail)"
         case let .missingWindow(name):
             return "no window for \(name)"
-        case let .windowPinMiss(name, actual, expected):
-            return "window pin miss for \(name): got \(Int(actual.width))x\(Int(actual.height)), expected \(Int(expected.width))x\(Int(expected.height))"
         case let .missingSheet(name):
             return "no sheet for \(name)"
         case let .emptyContent(name):
@@ -100,6 +84,10 @@ private enum SnapshotError: Error, CustomStringConvertible {
 /// rendering, including the platform text views the wash lives in.
 @MainActor
 enum SnapshotHarness {
+    /// The appearance every snapshot uses, regardless of debug flags or host
+    /// settings. Each mode owns its AppKit and SwiftUI appearance here.
+    nonisolated static let appearance: Appearance = .light
+
     static var isEnabled: Bool {
         DebugLaunch.options.snapshotDirectory != nil
     }
@@ -121,13 +109,14 @@ enum SnapshotHarness {
         removeMarkers(in: directory)
         let context = SnapshotContext(app: app, registry: registry, telemetry: telemetry, directory: directory)
         var captured: [String] = []
-        var skipped: [SnapshotMarker.Skipped] = []
         var scale: Double?
         var pixelWidth: Int?
         var pixelHeight: Int?
 
         do {
-            try requireDeterministicLaunch()
+            NSApp.appearance = NSAppearance(
+                named: appearance == .dark ? .darkAqua : .aqua
+            )
             // Start from no pack, so the offer is exercised and then resolved by
             // the real installer rather than by whatever a past run left behind.
             registry.remove()
@@ -135,7 +124,7 @@ enum SnapshotHarness {
             // Pin the window size before any capture. A restored frame from a
             // past run changes the capture size, and a pixel comparison then
             // fails for a reason that has nothing to do with the change.
-            try await pinWindowSize()
+            await pinWindowSize()
             if let window = mainWindow() {
                 scale = Double(window.backingScaleFactor)
                 let pixels = pixelSize(for: window.backingScaleFactor)
@@ -145,11 +134,6 @@ enum SnapshotHarness {
             await pause(1.4)
 
             for item in makeCases() {
-                if let reason = item.skip?(context) {
-                    print("[snapshot] skipped \(item.name): \(reason)")
-                    skipped.append(SnapshotMarker.Skipped(name: item.name, reason: reason))
-                    continue
-                }
                 try await item.prepare(context)
                 var ready = true
                 if let readiness = item.readiness {
@@ -172,7 +156,6 @@ enum SnapshotHarness {
             let marker = SnapshotMarker(
                 status: "complete",
                 captured: captured,
-                skipped: skipped,
                 failure: nil,
                 scale: scale,
                 pixelWidth: pixelWidth,
@@ -186,7 +169,6 @@ enum SnapshotHarness {
             let marker = SnapshotMarker(
                 status: "failed",
                 captured: captured,
-                skipped: skipped,
                 failure: message,
                 scale: scale,
                 pixelWidth: pixelWidth,
@@ -373,12 +355,6 @@ enum SnapshotHarness {
             ),
             SnapshotCase(
                 name: "13-wrapping-token",
-                skip: { context in
-                    guard context.app.session != nil else { return nil }
-                    return wrappingTokenSlot(in: context.app) == nil
-                        ? "fixture has no wrapping token slot"
-                        : nil
-                },
                 readiness: { context in
                     guard let session = context.app.session,
                           let slot = wrappingTokenSlot(in: context.app)
@@ -395,18 +371,13 @@ enum SnapshotHarness {
                     // `advance` does, so following carries the viewport to
                     // them.
                     await closeCardIfNeeded(session)
-                    guard let slot = wrappingTokenSlot(in: context.app) else {
-                        throw SnapshotError.readinessFailed("13-wrapping-token", "wrapping token slot disappeared")
+                    if let slot = wrappingTokenSlot(in: context.app) {
+                        await creep(to: slot, session: session)
                     }
-                    await creep(to: slot, session: session)
                 }
             ),
             SnapshotCase(
                 name: "14-cjk",
-                skip: { context in
-                    guard context.app.session != nil else { return nil }
-                    return cjkSlot(in: context.app) == nil ? "fixture has no CJK slot" : nil
-                },
                 readiness: { context in
                     guard let session = context.app.session,
                           let slot = cjkSlot(in: context.app)
@@ -416,20 +387,13 @@ enum SnapshotHarness {
                 prepare: { context in
                     let session = try requireSession(context, "14-cjk")
                     await closeCardIfNeeded(session)
-                    guard let slot = cjkSlot(in: context.app) else {
-                        throw SnapshotError.readinessFailed("14-cjk", "CJK slot disappeared")
+                    if let slot = cjkSlot(in: context.app) {
+                        await creep(to: slot, session: session)
                     }
-                    await creep(to: slot, session: session)
                 }
             ),
             SnapshotCase(
                 name: "15-list-ordered",
-                skip: { context in
-                    guard context.app.session != nil else { return nil }
-                    return listSlot(ordered: true, in: context.app) == nil
-                        ? "fixture has no ordered list item"
-                        : nil
-                },
                 readiness: { context in
                     guard let session = context.app.session,
                           let slot = listSlot(ordered: true, in: context.app)
@@ -443,20 +407,13 @@ enum SnapshotHarness {
                     // list, bullets on the unordered.
                     let session = try requireSession(context, "15-list-ordered")
                     await closeCardIfNeeded(session)
-                    guard let slot = listSlot(ordered: true, in: context.app) else {
-                        throw SnapshotError.readinessFailed("15-list-ordered", "ordered list slot disappeared")
+                    if let slot = listSlot(ordered: true, in: context.app) {
+                        await creep(to: slot, session: session)
                     }
-                    await creep(to: slot, session: session)
                 }
             ),
             SnapshotCase(
                 name: "16-list-unordered",
-                skip: { context in
-                    guard context.app.session != nil else { return nil }
-                    return listSlot(ordered: false, in: context.app) == nil
-                        ? "fixture has no unordered list item"
-                        : nil
-                },
                 readiness: { context in
                     guard let session = context.app.session,
                           let slot = listSlot(ordered: false, in: context.app)
@@ -466,22 +423,12 @@ enum SnapshotHarness {
                 prepare: { context in
                     let session = try requireSession(context, "16-list-unordered")
                     await closeCardIfNeeded(session)
-                    guard let slot = listSlot(ordered: false, in: context.app) else {
-                        throw SnapshotError.readinessFailed("16-list-unordered", "unordered list slot disappeared")
+                    if let slot = listSlot(ordered: false, in: context.app) {
+                        await creep(to: slot, session: session)
                     }
-                    await creep(to: slot, session: session)
                 }
             ),
         ]
-    }
-
-    private static func requireDeterministicLaunch() throws {
-        let options = DebugLaunch.options
-        if options.appearance == nil || options.locale == nil || options.animations {
-            throw SnapshotError.nondeterministicLaunch(
-                "pass --debug.appearance=light|dark, --debug.locale=<locale> and --debug.animations=off"
-            )
-        }
     }
 
     private static func forcedReadinessFailureCase() -> String? {
@@ -631,8 +578,9 @@ enum SnapshotHarness {
     ///
     /// AppKit can restore a frame from the previous run, and SwiftUI can apply
     /// `.defaultSize` after the first layout pass. Both arrive late, so this
-    /// polls until the content size is the one the capture expects.
-    private static func pinWindowSize() async throws {
+    /// polls until the content size is the one the capture expects. The
+    /// capture's pixel-size check is the single failure if it never lands.
+    private static func pinWindowSize() async {
         let size = pinnedContentSize
         func fits(_ actual: NSSize) -> Bool {
             abs(actual.width - size.width) < 1 && abs(actual.height - size.height) < 1
@@ -646,7 +594,8 @@ enum SnapshotHarness {
             // A resizable titled window is clamped to the screen's visible
             // height. Drop resizability while pinning so a 760-point content
             // frame still fits on a short CI display; the captured content is
-            // unchanged, and a window that still refuses the size fails below.
+            // unchanged, and a window that still refuses the size fails at
+            // capture.
             window.styleMask = window.styleMask.subtracting(.resizable)
             let actual = window.contentView?.bounds.size ?? .zero
             if fits(actual) { return }
@@ -654,15 +603,9 @@ enum SnapshotHarness {
             window.setFrameOrigin(NSPoint(x: 80, y: 80))
             await pause(0.05)
         }
-        guard let window = mainWindow() else {
-            throw SnapshotError.missingWindow("window")
-        }
-        let actual = window.contentView?.bounds.size ?? .zero
-        if fits(actual) { return }
-        throw SnapshotError.windowPinMiss("window", actual, size)
     }
 
-    private static func pinSheetSize(_ sheet: NSWindow, named name: String) async throws {
+    private static func pinSheetSize(_ sheet: NSWindow) async {
         let size = pinnedContentSize
         func fits(_ actual: NSSize) -> Bool {
             abs(actual.width - size.width) < 1 && abs(actual.height - size.height) < 1
@@ -675,12 +618,6 @@ enum SnapshotHarness {
             sheet.setContentSize(size)
             await pause(0.05)
         }
-        guard let view = sheet.contentView else {
-            throw SnapshotError.emptyContent(name)
-        }
-        let actual = view.bounds.size
-        if fits(actual) { return }
-        throw SnapshotError.windowPinMiss(name, actual, size)
     }
 
     private static func pixelSize(for scale: CGFloat) -> (width: Int, height: Int) {
@@ -731,7 +668,7 @@ enum SnapshotHarness {
             guard let sheet = main.attachedSheet else {
                 throw SnapshotError.missingSheet(item.name)
             }
-            try await pinSheetSize(sheet, named: item.name)
+            await pinSheetSize(sheet)
             await pause(0.15)
             window = sheet
         }
@@ -740,15 +677,12 @@ enum SnapshotHarness {
         else {
             throw SnapshotError.emptyContent(item.name)
         }
-        let expected = pinnedContentSize
-        if abs(view.bounds.width - expected.width) >= 1 || abs(view.bounds.height - expected.height) >= 1 {
-            throw SnapshotError.windowPinMiss(item.name, view.bounds.size, expected)
-        }
         let scale = window.backingScaleFactor
         let pixels = pixelSize(for: scale)
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             throw SnapshotError.captureFailed(item.name, "bitmap image rep unavailable")
         }
+        view.cacheDisplay(in: view.bounds, to: rep)
         if rep.pixelsWide != pixels.width || rep.pixelsHigh != pixels.height {
             throw SnapshotError.pixelSizeMismatch(
                 item.name,
@@ -756,7 +690,6 @@ enum SnapshotHarness {
                 "\(pixels.width)x\(pixels.height)"
             )
         }
-        view.cacheDisplay(in: view.bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else {
             throw SnapshotError.captureFailed(item.name, "PNG encoding failed")
         }
