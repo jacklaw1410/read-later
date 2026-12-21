@@ -109,7 +109,11 @@ struct RootView: View {
             if debugDisablesMotion { transaction.disablesAnimations = true }
         }
         .sheet(isPresented: $bound.isSettingsPresented) {
-            SettingsView(packs: registry, diagnostics: diagnostics)
+            SettingsView(
+                packs: registry,
+                diagnostics: diagnostics,
+                onClose: { model.isSettingsPresented = false }
+            )
         }
         .sheet(isPresented: $bound.isLibraryPresented) {
             LibraryView(
