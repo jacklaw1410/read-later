@@ -484,6 +484,47 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           [ "$rc" -eq 0 ] || exit "$rc"
+      - name: build visual bundle for testing, Developer (iOS simulator)
+        working-directory: apps/apple
+        run: |
+          start=$(date +%s)
+          timing_file="$(mktemp)"
+          write_summary() {
+            end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            {
+              echo "### build-developer (ios simulator visual)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing (Developer, iOS simulator, visual) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing (Developer, iOS simulator, visual)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          set +e
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterVisualTests \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       - name: assert the app icon reached the iOS bundle
         working-directory: apps/apple
         run: |
@@ -762,6 +803,110 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Visual baselines for the iPhone 17 simulator in light and dark.
+  # Budget decision: separate from e2e-full. e2e-full measured 47m38s against
+  # its 60m timeout, and two simulator visual launches with 19 captures each
+  # do not leave safe headroom there. This job owns a 20-minute timeout so a
+  # visual timeout is never mistaken for a flaky E2E suite.
+  visual-ios:
+    name: visual (ios simulator)
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    needs: build-developer-ios
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-ios-simulator-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/e2e/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/e2e/Build
+          ditto -x -k "build/developer-download/developer-ios-simulator-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+      - name: assert the Developer products landed
+        working-directory: apps/apple
+        run: |
+          test -d "build/e2e/Build/Products/Developer-iphonesimulator/ReadLater.app"
+          ls build/e2e/Build/Products/*.xctestrun
+      - name: preboot iPhone 17 simulator
+        timeout-minutes: 5
+        working-directory: apps/apple
+        run: |
+          # Boot once so test-without-building does not spend a cold boot
+          # while the test timeout is running. A boot failure is non-fatal:
+          # test-without-building waits for the destination itself.
+          xcrun simctl boot "iPhone 17" || true
+          xcrun simctl bootstatus "iPhone 17" -b || true
+      - name: run visual suite (iPhone 17 light and dark)
+        working-directory: apps/apple
+        env:
+          # Explicit verify default. Record mode is opt-in on a workstation.
+          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
+          # runner, which strips the prefix.
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
+        run: |
+          rm -rf artifacts/visual-ios.xcresult
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/e2e \
+            -resultBundlePath artifacts/visual-ios.xcresult \
+            -only-testing:ReadLaterVisualTests \
+            CODE_SIGNING_ALLOWED=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: guard visual test count
+        working-directory: apps/apple
+        run: |
+          SUMMARY=$(mktemp)
+          xcrun xcresulttool get test-results summary \
+            --path artifacts/visual-ios.xcresult --format json > "$SUMMARY"
+          TOTAL=$(jq -r '.totalTestCount // 0' "$SUMMARY")
+          FAILED=$(jq -r '.failedTests // 0' "$SUMMARY")
+          SKIPPED=$(jq -r '.skippedTests // 0' "$SUMMARY")
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::error::$FAILED visual tests failed"
+            exit 1
+          fi
+          if [ "$TOTAL" -ne 4 ]; then
+            echo "::error::visual suite ran $TOTAL tests; expected 4"
+            exit 1
+          fi
+          if [ "$SKIPPED" -gt 0 ]; then
+            echo "::error::$SKIPPED visual tests skipped"
+            exit 1
+          fi
+      - name: export visual failure attachments
+        if: failure()
+        working-directory: apps/apple
+        run: |
+          BUNDLE="artifacts/visual-ios.xcresult"
+          [ -d "$BUNDLE" ] || exit 0
+          mkdir -p screenshots
+          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
+      - name: upload visual failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-ios
+          path: |
+            apps/apple/artifacts/visual-ios.xcresult
+            apps/apple/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Full runs every journey. Nightly, on demand, and on a release tag.
   # Artefacts upload on every run so a green night is readable.
   # macOS is absent: its UI runner needs Automation permission that a hosted
@@ -777,7 +922,8 @@ jobs:
     runs-on: xcode-27
     # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
     # The nightly now owns iOS Debug coverage, so a cancelled run hides a
-    # compile break; keep an hour of headroom.
+    # compile break; keep an hour of headroom. iPhone visual baselines run
+    # in visual-ios with their own 20-minute timeout, not in this budget.
     timeout-minutes: 60
     strategy:
       fail-fast: false

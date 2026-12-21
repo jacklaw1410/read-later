@@ -275,8 +275,11 @@ Running `Contents/MacOS/ReadLater` directly writes no captures.
 `ReadLater-Visual`). It launches the real app once per mode with
 `--debug.snapshot`, `--debug.storeDir`, `--debug.preset=e2e` and the mode's
 `--debug.appearance`, then compares every registry capture with the committed
-PNG under `apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The macOS
-modes are `macos-430x760-light` and `macos-430x760-dark`.
+PNG under `apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The modes
+are `macos-430x760-light` and `macos-430x760-dark` (run on pull requests and
+dispatch), and `iphone17-light` and `iphone17-dark` (run on the pinned iPhone 17
+simulator nightly and on dispatch in the `visual-ios` job). The UI-test bundle
+compiles for macOS and iOS, and each platform runs only its own modes.
 
 ```bash
 cd apps/apple
