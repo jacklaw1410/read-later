@@ -504,6 +504,12 @@ final class ReaderSession {
     /// contain it.
     var washWordIndex: Int { washState.wordIndex ?? 0 }
 
+    /// Snapshot harness: keep the voice from driving the wash so each case
+    /// can step the wash itself and capture a deterministic frame.
+    func detachVoiceWashCallbacks() {
+        speech.onWord = nil
+    }
+
     func simulateWash(toWord index: Int) {
         guard let slot = spoken.word(at: index) else { return }
         washState.move(to: slot.index)

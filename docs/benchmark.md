@@ -66,21 +66,34 @@ not use the Debug launch exit hook. The baseline record states
 - Scheme: `ReadLater-InteractionPerformance`, test action pinned to Developer.
 - Test: `InteractionPerformanceTests/testPlayPerformance` and its eight siblings,
   one test method per interaction kind (XCTest records one metric set per
-  method, so each kind launches once in `setUp`).
+  method, so each kind launches once in `setUp`), plus
+  `ReaderOpenPerformanceTests/testReaderOpenPerformance` for initial Reader
+  rendering.
 - Fixture: the reader presentation fixture
   (`--debug.article=reader-presentation-fixture`), seeded into an isolated
   store. Its linked block carries one deterministic hit word (`susurrus`)
-  and one miss word (`zxqv`), so lookup taps are offline and repeatable.
+  and one miss word (`zxqv`), so lookup taps are offline and repeatable. The
+  open test uses the long-article fixture
+  (`--debug.article=long-article-fixture`) in its own isolated store and
+  opens it through the real library-to-Reader path.
 - Driver: XCUITest taps the real reader controls (play/pause, speed
   steppers, the progress rail, words in the wash, the card scrim). The app
   emits `os_signpost` intervals on `app.readlater` / `interaction` for
   `play`, `pause`, `scrub`, `speed`, `lookup.hit`, `lookup.miss`,
-  `lookup.present`, `lookup.resume` and `card.close`, each wrapping only
-  product work from handler entry to the observed state change. Each kind gets one
-  `measure(metrics:)` block with manual start/stop, and calibration plus
-  warm-ups run before `manualStart`, outside every sample set.
+  `lookup.present`, `lookup.resume`, `card.close` and `reader.open`, each
+  wrapping only product work from handler entry to the observed state
+  change. Each kind gets one `measure(metrics:)` block with manual
+  start/stop, and calibration plus warm-ups run before `manualStart`,
+  outside every sample set.
 - Metric: `lookup.present` (lookup start through card paint) is the gated
-  row. The other eight kinds are exported and reported until stable.
+  row. `reader.open` (Reader open through the first painted frame) starts
+  after document construction and ends when the first frame is recorded, so
+  launch, seeding, fetch, extraction, spoken-plan construction and document
+  construction are excluded. The other interaction kinds, including
+  `reader.open`, are exported and reported until stable.
+  The scrub test also exports the reference-only `scrub.hitch` row
+  (measured by a custom `XCTMetric` from the app's `frame.scrub_window`
+  telemetry) through the same manifest and record pipeline.
   `lookup.hit` and `lookup.miss` are handling-only intervals (telemetry
   plus card-state assignment around the resolution): the interval name
   is the outcome, which is known only when the provider returns, so no
@@ -91,6 +104,47 @@ not use the Debug launch exit hook. The baseline record states
   configuration. Stage and launch stay on Production Release. Tap/scrub
   frame counters are published from this run as diagnostics; see
   "Frame counters and `XCTHitchMetric`" below.
+
+Measuring note (#184, Tier 1): the scrub test measures current main
+only — there is no A/B mode. `testScrubPerformance` exports a second,
+reference-only row, `scrub.hitch / presentation`
+(`app.readlater.scrub.hitch`), through the same manifest, `Record`, R2
+history, `benchmark baseline` and `benchmark report` path as the gated
+signpost rows. A custom `XCTMetric` returns one sample per measured
+scrub iteration: the worst adjacent-frame gap in seconds across that
+iteration's four drag-release `frame.scrub_window` events, read from the
+app's telemetry between the metric's start and stop timestamps after
+waiting for all four windows to flush. Warm-up iterations and setup
+reset clicks fall outside that bracket. The existing `scrub` signpost
+row remains the commit-handler interval; `scrub.hitch` is the
+frame-window measure.
+
+Now vs later: `scrub.hitch` stays `"gated": false` in
+`benchmarks/native/interaction-rows.json` for this PR. Reference rows
+are recorded and reported but never affect the gate verdict. Main
+records accumulate its samples in R2 history. A later follow-up flips
+that manifest row to `"gated": true` after 20 main records carrying the
+row have landed: the newest N=20 baseline window must then consist
+entirely of records carrying the row, because a gated row must be
+present in every window record and classification needs at least 10.
+Once promoted, `benchmark baseline` and `benchmark report` include it
+in the interaction gate's median/MAD window and seconds floor with no
+new tool or artifact channel. Frame counters remain diagnostics.
+
+`reader.open / long-article` follows the same bootstrap rule: it stays
+`"gated": false` in `benchmarks/native/interaction-rows.json` for this PR so
+the interaction gate can open with the new row while main records begin
+accruing its samples. A later follow-up flips the row to `"gated": true`
+once 20 main records carrying it have landed, then it joins the same
+median/MAD gate with no custom threshold.
+Absolute tiers are an interpretation guide only, never gate thresholds:
+isolated drops are invisible to a reader, a gap over 33 ms reads as
+uneven, and over 100 ms is a hitch. The per-view body-count baseline
+recorded on #23 was a one-off exploration measurement: temporary
+instrumentation was applied on measurement branches only and removed
+after the runs; those numbers remain the recorded baseline on #23, but
+no body-count machinery ships or gates in CI, and ongoing CI observes
+frame windows and signposts only.
 
 Lookup ground truth is telemetry, not the card element: the harness
 polls `lookup.start` (word) paired with the following `lookup.hit` or
@@ -150,13 +204,26 @@ consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
 `xcode-27` runner and move run to run there too; no limit is considered
 on that evidence.
 
-`XCTHitchMetric` was explored once, off-CI, on 2026-12-10: two dispatch
-runs used a temporary in-app freeze hook to
-measure it around a deliberate 250 ms main-thread block as wired, and
-it emitted its series but stayed at `[0,0]` in both hitch and no-hitch
-variants. The hook was removed after the experiment and is not part of
-CI; no gate was built on the metric and none is implied. The frame
-counters above remain diagnostics surfacing from real runs.
+`XCTHitchMetric` was calibrated twice and is not adopted. The first
+trial (2026-12-10) used a temporary freeze hook around launch and stayed
+at `[0,0]`; it was later judged inconclusive because `measure` wrapped
+launch and the block could land between draws. The second calibration
+followed Apple's usage on the pinned runner: the app launched and the
+reader settled outside `measure`, a continuous SwiftUI animation ran
+under a temporary launch flag, and a 250 ms main-thread freeze was
+triggered by a file the test created inside `measure`, with a no-freeze
+control in the same suite. Telemetry proved each trigger consumed and
+the freeze held, and the custom frame window recorded the same freeze
+as a ~260 ms adjacent-frame gap with pre-freeze and post-freeze frames
+present. `XCTHitchMetric` exported
+`com.apple.dt.XCTMetric_Hitch-reader.number`,
+`...total.duration` and `...time.ratio` as `[0,0]` for the freeze
+variant, the no-freeze variant and six real scrub iterations. The
+metric therefore reports zero on this runner even for a frame gap the
+display-link recorder sees; frame windows and signposts remain the
+measured signals. The temporary hook and tests were removed after the
+calibration and are not part of CI; no gate was built on the metric and
+none is implied.
 
 The pinned runner for this resolution. The R2 stage `latest.json` record
 written 2026-12-10 carries this `runner` block verbatim:
@@ -299,9 +366,9 @@ update it.
 
 ## Pull request
 
-`benchmark` runs the stage, launch and interaction suites, all report-only
-in branch protection. Interaction runs on Developer; stage and launch stay
-on Production Release.
+`benchmark` runs the stage, launch and interaction suites. Interaction runs
+on Developer; stage and launch stay on Production Release. Enforcement
+status and the rollback opt-out are under [Enforcement](#enforcement-129).
 
 1. Pull `<suite>/history.json` and up to the newest 40 run-keyed records
    from R2. When the history is absent, fall back to the record named by
@@ -317,17 +384,123 @@ on Production Release.
 6. Report the table, the window count and regime, the classification, and
    the retry result.
 
-The native benchmark gate reports on pull requests and does not block them. A
-`regression`, `variance` (after its retry), or `inconclusive` classification
-is a warning annotation and a successful job; the report is the signal. The
-job still fails on: no measurement, a missing or malformed classification,
-an unexpected classification kind, a structural classification finding (any
-finding kind other than `median-regression`, `within-run-variance`,
-`single-fixture-driver`, `window-too-small`, or `no-baseline`), or a failed
-measured suite. The check is not required in branch protection.
+The native benchmark gate is enforced by default (#129): a `regression` or
+`variance` (after its retry) classification fails the gate job unless a
+recorded acceptance covers the head SHA or the rollback opt-out is set; an
+`inconclusive` classification is a warning annotation and a successful job.
+The job also fails on: no measurement, a missing or malformed
+classification, an unexpected classification kind, a structural
+classification finding (any finding kind other than `median-regression`,
+`within-run-variance`, `single-fixture-driver`, `window-too-small`, or
+`no-baseline`), or a failed measured suite. Adding the checks as required
+in branch protection is the post-merge owner flip; do it only after the
+current-regime clean-run prerequisites under
+[Enforcement](#enforcement-129) hold.
 A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
+
+## Enforcement (#129)
+
+The gate is enforced by default: a `regression` verdict or a `variance`
+after its retry fails the gate job. Report-only mode is removed as a
+default and survives only as the rollback opt-out below. The old telemetry
+judge (`benchmark-telemetry.yml`) stays off; nothing here re-enables it.
+
+### The switch
+
+The `gate` job's `ENFORCE_GATE` env renders `true` — enforced — unless a
+rollback opt-out is set:
+
+- the `report_only` input on a `workflow_dispatch` run (one run only), or
+- the repository variable `BENCHMARK_GATE_REPORT_ONLY` set to `true`
+  (Settings \u2192 Secrets and variables \u2192 Actions \u2192 Variables), the
+  persistent rollback that also reaches pull-request runs, which have no
+  dispatch inputs.
+
+Either opt-out renders `false`: comparison verdicts become warnings and
+the job stays green. Hard failures are the same in both modes \u2014 no
+measurement, a missing or malformed classification, an unexpected
+classification kind, a structural finding, or a failed measured suite.
+An `inconclusive` verdict warns in both modes: a window under 10
+regime-matching runs carries no statistical basis to block on.
+
+### Flipping branch protection (owner/admin, after merge)
+
+The code default is enforced on merge. Making the gate block merges also
+needs the branch-protection flip, which is an owner/admin action and is
+not done by the code change or claimed by it. Do not flip it until:
+
+1. The current runner-image regime has enough matching main records to
+   classify (at least 10; 20 preferred) instead of `inconclusive`. A runner
+   image change starts a new regime and excludes older records; re-seed or
+   accumulate the current regime first.
+2. Two consecutive `main` gate runs under that regime have a final `pass`
+   classification, after any variance retry, for every suite. Record their
+   run IDs and classifications on #129.
+
+After those hold, add these exact required status checks (job names from
+`apple.yml`) in branch protection (or a ruleset) for `main`:
+
+- `gate (stage)`
+- `gate (launch)`
+- `gate (interaction)`
+
+Then decide path-filter handling: the gate jobs run only when the
+workflow triggers (path-filtered), so a required check a given pull
+request never triggers can wait indefinitely.
+
+### How to roll back
+
+Set `BENCHMARK_GATE_REPORT_ONLY` to `true` (or delete it to re-enforce).
+The next gate run is report-only; jobs already in progress are
+unaffected. No revert or merge is needed. For a single dispatch run, set
+the `report_only` input instead; the variable still wins for other runs.
+
+Rollback and enforcement proofs: on the throwaway deliberate-regression
+branch (`0.15 s` sleep in the stage harness extract path, never landed),
+the same head SHA run by default fails `gate (stage)` red, and run with
+the dispatch input `report_only=true` passes `gate (stage)` green with
+the regression as a warning. Run links are recorded in the #129 pull
+request; the synthetic branch is deleted after use. The persistent
+`BENCHMARK_GATE_REPORT_ONLY` variable path must also be exercised once
+after merge before the required-check flip: set it, dispatch, confirm
+`ENFORCE_GATE: false`, then delete it. #187 tracks that check.
+
+### Two clean main runs
+
+Seeding completed under #155 (compressed into one period; see the
+seeding record committed with the bootstrap docs), and two consecutive
+`main` gate dispatches then classified final `pass` for every suite.
+Those runs predate the later runner-image rotation recorded in R2. A
+runner image change starts a new regime, so they are procedure evidence,
+not current-regime proof. Before the required-check flip, confirm the
+current regime's window is populated and repeat two consecutive `main`
+gate runs with final `pass` (after any variance retry) for all three
+suites.
+
+### Acceptance under enforcement (#128, native path #187)
+
+A recorded acceptance unblocks exactly one head SHA; a new commit is
+judged on its own numbers. Comment `/benchmark accept <reason>` on the
+pull request (OWNER/MEMBER/COLLABORATOR only). Two recording paths feed
+the gate, which checks both before failing a regressed SHA, fail-closed
+on a missing or head-mismatched record:
+
+- Legacy (#128): `benchmark-accept.yml` re-judges the newest telemetry
+  run for the head and writes `benchmarks/v1/records/accepted/<sha>.json`.
+- Native (#187, this change): when the telemetry judge has no regression
+  to accept, the same workflow reads the newest `apple.yml` run's
+  per-suite final classifications and writes
+  `$PREFIX/<suite>/records/accepted/<sha>.json` for each regressed suite
+  (including `accepted_at`), then reruns the apple workflow.
+
+Note: `issue_comment` workflows run from `main`, so the native recording
+fallback exists only once merged. The gate-side missing or mismatched
+record → blocked direction is proven live pre-merge; the record-present →
+unblocked direction is stub-tested here and completes in the post-merge
+#187 live loop. A failed accepted-record write fails the acceptance
+without posting an Accepted comment.
 
 ## Main
 
@@ -456,7 +629,7 @@ not a silent skip. The printed report states the window count, regime, both
 scales, multiplier, floor, threshold, and delta.
 
 This classification is the workflow gate verdict on pull requests and
-dispatches (report-only; see Pull request above). The fixed
+dispatches (enforced by default; see Pull request above). The fixed
 25% `classify` path above is legacy tooling, no longer wired into the
 workflow. The downloads are the caller's job: the workflow downloads the
 newest 40 history-keyed records (with the `latest.json` fallback) and
@@ -471,16 +644,17 @@ Stage:
 1. Add a deliberate delay to a gated arm, for example
    `Thread.sleep(forTimeInterval: 0.15)` in `SwiftSoupExtractor.extract`.
 2. Open a pull request with the delay. Once a seeded window exists, the
-   `gate (stage)` report records a `regression` verdict and no retry; the
-   job stays green. Before seeding completes, the same run records
-   `inconclusive` with window count 0.
+   `gate (stage)` report records a `regression` verdict and no retry, and
+   the enforced job fails. Before seeding completes, the same run records
+   `inconclusive` with window count 0 and stays green (see
+   [Enforcement](#enforcement-129)).
 
 Launch:
 
 1. Add a deliberate delay before the first frame, for example
    `Thread.sleep(forTimeInterval: 0.25)` in the app launch path.
 2. Open a pull request. The `gate (launch)` report records the failed
-   comparison; the job stays green.
+   comparison and the enforced job fails.
 
 ## Tool
 

@@ -72,8 +72,9 @@ public struct IconButton: View, Equatable {
         self.action = action
     }
 
-    /// Data-only: the action closure is recreated on every parent evaluation
-    /// but captures a stable target, so it never distinguishes one.
+    /// Data-only: the action closure is ignored in equality, so a parent that
+    /// re-evaluates for another reason does not re-run this control. Call sites
+    /// apply `.equatable()`.
     nonisolated public static func == (lhs: IconButton, rhs: IconButton) -> Bool {
         lhs.systemName == rhs.systemName
             && lhs.label == rhs.label
@@ -83,6 +84,7 @@ public struct IconButton: View, Equatable {
     public var body: some View {
         Button(action: action) {
             IconGlyph(systemName: systemName, variant: variant)
+                .equatable()
         }
         .buttonStyle(IconButtonStyle(variant: variant))
         .accessibilityLabel(label)

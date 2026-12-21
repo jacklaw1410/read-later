@@ -112,6 +112,7 @@ public struct LibraryView: View {
                 .accessibilityIdentifier(AccessibilityID.libraryRemove)
             } label: {
                 IconGlyph(systemName: "ellipsis")
+                    .equatable()
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)

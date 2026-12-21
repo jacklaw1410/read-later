@@ -203,7 +203,9 @@ A journey can override one field of the preset:
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 | `--debug.snapshot` | a directory for the snapshot harness (§7) |
 
-`--debug.snapshot` starts the harness; the rows above override a preset field.
+`--debug.snapshot` starts the harness, which pins its snapshot appearance from
+`--debug.appearance=light|dark` (light when unset), the `en` locale and disabled
+animations; the other rows override a preset field for regular Debug launches.
 
 The interaction harness (`InteractionPerformanceTests`) also passes
 `--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
@@ -236,7 +238,8 @@ playing, playing-scrolled, hold, footnote, middle blocks, notes, miss-offer,
 miss-resolved and hit.
 
 A SwiftUI sheet is its own window on macOS, so the library and settings
-captures grab the attached sheet, not the parent behind it. The model owns the
+captures grab the attached sheet, not the parent behind it. On iOS the sheet is
+presented in the same window, so those captures include it. The model owns the
 two presentation flags, so the harness raises the same sheets the buttons
 raise.
 
@@ -248,13 +251,52 @@ cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
   -derivedDataPath build -configuration Developer build
-open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
+open -n ./build/Build/Products/Developer/ReadLater.app --args \
+  --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
+The harness uses the launch appearance (`--debug.appearance=light|dark`, light
+when unset), pins `en` locale and disabled animations inside the app, and ignores
+host settings; it also pins the platform appearance to match. It writes
+`snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
+capture or readiness check fails.
+
 PNGs land in the directory you name (`/tmp/rlsnap` above).
-The harness pins the window to 430 × 760, so two runs of the same build write
-the same pixels. Open the app bundle with `open -n`, as in the command above.
+On macOS the harness pins the window to 430 × 760, so two runs of the same build
+write the same pixels. On the iPhone simulator it captures the real window at
+the simulator's native screen bounds and scale and records the actual pixel size
+in the marker. `SnapshotiOSCaptureTests` proves that path in the `e2e-full` iOS
+job. Open the app bundle with `open -n`, as in the command above.
 Running `Contents/MacOS/ReadLater` directly writes no captures.
+
+### Visual baselines
+
+`apps/apple/VisualTests` is the `ReadLaterVisualTests` UI-test bundle (scheme
+`ReadLater-Visual`). It launches the real app once per mode with
+`--debug.snapshot`, `--debug.storeDir`, `--debug.preset=e2e` and the mode's
+`--debug.appearance`, then compares every registry capture with the committed
+PNG under `apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The modes
+are `macos-430x760-light` and `macos-430x760-dark` (run on pull requests and
+dispatch), and `iphone17-light` and `iphone17-dark` (run on the pinned iPhone 17
+simulator nightly and on dispatch in the `visual-ios` job). The UI-test bundle
+compiles for macOS and iOS, and each platform runs only its own modes.
+
+```bash
+cd apps/apple
+xcodegen generate
+xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+  -configuration Developer -destination 'platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+Verify is the default and never writes a reference. To update baselines, opt in
+with `TEST_RUNNER_READ_LATER_VISUAL_RECORD=1`; add
+`TEST_RUNNER_READ_LATER_VISUAL_CASE=<case>` and/or
+`TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed
+comparisons attach the actual capture and a diff image to the result bundle.
+The pull-request `visual (macos)` job runs both modes, exports those attachments
+to `screenshots`, uploads them with the result bundle, and reports the runner OS
+version and Xcode build in the job summary.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances

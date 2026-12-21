@@ -91,12 +91,43 @@ public struct BlockView: View {
             } else {
                 quoteBody
             }
-        case .prose, .list, .aside, .cjk:
+        case .list:
+            if block.isSkippedByAudio {
+                SkipShell(label: block.kind.skipChipLabel) { listBody { skippedProseBody } }
+            } else {
+                listBody { proseBody }
+            }
+        case .prose, .aside, .cjk:
             if block.isSkippedByAudio {
                 SkipShell(label: block.kind.skipChipLabel) { skippedProseBody }
             } else {
                 proseBody
             }
+        }
+    }
+
+    /// Hanging indent for list items. The marker lives in a gutter outside
+    /// the spoken block text, so slot offsets and the spoken-slice invariant
+    /// stay untouched. Voice already speaks the ordinal and stays silent for
+    /// the bullet, so the marker is hidden from accessibility.
+    private func listBody<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: Theme.inlineGap) {
+            if let marker = listMarker(for: block) {
+                Text(marker)
+                    .font(Theme.body())
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.inkSecondary)
+                    // Bottom-align the marker in one body line box: the text
+                    // view puts the first prose baseline at the bottom of the
+                    // fixed line height, so centering lifts the marker.
+                    .frame(
+                        minWidth: ReaderMetrics.listMarkerGutter,
+                        minHeight: ReaderMetrics.bodyLineHeight,
+                        alignment: .bottomTrailing
+                    )
+                    .accessibilityHidden(true)
+            }
+            content()
         }
     }
 

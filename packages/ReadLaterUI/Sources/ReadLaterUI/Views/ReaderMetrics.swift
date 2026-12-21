@@ -17,6 +17,8 @@ public enum ReaderMetrics {
     public static let footnoteHitTarget: CGFloat = Theme.minTarget
     public static let quoteInset: CGFloat = 14
     public static let quoteBorder: CGFloat = 3
+    /// Marker column for list items, wide enough for two-digit ordinals.
+    public static let listMarkerGutter: CGFloat = 24
     public static let paragraphGap: CGFloat = 14
     /// Auto-scroll stops following once the reader's gesture has moved the
     /// page this far from where the gesture began.

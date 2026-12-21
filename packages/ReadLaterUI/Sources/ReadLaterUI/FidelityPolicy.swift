@@ -169,6 +169,18 @@ public func captionSlots(_ slots: [WordSlot], caption: String, blockText: String
     }
 }
 
+/// Marker drawn in the gutter beside one list item, or nil for every other
+/// kind. Ordered items reuse the voice's ordinal predicate so the drawn
+/// number and the spoken number never disagree; unordered items draw a
+/// bullet. Voice stays silent for the bullet, so the marker is visual only.
+public func listMarker(for block: Block) -> String? {
+    guard block.kind == .list else { return nil }
+    if let prefix = SpokenPlanBuilder.ordinalPrefix(for: block) {
+        return prefix.trimmingCharacters(in: .whitespaces)
+    }
+    return "•"
+}
+
 public func tableDisplay(caption: String?, rows: [[String]]) -> TableDisplay {
     guard let raw = caption?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
         return TableDisplay(caption: nil, rows: rows)
