@@ -15,6 +15,7 @@ struct ReaderMountState: Equatable, Sendable {
     private(set) var mountedIDs: Set<ReaderSlotID> = []
     private(set) var pendingIDs: [ReaderSlotID] = []
     private(set) var visibleIDs: Set<ReaderSlotID> = []
+    private(set) var anchorID: ReaderSlotID?
 
     var hasPending: Bool { !pendingIDs.isEmpty }
 
@@ -26,12 +27,14 @@ struct ReaderMountState: Equatable, Sendable {
     mutating func reconcile(
         layout: ReaderLayout,
         following: Bool,
-        direction: ReaderScrollDirection
+        direction: ReaderScrollDirection,
+        anchor: ReaderSlotID? = nil
     ) -> Bool {
         let ordered = Self.orderedIDs(
             layout: layout,
             following: following,
-            direction: direction
+            direction: direction,
+            anchor: anchor
         )
         let target = Set(ordered)
         let retained = mountedIDs.intersection(target)
@@ -42,7 +45,8 @@ struct ReaderMountState: Equatable, Sendable {
         let next = ReaderMountState(
             mountedIDs: retained,
             pendingIDs: pending,
-            visibleIDs: Set(layout.visibleIDs)
+            visibleIDs: Set(layout.visibleIDs),
+            anchorID: anchor
         )
         guard next != self else { return false }
         let planChanged = next.mountedIDs != mountedIDs
@@ -53,10 +57,20 @@ struct ReaderMountState: Equatable, Sendable {
 
     /// Mounts the next bounded group. All visible slots in the pending queue
     /// are included in the same group so viewport navigation never waits for a
-    /// later turn; the rest of the group and later groups stay bounded.
+    /// later turn; the rest of the group and later groups stay bounded. A
+    /// Scrub commit with an anchor slot caps every group so the anchor mounts
+    /// first and the visible neighbours fill on later turns.
     @discardableResult
     mutating func mountNextChunk(limit: Int = ReaderMountState.chunkLimit) -> Bool {
         guard limit > 0, !pendingIDs.isEmpty else { return false }
+        if anchorID != nil {
+            let count = min(limit, pendingIDs.count)
+            let group = pendingIDs.prefix(count)
+            pendingIDs.removeFirst(count)
+            mountedIDs.formUnion(group)
+            if pendingIDs.isEmpty { anchorID = nil }
+            return !group.isEmpty
+        }
         var mountedCount = 0
         var added = false
         while !pendingIDs.isEmpty {
@@ -74,7 +88,8 @@ struct ReaderMountState: Equatable, Sendable {
     private static func orderedIDs(
         layout: ReaderLayout,
         following: Bool,
-        direction: ReaderScrollDirection
+        direction: ReaderScrollDirection,
+        anchor: ReaderSlotID?
     ) -> [ReaderSlotID] {
         let slots = layout.slots
         let visible = layout.visibleRange
@@ -89,6 +104,9 @@ struct ReaderMountState: Equatable, Sendable {
         }
 
         let visibleIDs = layout.visibleIDs
+        if let anchor {
+            append([anchor])
+        }
         append(visibleIDs)
 
         guard let prepared else {
@@ -166,5 +184,67 @@ struct ReaderViewportCoalescer: Equatable, Sendable {
         pending = nil
         lastSize = ReaderViewportSize(width: change.width, height: change.height)
         return change
+    }
+}
+
+/// One Scrub destination delivered on a display-frame turn. Generation tokens
+/// let the Reader drop work scheduled for a target the drag already replaced.
+struct ReaderScrubFrame: Equatable, Sendable {
+    var target: ReaderSlotID
+    var generation: UInt64
+}
+
+/// Stages Scrub preview targets so a drag delivers at most one destination per
+/// display frame and only the newest target survives stale scheduled work.
+struct ReaderScrubCoalescer: Equatable, Sendable {
+    private(set) var isActive = false
+    private(set) var generation: UInt64 = 0
+    private(set) var latestTarget: ReaderSlotID?
+    private(set) var deliveredTarget: ReaderSlotID?
+    private(set) var scheduled = false
+
+    mutating func begin() {
+        generation &+= 1
+        isActive = true
+        latestTarget = nil
+        deliveredTarget = nil
+        scheduled = false
+    }
+
+    /// Returns true when the caller should schedule one frame turn. Further
+    /// targets before that turn replace the pending target instead of queueing
+    /// more work.
+    @discardableResult
+    mutating func submit(_ target: ReaderSlotID) -> Bool {
+        guard isActive else { return false }
+        generation &+= 1
+        latestTarget = target
+        guard !scheduled else { return false }
+        scheduled = true
+        return true
+    }
+
+    mutating func takeFrame() -> ReaderScrubFrame? {
+        guard isActive, scheduled, let target = latestTarget else { return nil }
+        latestTarget = nil
+        scheduled = false
+        deliveredTarget = target
+        return ReaderScrubFrame(target: target, generation: generation)
+    }
+
+    func isCurrent(_ frame: ReaderScrubFrame) -> Bool {
+        isActive && frame.generation == generation
+    }
+
+    /// Returns the newest target for the release commit and cancels any
+    /// scheduled preview turn or stale generation work.
+    mutating func end() -> ReaderSlotID? {
+        let target = latestTarget ?? deliveredTarget
+        generation &+= 1
+        isActive = false
+        latestTarget = nil
+        deliveredTarget = nil
+        scheduled = false
+        return target
     }
 }

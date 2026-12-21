@@ -485,6 +485,56 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(layout.mountedIDs.count, stickyCount)
     }
 
+    func testScrubDestinationStaysFixedAcrossHeightCorrectionAndRevisitIsCached() {
+        let scrubMetrics = metrics(
+            bodyLineHeight: 300,
+            preparedOverscanFraction: 0,
+            hysteresisFraction: 0,
+            minimumOverscan: 0,
+            minimumHysteresis: 0
+        )
+        let all = items(blockCount: 40) { _ in "one line" }
+        var layout = ReaderLayout(
+            items: all,
+            metrics: scrubMetrics,
+            viewportWidth: 800,
+            viewportHeight: 400,
+            anchor: .block(2)
+        )
+        layout.beginScrubbing()
+        _ = layout.previewScrub(to: .block(5))
+        _ = layout.commitScrub()
+        let target = ReaderSlotID.block(5)
+        let targetSlot = layout.slot(for: target)!
+        let above = layout.slots.last { $0.maxY <= targetSlot.minY + 0.01 }!
+        let screenBefore = targetSlot.minY - layout.offset
+
+        let newHeight = above.height + 180
+        let change = layout.recordMeasuredHeights([
+            above.id: ReaderSlotMeasurement(height: newHeight, width: layout.columnWidth),
+        ])
+        XCTAssertTrue(change.changed)
+        XCTAssertGreaterThan(change.offsetCorrection, 0)
+        let movedSlot = layout.slot(for: target)!
+        XCTAssertEqual(movedSlot.minY - layout.offset, screenBefore, accuracy: 0.5)
+
+        // Repeating the same measurement at the same width is free of work
+        // and cannot move the destination.
+        let repeatChange = layout.recordMeasuredHeights([
+            above.id: ReaderSlotMeasurement(height: newHeight, width: layout.columnWidth),
+        ])
+        XCTAssertFalse(repeatChange.changed)
+        XCTAssertEqual(repeatChange.offsetCorrection, 0)
+        XCTAssertEqual(layout.slot(for: target)!.minY - layout.offset, screenBefore, accuracy: 0.5)
+
+        // Post-Scrub neighbour measurement still keeps the committed slot fixed.
+        layout.endScrubbing()
+        _ = layout.recordMeasuredHeights([
+            above.id: ReaderSlotMeasurement(height: newHeight + 80, width: layout.columnWidth),
+        ])
+        XCTAssertEqual(layout.slot(for: target)!.minY - layout.offset, screenBefore, accuracy: 0.5)
+    }
+
     func testScrubFarJumpDropsOldStickyRange() {
         let scrubMetrics = metrics(
             bodyLineHeight: 300,

@@ -298,6 +298,76 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertEqual(layout.slot(for: .header)?.isMeasured, true)
     }
 
+    func testScrubCommitPrioritisesAnchorAndFillsVisibleNeighboursWithinBudget() {
+        var layout = layout(blockCount: 40, blockText: { _ in "one line" })
+        layout.beginScrubbing()
+        _ = layout.previewScrub(to: .block(25))
+        _ = layout.commitScrub()
+        let visibleIDs = Set(layout.visibleIDs)
+        XCTAssertGreaterThan(visibleIDs.count, ReaderMountState.chunkLimit)
+
+        var mounts = ReaderMountState()
+        XCTAssertTrue(mounts.reconcile(
+            layout: layout,
+            following: false,
+            direction: .forward,
+            anchor: .block(25)
+        ))
+        XCTAssertTrue(mounts.mountNextChunk())
+        XCTAssertTrue(mounts.mountedIDs.contains(.block(25)))
+        XCTAssertEqual(mounts.mountedIDs.count, ReaderMountState.chunkLimit)
+        XCTAssertTrue(mounts.hasPending)
+        XCTAssertTrue(mounts.pendingIDs.contains { visibleIDs.contains($0) })
+
+        var turns = 1
+        while mounts.hasPending {
+            XCTAssertTrue(mounts.mountNextChunk())
+            XCTAssertLessThanOrEqual(mounts.mountedIDs.count, ReaderMountState.chunkLimit * (turns + 1))
+            turns += 1
+        }
+        XCTAssertGreaterThan(turns, 1)
+        XCTAssertTrue(visibleIDs.isSubset(of: mounts.mountedIDs))
+    }
+
+    // MARK: - Scrub coalescing
+
+    func testScrubCoalescerDeliversOnlyNewestTargetPerFrame() {
+        var coalescer = ReaderScrubCoalescer()
+        XCTAssertFalse(coalescer.submit(.block(1)))
+        coalescer.begin()
+        XCTAssertTrue(coalescer.submit(.block(1)))
+        XCTAssertFalse(coalescer.submit(.block(2)))
+        XCTAssertFalse(coalescer.submit(.block(3)))
+
+        let first = coalescer.takeFrame()
+        XCTAssertEqual(first?.target, .block(3))
+        XCTAssertTrue(first.map { coalescer.isCurrent($0) } ?? false)
+        XCTAssertNil(coalescer.takeFrame())
+    }
+
+    func testScrubCoalescerCancelsStaleGenerationAndEndReturnsNewestTarget() {
+        var coalescer = ReaderScrubCoalescer()
+        coalescer.begin()
+        XCTAssertTrue(coalescer.submit(.block(1)))
+        let first = coalescer.takeFrame()!
+        XCTAssertEqual(first.target, .block(1))
+        XCTAssertTrue(coalescer.isCurrent(first))
+
+        XCTAssertTrue(coalescer.submit(.block(4)))
+        XCTAssertFalse(coalescer.isCurrent(first))
+        let next = coalescer.takeFrame()!
+        XCTAssertEqual(next.target, .block(4))
+        XCTAssertTrue(coalescer.isCurrent(next))
+
+        XCTAssertTrue(coalescer.submit(.block(5)))
+        let latest = coalescer.end()
+        XCTAssertEqual(latest, .block(5))
+        XCTAssertFalse(coalescer.isActive)
+        XCTAssertNil(coalescer.takeFrame())
+        XCTAssertFalse(coalescer.isCurrent(first))
+        XCTAssertFalse(coalescer.isCurrent(next))
+    }
+
     // MARK: - Viewport coalescing
 
     func testWidthAndLiveResizeReportsCoalesceToLatestSize() {
