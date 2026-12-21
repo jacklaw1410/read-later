@@ -187,6 +187,7 @@ class StagePerformanceHarness: XCTestCase {
         var failures: [String] = []
 
         let extractState = signposter.beginInterval("extract", id: signposter.makeSignpostID())
+        Thread.sleep(forTimeInterval: 0.15) // Throwaway regression for gate rollback proof (#129/#187).
         let extracted = try? SwiftSoupExtractor().extract(
             html: fixture.html,
             source: fixture.page.url.absoluteString,
