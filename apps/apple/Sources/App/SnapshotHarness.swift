@@ -1,5 +1,4 @@
-#if os(macOS) && (DEBUG || DEVELOPER)
-import AppKit
+#if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
 import Foundation
 import ReadLaterCore
 import ReadLaterUI
@@ -22,35 +21,42 @@ private struct SnapshotContext {
     let directory: URL
 }
 
+enum SnapshotSurface {
+    case window
+    case sheet
+}
+
 @MainActor
 private struct SnapshotCase {
-    enum Surface {
-        case window
-        case sheet
-    }
-
     typealias Prepare = @MainActor (SnapshotContext) async throws -> Void
     typealias Readiness = @MainActor (SnapshotContext) async -> Bool
 
     let name: String
-    let surface: Surface
+    let surface: SnapshotSurface
     let prepare: Prepare
     let readiness: Readiness?
 
     init(
         name: String,
-        surface: Surface = .window,
+        surface: SnapshotSurface = .window,
         readiness: Readiness? = nil,
         prepare: @escaping Prepare
     ) {
         self.name = name
         self.surface = surface
-        self.readiness = readiness
         self.prepare = prepare
+        self.readiness = readiness
     }
 }
 
-private enum SnapshotError: Error, CustomStringConvertible {
+struct SnapshotCaptureResult {
+    let pngData: Data
+    let scale: Double
+    let pixelWidth: Int
+    let pixelHeight: Int
+}
+
+enum SnapshotError: Error, CustomStringConvertible {
     case missingWindow(String)
     case missingSheet(String)
     case emptyContent(String)
@@ -85,14 +91,13 @@ private enum SnapshotError: Error, CustomStringConvertible {
 @MainActor
 enum SnapshotHarness {
     /// The appearance every snapshot uses, regardless of debug flags or host
-    /// settings. Each mode owns its AppKit and SwiftUI appearance here.
+    /// settings. Each mode owns its platform and SwiftUI appearance here.
     nonisolated static let appearance: Appearance = .light
 
     static var isEnabled: Bool {
         DebugLaunch.options.snapshotDirectory != nil
     }
 
-    private static let pinnedContentSize = NSSize(width: 430, height: 760)
     private static let completeMarkerName = "snapshot-complete.json"
     private static let failureMarkerName = "snapshot-failed.json"
     private static let forcedReadinessFailureKey = "READ_LATER_SNAPSHOT_FAIL_READINESS"
@@ -103,7 +108,7 @@ enum SnapshotHarness {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
             print("[snapshot] could not create \(directory.path): \(error)")
-            NSApp.terminate(nil)
+            SnapshotCapture.terminate()
             return
         }
         removeMarkers(in: directory)
@@ -114,9 +119,7 @@ enum SnapshotHarness {
         var pixelHeight: Int?
 
         do {
-            NSApp.appearance = NSAppearance(
-                named: appearance == .dark ? .darkAqua : .aqua
-            )
+            SnapshotCapture.configureAppearance()
             // Start from no pack, so the offer is exercised and then resolved by
             // the real installer rather than by whatever a past run left behind.
             registry.remove()
@@ -124,12 +127,11 @@ enum SnapshotHarness {
             // Pin the window size before any capture. A restored frame from a
             // past run changes the capture size, and a pixel comparison then
             // fails for a reason that has nothing to do with the change.
-            await pinWindowSize()
-            if let window = mainWindow() {
-                scale = Double(window.backingScaleFactor)
-                let pixels = pixelSize(for: window.backingScaleFactor)
-                pixelWidth = pixels.width
-                pixelHeight = pixels.height
+            await SnapshotCapture.pinWindowSize()
+            if let metrics = SnapshotCapture.windowMetrics() {
+                scale = metrics.scale
+                pixelWidth = metrics.width
+                pixelHeight = metrics.height
             }
             await pause(1.4)
 
@@ -178,7 +180,7 @@ enum SnapshotHarness {
         }
 
         telemetry.flush()
-        NSApp.terminate(nil)
+        SnapshotCapture.terminate()
     }
 
     /// Every capture entry is one app state. Order matters where a case builds
@@ -188,7 +190,7 @@ enum SnapshotHarness {
             SnapshotCase(
                 name: "01-entry",
                 readiness: { _ in
-                    await waitUntil { hasDrawableWindow() }
+                    await waitUntil { SnapshotCapture.hasDrawableWindow() }
                 },
                 prepare: { _ in }
             ),
@@ -196,7 +198,7 @@ enum SnapshotHarness {
                 name: "01b-library",
                 surface: .sheet,
                 readiness: { _ in
-                    await waitUntil { mainWindow()?.attachedSheet != nil }
+                    await waitUntil { SnapshotCapture.isSheetPresented() }
                 },
                 prepare: { context in
                     // The two Tier 2 surfaces both hang off the entry screen.
@@ -209,7 +211,7 @@ enum SnapshotHarness {
                 name: "01c-settings",
                 surface: .sheet,
                 readiness: { _ in
-                    await waitUntil { mainWindow()?.attachedSheet != nil }
+                    await waitUntil { SnapshotCapture.isSheetPresented() }
                 },
                 prepare: { context in
                     context.app.isLibraryPresented = false
@@ -223,9 +225,11 @@ enum SnapshotHarness {
                 prepare: { context in
                     context.app.isSettingsPresented = false
                     await pause(0.6)
-                    // Press the real button through the window's event queue;
-                    // the progress state lives between the press and the open.
-                    try await clickPrimaryAction(context)
+                    // macOS presses the real button through the window's event
+                    // queue; the progress state lives between the press and the
+                    // open. iOS has no public in-process event injection, so its
+                    // adapter invokes the same sample-open path the button uses.
+                    try await SnapshotCapture.triggerPrimaryAction(app: context.app, name: "02-entry-progress")
                     await pause(0.35)
                 }
             ),
@@ -502,137 +506,7 @@ enum SnapshotHarness {
         await pause(0.3)
     }
 
-    /// Sends a click into the window's own event queue. No accessibility
-    /// permission is involved, so this works in a headless-ish launch.
-    ///
-    /// The button is found in this process's own accessibility tree, so the
-    /// click follows the layout instead of a remembered coordinate.
-    private static func clickPrimaryAction(_ context: SnapshotContext) async throws {
-        guard let window = mainWindow() else {
-            throw SnapshotError.missingWindow("02-entry-progress")
-        }
-        // SwiftUI does not populate the accessibility tree for a window that
-        // was never focused, so the button is found by sweeping the column it
-        // must occupy. The form is vertically centred, so the button lies
-        // between half and four fifths of the height. A click on anything
-        // else on this screen only moves focus.
-        let height = window.frame.height
-        let width = window.frame.width
-        for fraction in stride(from: 0.52, through: 0.80, by: 0.035) {
-            click(at: NSPoint(x: width / 2, y: height * (1 - fraction)), in: window)
-            await pause(0.05)
-            // Stop once the reader opens; later clicks in the sweep would hit
-            // the reader or start a second open and make the frame vary.
-            if context.app.session != nil { return }
-        }
-    }
-
-    private static func click(at point: NSPoint, in window: NSWindow) {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(
-                with: type,
-                location: point,
-                modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber,
-                context: nil,
-                eventNumber: 0,
-                clickCount: 1,
-                pressure: type == .leftMouseDown ? 1 : 0
-            ) else { continue }
-            window.sendEvent(event)
-        }
-    }
-
-    private static func scrollOffsetText() -> String {
-        guard let window = mainWindow(),
-              let scrollView = findScrollView(in: window.contentView)
-        else { return "none" }
-        let doc = scrollView.documentView?.frame.height ?? -1
-        return "offset=\(Int(scrollView.contentView.bounds.origin.y)) clip=\(Int(scrollView.contentSize.height)) doc=\(Int(doc)) count=\(scrollViewCount(in: window.contentView))"
-    }
-
-    private static func scrollViewCount(in view: NSView?) -> Int {
-        guard let view else { return 0 }
-        var total = view is NSScrollView ? 1 : 0
-        for child in view.subviews { total += scrollViewCount(in: child) }
-        return total
-    }
-
-    private static func findScrollView(in view: NSView?) -> NSScrollView? {
-        guard let view else { return nil }
-        if let scrollView = view as? NSScrollView, scrollView.hasVerticalScroller || scrollView.documentView != nil {
-            return scrollView
-        }
-        for child in view.subviews {
-            if let hit = findScrollView(in: child) { return hit }
-        }
-        return nil
-    }
-
-    private static func mainWindow() -> NSWindow? {
-        NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.sheetParent == nil }
-    }
-
-    private static func hasDrawableWindow() -> Bool {
-        guard let view = mainWindow()?.contentView else { return false }
-        return view.bounds.width > 0 && view.bounds.height > 0
-    }
-
-    /// Sets the window to the design's phone-sized frame, and holds it there.
-    ///
-    /// AppKit can restore a frame from the previous run, and SwiftUI can apply
-    /// `.defaultSize` after the first layout pass. Both arrive late, so this
-    /// polls until the content size is the one the capture expects. The
-    /// capture's pixel-size check is the single failure if it never lands.
-    private static func pinWindowSize() async {
-        let size = pinnedContentSize
-        func fits(_ actual: NSSize) -> Bool {
-            abs(actual.width - size.width) < 1 && abs(actual.height - size.height) < 1
-        }
-        for _ in 0 ..< 40 {
-            guard let window = mainWindow() else {
-                await pause(0.05)
-                continue
-            }
-            window.isRestorable = false
-            // A resizable titled window is clamped to the screen's visible
-            // height. Drop resizability while pinning so a 760-point content
-            // frame still fits on a short CI display; the captured content is
-            // unchanged, and a window that still refuses the size fails at
-            // capture.
-            window.styleMask = window.styleMask.subtracting(.resizable)
-            let actual = window.contentView?.bounds.size ?? .zero
-            if fits(actual) { return }
-            window.setContentSize(size)
-            window.setFrameOrigin(NSPoint(x: 80, y: 80))
-            await pause(0.05)
-        }
-    }
-
-    private static func pinSheetSize(_ sheet: NSWindow) async {
-        let size = pinnedContentSize
-        func fits(_ actual: NSSize) -> Bool {
-            abs(actual.width - size.width) < 1 && abs(actual.height - size.height) < 1
-        }
-        sheet.isRestorable = false
-        sheet.styleMask = sheet.styleMask.subtracting(.resizable)
-        for _ in 0 ..< 40 {
-            let actual = sheet.contentView?.bounds.size ?? .zero
-            if fits(actual) { return }
-            sheet.setContentSize(size)
-            await pause(0.05)
-        }
-    }
-
-    private static func pixelSize(for scale: CGFloat) -> (width: Int, height: Int) {
-        (
-            width: Int((pinnedContentSize.width * scale).rounded()),
-            height: Int((pinnedContentSize.height * scale).rounded())
-        )
-    }
-
-    private static func waitUntil(
+    static func waitUntil(
         seconds: Double = 5,
         _ condition: @MainActor () -> Bool
     ) async -> Bool {
@@ -651,61 +525,20 @@ enum SnapshotHarness {
         return FileManager.default.temporaryDirectory.appendingPathComponent("readlater-snapshots")
     }
 
-    private static func pause(_ seconds: Double) async {
+    static func pause(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
-    private struct CaptureResult {
-        let scale: Double
-        let pixelWidth: Int
-        let pixelHeight: Int
-    }
-
-    private static func capture(_ item: SnapshotCase, context: SnapshotContext) async throws -> CaptureResult {
-        guard let main = mainWindow() else {
-            throw SnapshotError.missingWindow(item.name)
-        }
-        let window: NSWindow
-        switch item.surface {
-        case .window:
-            window = main
-        case .sheet:
-            guard let sheet = main.attachedSheet else {
-                throw SnapshotError.missingSheet(item.name)
-            }
-            await pinSheetSize(sheet)
-            await pause(0.15)
-            window = sheet
-        }
-        guard let view = window.contentView,
-              view.bounds.width > 0, view.bounds.height > 0
-        else {
-            throw SnapshotError.emptyContent(item.name)
-        }
-        let scale = window.backingScaleFactor
-        let pixels = pixelSize(for: scale)
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-            throw SnapshotError.captureFailed(item.name, "bitmap image rep unavailable")
-        }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        if rep.pixelsWide != pixels.width || rep.pixelsHigh != pixels.height {
-            throw SnapshotError.pixelSizeMismatch(
-                item.name,
-                "\(rep.pixelsWide)x\(rep.pixelsHigh)",
-                "\(pixels.width)x\(pixels.height)"
-            )
-        }
-        guard let data = rep.representation(using: .png, properties: [:]) else {
-            throw SnapshotError.captureFailed(item.name, "PNG encoding failed")
-        }
+    private static func capture(_ item: SnapshotCase, context: SnapshotContext) async throws -> SnapshotCaptureResult {
+        let result = try await SnapshotCapture.capture(name: item.name, surface: item.surface)
         let url = context.directory.appendingPathComponent("\(item.name).png")
         do {
-            try data.write(to: url, options: .atomic)
+            try result.pngData.write(to: url, options: .atomic)
         } catch {
             throw SnapshotError.captureFailed(item.name, "write failed: \(error)")
         }
-        print("[snapshot] \(url.path) \(rep.pixelsWide)x\(rep.pixelsHigh)")
-        return CaptureResult(scale: Double(scale), pixelWidth: pixels.width, pixelHeight: pixels.height)
+        print("[snapshot] \(url.path) \(result.pixelWidth)x\(result.pixelHeight)")
+        return result
     }
 
     private static func removeMarkers(in directory: URL) {
@@ -720,49 +553,5 @@ enum SnapshotHarness {
         let data = try encoder.encode(marker)
         try data.write(to: directory.appendingPathComponent(name), options: .atomic)
     }
-}
-#endif
-
-#if os(macOS) && (DEBUG || DEVELOPER)
-import AppKit
-
-extension NSRect {
-    var center: NSPoint { NSPoint(x: midX, y: midY) }
-}
-
-/// Depth-first search of this process's accessibility tree. SwiftUI builds the
-/// tree from the view hierarchy, and a visible button carries its label.
-@MainActor
-func accessibilityElement(labelled label: String, in window: NSWindow) -> NSAccessibilityElement? {
-    guard let root = window.contentView else { return nil }
-    return search(element: root, label: label, depth: 0)
-}
-
-@MainActor
-private func search(element: Any, label: String, depth: Int) -> NSAccessibilityElement? {
-    guard depth < 40 else { return nil }
-    if let object = element as? NSAccessibilityProtocol,
-       object.accessibilityLabel() == label
-    {
-        // The protocol is shared, but only the concrete element type carries
-        // the frame we need for a synthetic click.
-        if let concrete = element as? NSAccessibilityElement {
-            return concrete
-        }
-        if let view = element as? NSView {
-            let element = NSAccessibilityElement()
-            element.setAccessibilityParent(view)
-            element.setAccessibilityFrame(view.accessibilityFrame())
-            element.setAccessibilityLabel(label)
-            return element
-        }
-    }
-    guard let children = (element as? NSAccessibilityProtocol)?.accessibilityChildren() else { return nil }
-    for child in children {
-        if let hit = search(element: child, label: label, depth: depth + 1) {
-            return hit
-        }
-    }
-    return nil
 }
 #endif

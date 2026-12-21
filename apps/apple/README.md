@@ -191,8 +191,10 @@ capture or readiness check fails.
 PNGs land in `/tmp/rlsnap`. This is the canonical Developer invocation from
 root README §7. Running the binary directly produces no captures. Use `open -n`.
 Committed visual baselines and their verify/record commands live in
-`VisualTests/`; see root README §7. Known limitation: word-boundary callbacks do
-not arrive in a `--debug.snapshot`
+`VisualTests/`; see root README §7. On the iPhone simulator the harness instead
+captures the app window at the native screen bounds and scale;
+`SnapshotiOSCaptureTests` runs that path in `e2e-full`. Known limitation:
+word-boundary callbacks do not arrive in a `--debug.snapshot`
 launch, so the harness advances the wash itself at 429 ms a word (Debug and
 Developer only). See the root README §7.
 
