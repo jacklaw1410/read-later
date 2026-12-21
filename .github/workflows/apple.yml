@@ -749,7 +749,7 @@ jobs:
           # Explicit verify default. Record mode is opt-in on a workstation.
           # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
           # runner, which strips the prefix.
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "1"
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-macos.xcresult
           mkdir -p artifacts
@@ -792,16 +792,6 @@ jobs:
           [ -d "$BUNDLE" ] || exit 0
           mkdir -p screenshots
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload recorded baselines (temporary)
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: visual-record-macos-snapshots
-          path: |
-            apps/apple/VisualTests/__Snapshots__/macos-430x760-light
-            apps/apple/VisualTests/__Snapshots__/macos-430x760-dark
-          if-no-files-found: warn
-          retention-days: 7
       - name: upload visual failure artefacts
         if: failure()
         uses: actions/upload-artifact@v7
@@ -862,7 +852,7 @@ jobs:
           # Explicit verify default. Record mode is opt-in on a workstation.
           # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
           # runner, which strips the prefix.
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "1"
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-ios.xcresult
           mkdir -p artifacts
@@ -890,7 +880,7 @@ jobs:
             echo "::error::$FAILED visual tests failed"
             exit 1
           fi
-          if [ "$TOTAL" -ne 3 ]; then
+          if [ "$TOTAL" -ne 4 ]; then
             echo "::error::visual suite ran $TOTAL tests; expected 4"
             exit 1
           fi
@@ -906,16 +896,6 @@ jobs:
           [ -d "$BUNDLE" ] || exit 0
           mkdir -p screenshots
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload recorded baselines (temporary)
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: visual-record-ios-snapshots
-          path: |
-            apps/apple/VisualTests/__Snapshots__/iphone17-light
-            apps/apple/VisualTests/__Snapshots__/iphone17-dark
-          if-no-files-found: warn
-          retention-days: 7
       - name: upload visual failure artefacts
         if: failure()
         uses: actions/upload-artifact@v7
