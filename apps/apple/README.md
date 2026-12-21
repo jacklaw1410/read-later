@@ -183,9 +183,9 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args \
   --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
-The harness defaults to light appearance, `en` locale and disabled animations
-inside the app, ignoring other debug flags and host settings; pass
-`--debug.snapshotAppearance=dark` to pin dark. It writes
+The harness uses the launch appearance (`--debug.appearance=light|dark`, light
+when unset), pins `en` locale and disabled animations inside the app, and ignores
+host settings; it also pins the platform appearance to match. It writes
 `snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
 capture or readiness check fails.
 

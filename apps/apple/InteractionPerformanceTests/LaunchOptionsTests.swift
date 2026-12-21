@@ -31,30 +31,4 @@ final class LaunchOptionsTests: XCTestCase {
         XCTAssertNil(options.snapshotDirectory)
         XCTAssertEqual(options.warnings, ["ignored snapshot: the value is empty"])
     }
-
-    func test_parserReadsSnapshotAppearance() {
-        let dark = LaunchOptions(arguments: [
-            "ReadLater",
-            "--debug.snapshotAppearance=dark",
-        ])
-        XCTAssertEqual(dark.snapshotAppearance, .dark)
-        XCTAssertTrue(dark.warnings.isEmpty, "unexpected warnings: \(dark.warnings)")
-
-        let light = LaunchOptions(arguments: [
-            "ReadLater",
-            "--debug.snapshotAppearance=light",
-        ])
-        XCTAssertEqual(light.snapshotAppearance, .light)
-        XCTAssertTrue(light.warnings.isEmpty, "unexpected warnings: \(light.warnings)")
-
-        let invalid = LaunchOptions(arguments: [
-            "ReadLater",
-            "--debug.snapshotAppearance=dim",
-        ])
-        XCTAssertNil(invalid.snapshotAppearance)
-        XCTAssertEqual(
-            invalid.warnings,
-            ["ignored snapshotAppearance=dim: expected light or dark"]
-        )
-    }
 }

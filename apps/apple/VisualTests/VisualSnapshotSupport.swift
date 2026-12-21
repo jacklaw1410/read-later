@@ -39,8 +39,9 @@ struct VisualMode: Sendable, Equatable {
 
     static let all: [VisualMode] = [
         VisualMode(venue: "macos", viewport: "430x760", appearance: "light"),
+        VisualMode(venue: "macos", viewport: "430x760", appearance: "dark"),
         VisualMode(venue: "iphone17", appearance: "light"),
-        VisualMode(venue: "iphone17", appearance: "dark"),
+        VisualMode(venue: "iphone17", appearance: "dark")
     ]
 }
 

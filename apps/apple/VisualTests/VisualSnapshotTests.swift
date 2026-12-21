@@ -75,13 +75,39 @@ final class VisualSnapshotTests: XCTestCase {
             }
         }
 
-        if let light = capturesByMode["iphone17-light"],
-            let dark = capturesByMode["iphone17-dark"]
-        {
-            XCTAssertNotEqual(
-                light.pngs,
-                dark.pngs,
-                "light and dark captures must differ; snapshotAppearance was not applied"
+        for (lightID, darkID) in [
+            ("macos-430x760-light", "macos-430x760-dark"),
+            ("iphone17-light", "iphone17-dark"),
+        ] {
+            if let light = capturesByMode[lightID], let dark = capturesByMode[darkID] {
+                XCTAssertNotEqual(
+                    light.pngs,
+                    dark.pngs,
+                    "\(lightID) and \(darkID) captures must differ; --debug.appearance was not applied"
+                )
+            }
+        }
+    }
+
+    /// Proves the mode matrix lists both platforms' appearances and pins the
+    /// selected appearance on the harness launch.
+    func test_visualModesCoverPlatformsAndAppearances() {
+        XCTAssertEqual(
+            VisualMode.all.map(\.id),
+            [
+                "macos-430x760-light", "macos-430x760-dark",
+                "iphone17-light", "iphone17-dark",
+            ]
+        )
+        for mode in VisualMode.all {
+            let arguments = Self.launchArguments(
+                for: mode,
+                snapshots: URL(fileURLWithPath: "/tmp/snapshots"),
+                store: URL(fileURLWithPath: "/tmp/store")
+            )
+            XCTAssertTrue(
+                arguments.contains("--debug.appearance=\(mode.appearance)"),
+                "mode \(mode.id) must pin its appearance on the harness launch"
             )
         }
     }
@@ -300,6 +326,19 @@ final class VisualSnapshotTests: XCTestCase {
         add(attachment)
     }
 
+    private static func launchArguments(
+        for mode: VisualMode,
+        snapshots: URL,
+        store: URL
+    ) -> [String] {
+        [
+            "--debug.snapshot=\(snapshots.path)",
+            "--debug.storeDir=\(store.path)",
+            "--debug.preset=e2e",
+            "--debug.appearance=\(mode.appearance)",
+        ]
+    }
+
     private func captureMode(_ mode: VisualMode) throws -> HarnessCapture {
         let fileManager = FileManager.default
         let root = fileManager.temporaryDirectory
@@ -316,12 +355,11 @@ final class VisualSnapshotTests: XCTestCase {
         defer { try? fileManager.removeItem(at: root) }
 
         let app = XCUIApplication()
-        app.launchArguments = [
-            "--debug.snapshot=\(snapshots.path)",
-            "--debug.snapshotAppearance=\(mode.appearance)",
-            "--debug.storeDir=\(store.path)",
-            "--debug.preset=e2e",
-        ]
+        app.launchArguments = Self.launchArguments(
+            for: mode,
+            snapshots: snapshots,
+            store: store
+        )
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         app.launch()
         defer { app.terminate() }

@@ -203,9 +203,9 @@ A journey can override one field of the preset:
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 | `--debug.snapshot` | a directory for the snapshot harness (§7) |
 
-`--debug.snapshot` starts the harness, which forces its own snapshot appearance,
-locale and disabled animations; the other rows override a preset field for
-regular Debug launches.
+`--debug.snapshot` starts the harness, which pins its snapshot appearance from
+`--debug.appearance=light|dark` (light when unset), the `en` locale and disabled
+animations; the other rows override a preset field for regular Debug launches.
 
 The interaction harness (`InteractionPerformanceTests`) also passes
 `--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
@@ -255,11 +255,11 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args \
   --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
-The harness defaults to light appearance, `en` locale and disabled animations
-inside the app, ignoring other debug flags and host settings; pass
-`--debug.snapshotAppearance=dark` to pin dark appearance instead. It pins the
-platform appearance to match and writes `snapshot-complete.json` after the
-final case, or `snapshot-failed.json` when a capture or readiness check fails.
+The harness uses the launch appearance (`--debug.appearance=light|dark`, light
+when unset), pins `en` locale and disabled animations inside the app, and ignores
+host settings; it also pins the platform appearance to match. It writes
+`snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
+capture or readiness check fails.
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
 On macOS the harness pins the window to 430 × 760, so two runs of the same build
@@ -273,13 +273,13 @@ Running `Contents/MacOS/ReadLater` directly writes no captures.
 
 `apps/apple/VisualTests` is the `ReadLaterVisualTests` UI-test bundle (scheme
 `ReadLater-Visual`). It launches the real app once per mode with
-`--debug.snapshot`, `--debug.storeDir` and `--debug.preset=e2e`, then compares
-every registry capture with the committed PNG under
-`apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The modes are
-`macos-430x760-light` (runs on pull requests and dispatch), and
-`iphone17-light` and `iphone17-dark` (run on the iPhone 17 simulator nightly
-and on dispatch in the `visual-ios` job). The UI-test bundle compiles for
-macOS and iOS, and each platform runs only its own modes.
+`--debug.snapshot`, `--debug.storeDir`, `--debug.preset=e2e` and the mode's
+`--debug.appearance`, then compares every registry capture with the committed
+PNG under `apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The modes
+are `macos-430x760-light` and `macos-430x760-dark` (run on pull requests and
+dispatch), and `iphone17-light` and `iphone17-dark` (run on the pinned iPhone 17
+simulator nightly and on dispatch in the `visual-ios` job). The UI-test bundle
+compiles for macOS and iOS, and each platform runs only its own modes.
 
 ```bash
 cd apps/apple
@@ -294,6 +294,9 @@ with `TEST_RUNNER_READ_LATER_VISUAL_RECORD=1`; add
 `TEST_RUNNER_READ_LATER_VISUAL_CASE=<case>` and/or
 `TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed
 comparisons attach the actual capture and a diff image to the result bundle.
+The pull-request `visual (macos)` job runs both modes, exports those attachments
+to `screenshots`, uploads them with the result bundle, and reports the runner OS
+version and Xcode build in the job summary.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances

@@ -90,11 +90,15 @@ enum SnapshotError: Error, CustomStringConvertible {
 /// rendering, including the platform text views the wash lives in.
 @MainActor
 enum SnapshotHarness {
-    /// The appearance every snapshot uses, regardless of other debug flags or
-    /// host settings. Defaults to light; `--debug.snapshotAppearance` selects
-    /// the appearance for a visual mode.
+    /// The appearance every snapshot uses. Modes select it through
+    /// `--debug.appearance=light|dark` after the e2e preset; unset or `system`
+    /// resolves to light so host settings cannot change pixels. Each mode owns
+    /// its platform and SwiftUI appearance here.
     nonisolated static var appearance: Appearance {
-        DebugLaunch.options.snapshotAppearance ?? .light
+        switch DebugLaunch.options.appearance {
+        case .dark: return .dark
+        case .light, .system, nil: return .light
+        }
     }
 
     static var isEnabled: Bool {

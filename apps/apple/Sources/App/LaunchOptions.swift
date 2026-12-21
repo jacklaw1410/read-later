@@ -28,7 +28,6 @@ import ReadLaterUI
 ///     --debug.telemetryDir=/tmp/telemetry
 ///     --debug.storeDir=/tmp/store
 ///     --debug.snapshot=/tmp/snapshots
-///     --debug.snapshotAppearance=dark
 ///     --debug.benchmarkExit=firstFrame
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
@@ -97,10 +96,6 @@ struct LaunchOptions: Equatable, Sendable {
 
     /// Output directory for the snapshot harness. Nil runs no harness.
     private(set) var snapshotDirectory: String?
-
-    /// Pins snapshot capture to light or dark. Nil uses light so ordinary
-    /// snapshot launches keep the original default.
-    private(set) var snapshotAppearance: Appearance?
 
     /// Store directory for benchmark runs. Nil = the stock Application
     /// Support directory. Debug and Developer only.
@@ -236,17 +231,6 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
-        if let raw = values["snapshotAppearance"] {
-            switch raw {
-            case "light":
-                snapshotAppearance = .light
-            case "dark":
-                snapshotAppearance = .dark
-            default:
-                warnings.append("ignored snapshotAppearance=\(raw): expected light or dark")
-            }
-        }
-
         if let raw = values["benchmarkExit"] {
             if let parsed = BenchmarkExit(rawValue: raw) {
                 benchmarkExit = parsed
@@ -276,7 +260,7 @@ struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "telemetryDir", "storeDir", "snapshot", "snapshotAppearance", "benchmarkExit",
+        "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
     ]
 
     private static func pace(from raw: String?) -> Int? {
