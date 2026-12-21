@@ -196,15 +196,22 @@ targets:
         excludes:
           - Support
       - path: E2ETests/Support
+      - path: TestSupport
     dependencies:
       - target: ReadLater
       - package: ReadLaterCore
       - package: ReadLaterUI
+      - package: SnapshotTesting
+        product: SnapshotTesting
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.e2etests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: ReadLater
+        # Xcode injects `-module-alias Testing=_Testing_Unavailable` through
+        # $(inherited) for UI-test bundles. SnapshotTesting imports Testing
+        # when available, so drop the inherited flag on this target.
+        OTHER_SWIFT_FLAGS: ""
         CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
@@ -220,6 +227,7 @@ targets:
       - path: VisualTests
         excludes:
           - __Snapshots__
+      - path: TestSupport
     dependencies:
       - target: ReadLater
       - package: SnapshotTesting

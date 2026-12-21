@@ -115,7 +115,7 @@ final class SettingsTests: XCTestCase {
             JourneySteps.tap(app, leftAgain)
             waitForSelected(leftAgain, timeout: Waits.state, message: "the left side did not select")
         }
-        Artefacts.capture(app, name: "ios-settings", in: self)
+        Artefacts.capture(app, name: "ios-settings-handedness", in: self)
     }
 
     /// Waits for the segment to read selected.

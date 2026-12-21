@@ -291,6 +291,15 @@ with `TEST_RUNNER_READ_LATER_VISUAL_RECORD=1`; add
 `TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed
 comparisons attach the actual capture and a diff image to the result bundle.
 
+Behaviour E2E journeys compare their critical-frame checkpoints in place with the
+same tolerance constant and record flags. References live under
+`apps/apple/E2ETests/__Snapshots__/<venue>/<checkpoint>.png`, where `<venue>` is
+`macos` for the core journeys and `ios` for the nightly journeys. Baselines have
+no appearance suffix because each venue runs one deterministic appearance; add
+`TEST_RUNNER_READ_LATER_VISUAL_CASE=<checkpoint>` to record only selected
+checkpoints. Journeys without a checkpoint take no screenshots, and CI uploads
+checkpoint captures and diffs on green and failing runs.
+
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances
 the wash itself (`simulateWash`, Debug and Developer builds) at the measured reference

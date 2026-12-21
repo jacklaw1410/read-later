@@ -570,6 +570,8 @@ jobs:
           echo "app minimum system version: $MIN"
       - name: run core journeys
         working-directory: apps/apple
+        env:
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           # One class per feature. A class that has not landed yet is left out,
           # so the count guard reports a short suite instead of a bad
@@ -638,15 +640,15 @@ jobs:
             exit 1
           fi
       - name: export screenshots and failure context
-        if: failure()
+        if: always()
         working-directory: apps/apple
         run: |
           BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
           [ -d "$BUNDLE" ] || exit 0
           mkdir -p screenshots
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload failure artefacts
-        if: failure()
+      - name: upload artefacts
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.platform }}
@@ -835,6 +837,8 @@ jobs:
           echo "recording on $UDID (pid $(cat artifacts/video.pid 2>/dev/null || echo unknown))"
       - name: run every journey
         working-directory: apps/apple
+        env:
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf "artifacts/e2e-${{ matrix.platform }}.xcresult"
           mkdir -p artifacts
