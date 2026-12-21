@@ -23,6 +23,10 @@ enum SnapshotCapture {
     }
 
     static func configureAppearance() {
+        // Snapshot captures must observe settled frames. UIKit sheet
+        // presentation still animates with a spring even when SwiftUI motion
+        // is disabled, so stop it for the snapshot process.
+        UIView.setAnimationsEnabled(false)
         applyAppearance()
     }
 

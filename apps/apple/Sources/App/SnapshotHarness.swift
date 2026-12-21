@@ -236,7 +236,20 @@ enum SnapshotHarness {
                     // queue; the progress state lives between the press and the
                     // open. iOS has no public in-process event injection, so its
                     // adapter invokes the same sample-open path the button uses.
+                    let since = context.telemetry.telemetryLog.tail(1).last?.t ?? 0
                     try await SnapshotCapture.triggerPrimaryAction(app: context.app, name: "02-entry-progress")
+                    let ready = await waitUntil {
+                        context.telemetry.telemetryLog.contains(
+                            event: TelemetryName.readerFirstFrame,
+                            atOrAfter: since
+                        )
+                    }
+                    guard ready else {
+                        throw SnapshotError.readinessFailed(
+                            "02-entry-progress",
+                            "reader.first_frame was not recorded"
+                        )
+                    }
                     await pause(0.35)
                 }
             ),
