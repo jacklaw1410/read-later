@@ -79,7 +79,9 @@ final class ReadingExtendedTests: XCTestCase {
 #if os(macOS)
         throw XCTSkip("reading progress/wash updates are unreliable under XCUI on macOS; tracked separately")
 #endif
-        let app = AppLauncher.launch()
+        // Slow pace makes the pause land on the starting word for a stable
+        // checkpoint, while still recording the place for the relaunch.
+        let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=60000"])
         JourneySteps.openSample(app)
         setSpeed(app, to: "1.2×", label: "Speed 1.2 times")
 
