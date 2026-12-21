@@ -131,26 +131,19 @@ final class ReadingExtendedTests: XCTestCase {
         let start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
 
         // Scrub to the last words: one commit, then play finishes in a
-        // fraction of a second at the fast scripted voice. Visit the end,
-        // leave, and return so windowed layout measures the end region before
-        // the final scroll target is computed.
+        // fraction of a second at the fast scripted voice. Visit each stretch
+        // of the document first so windowed layout has measured the slots
+        // around the finish position before the final scroll target is set.
         JourneySteps.front(app)
-        let nearEnd = try scrub(
-            progress,
-            to: CGVector(dx: 0.5, dy: 0.98),
-            from: start
-        )
-        Thread.sleep(forTimeInterval: 1)
-        let middle = try scrub(
-            progress,
-            to: CGVector(dx: 0.5, dy: 0.5),
-            from: nearEnd
-        )
-        _ = try scrub(
-            progress,
-            to: CGVector(dx: 0.5, dy: 0.98),
-            from: middle
-        )
+        var current = start
+        for stop in [0.2, 0.4, 0.55, 0.72, 0.96, 0.98] {
+            current = try scrub(
+                progress,
+                to: CGVector(dx: 0.5, dy: stop),
+                from: current
+            )
+            Thread.sleep(forTimeInterval: 0.5)
+        }
 
         JourneySteps.tap(app, play)
         waitForLabel("Replay", on: play, timeout: Waits.state, "the finish state did not offer a replay")
