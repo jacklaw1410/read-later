@@ -195,6 +195,8 @@ targets:
       - path: E2ETests
         excludes:
           - Support
+          - __Snapshots__
+          - __Snapshots__
       - path: E2ETests/Support
       - path: TestSupport
     dependencies:
