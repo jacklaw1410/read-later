@@ -1,4 +1,4 @@
-import ReadLaterUI
+@testable import ReadLaterUI
 import XCTest
 
 @MainActor
@@ -30,6 +30,29 @@ final class ReaderStateModelsTests: XCTestCase {
         XCTAssertNil(wash.cursor(for: 1).wordIndex)
         XCTAssertEqual(wash.cursor(for: 2).wordIndex, 6)
         XCTAssertNil(wash.cursor(for: 3).wordIndex)
+    }
+
+    func testWashTickInsideBlockDoesNotToggleBlockPresence() {
+        let wash = WashState()
+        wash.register(blockIDs: [1, 2]) { index in
+            index < 3 ? 1 : 2
+        }
+        wash.move(to: 0)
+        XCTAssertTrue(wash.cursor(for: 1).containsWash)
+        XCTAssertEqual(wash.cursor(for: 1).currentWordIndex, 0)
+        XCTAssertFalse(wash.cursor(for: 2).containsWash)
+
+        wash.move(to: 1)
+        XCTAssertTrue(wash.cursor(for: 1).containsWash)
+        XCTAssertEqual(wash.cursor(for: 1).currentWordIndex, 1)
+        XCTAssertEqual(wash.cursor(for: 1).wordIndex, 1)
+        XCTAssertFalse(wash.cursor(for: 2).containsWash)
+
+        wash.move(to: 4)
+        XCTAssertFalse(wash.cursor(for: 1).containsWash)
+        XCTAssertNil(wash.cursor(for: 1).currentWordIndex)
+        XCTAssertTrue(wash.cursor(for: 2).containsWash)
+        XCTAssertEqual(wash.cursor(for: 2).currentWordIndex, 4)
     }
 
     func testPlaybackDefaultsToStopped() {
