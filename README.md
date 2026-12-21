@@ -255,10 +255,11 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args \
   --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
-The harness forces light appearance, `en` locale and disabled animations inside
-the app, ignoring debug flags and host settings, and pins the platform
-appearance to match. It writes `snapshot-complete.json` after the final case, or
-`snapshot-failed.json` when a capture or readiness check fails.
+The harness defaults to light appearance, `en` locale and disabled animations
+inside the app, ignoring other debug flags and host settings; pass
+`--debug.snapshotAppearance=dark` to pin dark appearance instead. It pins the
+platform appearance to match and writes `snapshot-complete.json` after the
+final case, or `snapshot-failed.json` when a capture or readiness check fails.
 
 PNGs land in the directory you name (`/tmp/rlsnap` above).
 On macOS the harness pins the window to 430 × 760, so two runs of the same build
@@ -274,8 +275,11 @@ Running `Contents/MacOS/ReadLater` directly writes no captures.
 `ReadLater-Visual`). It launches the real app once per mode with
 `--debug.snapshot`, `--debug.storeDir` and `--debug.preset=e2e`, then compares
 every registry capture with the committed PNG under
-`apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The first mode is
-`macos-430x760-light`.
+`apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The modes are
+`macos-430x760-light` (runs on pull requests and dispatch), and
+`iphone17-light` and `iphone17-dark` (run on the iPhone 17 simulator nightly
+and on dispatch in the `visual-ios` job). The UI-test bundle compiles for
+macOS and iOS, and each platform runs only its own modes.
 
 ```bash
 cd apps/apple

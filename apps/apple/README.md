@@ -183,8 +183,9 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args \
   --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
-The harness forces light appearance, `en` locale and disabled animations inside
-the app, ignoring debug flags and host settings, and writes
+The harness defaults to light appearance, `en` locale and disabled animations
+inside the app, ignoring other debug flags and host settings; pass
+`--debug.snapshotAppearance=dark` to pin dark. It writes
 `snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
 capture or readiness check fails.
 
@@ -193,7 +194,9 @@ root README §7. Running the binary directly produces no captures. Use `open -n`
 Committed visual baselines and their verify/record commands live in
 `VisualTests/`; see root README §7. On the iPhone simulator the harness instead
 captures the app window at the native screen bounds and scale;
-`SnapshotiOSCaptureTests` runs that path in `e2e-full`. Known limitation:
+`SnapshotiOSCaptureTests` runs that path in `e2e-full`, and the `visual-ios`
+job runs the `iphone17-light` and `iphone17-dark` visual modes on the nightly
+run. Known limitation:
 word-boundary callbacks do not arrive in a `--debug.snapshot`
 launch, so the harness advances the wash itself at 429 ms a word (Debug and
 Developer only). See the root README §7.

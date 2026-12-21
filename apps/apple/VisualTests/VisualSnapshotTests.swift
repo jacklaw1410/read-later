@@ -1,5 +1,5 @@
-#if os(macOS)
-import AppKit
+import CoreGraphics
+import ImageIO
 import XCTest
 
 final class VisualSnapshotTests: XCTestCase {
@@ -33,10 +33,13 @@ final class VisualSnapshotTests: XCTestCase {
         let selection = VisualSelection()
         validate(selection: selection)
 
-        let modes = VisualMode.all.filter { selection.includes(modeID: $0.id) }
+        let modes = VisualMode.all.filter {
+            $0.runsOnCurrentPlatform && selection.includes(modeID: $0.id)
+        }
         XCTAssertFalse(modes.isEmpty, "no visual mode selected")
 
         let expectedPNGFiles = Set(Self.expectedCases.map { "\($0).png" })
+        var capturesByMode: [String: HarnessCapture] = [:]
         for mode in modes {
             let capture: HarnessCapture
             do {
@@ -45,6 +48,7 @@ final class VisualSnapshotTests: XCTestCase {
                 XCTFail("snapshot harness failed for \(mode.id): \(error)")
                 continue
             }
+            capturesByMode[mode.id] = capture
 
             XCTAssertEqual(
                 capture.marker.captured,
@@ -69,6 +73,16 @@ final class VisualSnapshotTests: XCTestCase {
                 )
                 handle(update, actualPNG: png, caseName: caseName, mode: mode)
             }
+        }
+
+        if let light = capturesByMode["iphone17-light"],
+            let dark = capturesByMode["iphone17-dark"]
+        {
+            XCTAssertNotEqual(
+                light.pngs,
+                dark.pngs,
+                "light and dark captures must differ; snapshotAppearance was not applied"
+            )
         }
     }
 
@@ -304,6 +318,7 @@ final class VisualSnapshotTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--debug.snapshot=\(snapshots.path)",
+            "--debug.snapshotAppearance=\(mode.appearance)",
             "--debug.storeDir=\(store.path)",
             "--debug.preset=e2e",
         ]
@@ -364,8 +379,13 @@ final class VisualSnapshotTests: XCTestCase {
         context.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
         let image = try XCTUnwrap(context.makeImage())
-        let representation = NSBitmapImageRep(cgImage: image)
-        return try XCTUnwrap(representation.representation(using: .png, properties: [:]))
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 }
 
@@ -400,4 +420,3 @@ private enum VisualHarnessError: Error, CustomStringConvertible {
         }
     }
 }
-#endif

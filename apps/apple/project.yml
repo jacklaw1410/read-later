@@ -210,8 +210,8 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
-  # One UI-test bundle for the visual mode matrix. The first active mode is
-  # macOS 430x760 light; iOS destinations are wired for the follow-up ticket.
+  # One UI-test bundle for the visual mode matrix: macOS 430x760 light and
+  # iPhone 17 light/dark. Each platform runs only its own modes.
   ReadLaterVisualTests:
     type: bundle.ui-testing
     supportedDestinations: [iOS, macOS]
