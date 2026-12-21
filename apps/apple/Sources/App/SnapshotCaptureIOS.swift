@@ -23,6 +23,10 @@ enum SnapshotCapture {
     }
 
     static func configureAppearance() {
+        // Snapshot captures must observe settled frames. UIKit sheet
+        // presentation still animates with a spring even when SwiftUI motion
+        // is disabled, so stop it for the snapshot process.
+        UIView.setAnimationsEnabled(false)
         applyAppearance()
     }
 
@@ -61,7 +65,9 @@ enum SnapshotCapture {
         var seen = Set<ObjectIdentifier>()
         while let controller = stack.popLast() {
             guard seen.insert(ObjectIdentifier(controller)).inserted else { continue }
-            if let presented = controller.presentedViewController, !presented.isBeingDismissed {
+            if let presented = controller.presentedViewController,
+                !presented.isBeingDismissed,
+                !presented.isBeingPresented {
                 return true
             }
             stack.append(contentsOf: controller.children)
