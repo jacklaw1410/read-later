@@ -133,10 +133,11 @@ final class ReadingExtendedTests: XCTestCase {
         // Scrub to the last words: one commit, then play finishes in a
         // fraction of a second at the fast scripted voice. Visit each stretch
         // of the document first so windowed layout has measured the slots
-        // around the finish position before the final scroll target is set.
+        // around the finish position, then leave the end so the final scrub
+        // computes its scroll target against measured heights.
         JourneySteps.front(app)
         var current = start
-        for stop in [0.2, 0.4, 0.55, 0.72, 0.96, 0.98] {
+        for stop in [0.2, 0.4, 0.55, 0.72, 0.96, 0.5, 0.98] {
             current = try scrub(
                 progress,
                 to: CGVector(dx: 0.5, dy: stop),
