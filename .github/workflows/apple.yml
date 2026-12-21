@@ -338,6 +338,50 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           [ "$rc" -eq 0 ] || exit "$rc"
+      - name: build visual bundle for testing, Developer (macOS)
+        working-directory: apps/apple
+        run: |
+          # Same derivedData as the E2E build above, so one artifact feeds
+          # e2e-core, visual-macos and interaction. The app is shared; only
+          # the visual test bundle and its runner are new work here.
+          start=$(date +%s)
+          timing_file="$(mktemp)"
+          write_summary() {
+            end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            {
+              echo "### build-developer (macos)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing visual bundle (Developer, macOS) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing visual bundle (Developer, macOS)"
+                echo
+                echo '```'
+                echo "$timing"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          set +e
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj \
+            -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterVisualTests \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       # ditto, not a plain zip: it preserves permissions, symlinks and
       # extended attributes, which artifact extraction alone loses on
       # macOS (the test runner then fails to launch). The consumer
@@ -612,6 +656,98 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Runs the committed visual baselines against the Developer app built once
+  # by build-developer-macos. Verify is the default: READ_LATER_VISUAL_RECORD
+  # is not set, so a missing or changed capture fails and attaches the actual
+  # capture plus a diff image to the result bundle.
+  visual-macos:
+    name: visual (macos)
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
+    needs: build-developer-macos
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+      # Slim consumer: no xcodegen install, no package resolution, no
+      # build caches. The producer ships the generated project in the
+      # artifact; this job selects Xcode, unzips, and runs the visual scheme.
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/e2e/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/e2e/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+      - name: run visual suite (macOS light)
+        working-directory: apps/apple
+        env:
+          # Explicit verify default. Record mode is opt-in on a workstation.
+          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
+          # runner, which strips the prefix.
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
+        run: |
+          rm -rf artifacts/visual-macos.xcresult
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -resultBundlePath artifacts/visual-macos.xcresult \
+            -only-testing:ReadLaterVisualTests \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: guard visual test count
+        working-directory: apps/apple
+        run: |
+          SUMMARY=$(mktemp)
+          xcrun xcresulttool get test-results summary \
+            --path artifacts/visual-macos.xcresult --format json > "$SUMMARY"
+          TOTAL=$(jq -r '.totalTestCount // 0' "$SUMMARY")
+          FAILED=$(jq -r '.failedTests // 0' "$SUMMARY")
+          SKIPPED=$(jq -r '.skippedTests // 0' "$SUMMARY")
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::error::$FAILED visual tests failed"
+            exit 1
+          fi
+          if [ "$TOTAL" -ne 3 ]; then
+            echo "::error::visual suite ran $TOTAL tests; expected 3"
+            exit 1
+          fi
+          if [ "$SKIPPED" -gt 0 ]; then
+            echo "::error::$SKIPPED visual tests skipped"
+            exit 1
+          fi
+      - name: export visual failure attachments
+        if: failure()
+        working-directory: apps/apple
+        run: |
+          BUNDLE="artifacts/visual-macos.xcresult"
+          [ -d "$BUNDLE" ] || exit 0
+          mkdir -p screenshots
+          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
+      - name: upload visual failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-macos
+          path: |
+            apps/apple/artifacts/visual-macos.xcresult
+            apps/apple/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Full runs every journey. Nightly, on demand, and on a release tag.
   # Artefacts upload on every run so a green night is readable.
   # macOS is absent: its UI runner needs Automation permission that a hosted
@@ -638,12 +774,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # 38 E2E methods minus 4 reviewed skips: the fixture journeys that
       # cannot run on a stock simulator, plus the iOS 27 paste journey,
       # currently quarantined on stock simulators. The device latency
       # legs live in the interaction harness as manual device-destination
       # runs, so they no longer skip here.
-      MIN_PASSED: "30"
+      MIN_PASSED: "31"
       EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7

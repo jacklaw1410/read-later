@@ -91,11 +91,14 @@ Compare snapshots with `apps/apple/Sources/App/SnapshotHarness.swift`. Build the
 Developer app and open the bundle; the canonical command is in root README §7:
 
 ```bash
-open -n ReadLater.app --args --debug.snapshot=<dir>
+open -n ReadLater.app --args --debug.preset=e2e --debug.snapshot=<dir>
 ```
 
-The harness pins the window to 430 × 760, so two runs produce the same pixels.
-A token change that only moves values shows as identical captures.
+On macOS the harness pins the window to 430 × 760; on the iPhone simulator it
+captures the window at the native screen bounds and scale. It forces its
+snapshot appearance, `en` locale and disabled animations, so two runs produce
+the same pixels. A token change that only moves values shows as identical
+captures.
 
 Add a semantic role:
 
