@@ -13,10 +13,11 @@ struct VisualMode: Sendable, Equatable {
         "\(venue)-\(viewport)-\(appearance)"
     }
 
-    /// Modes the suite runs today. iOS capture and dark appearance arrive in
-    /// separate tickets; they append here when their harness support lands.
+    /// Modes the suite runs today. iOS capture arrives in a separate ticket;
+    /// it appends here when its harness support lands.
     static let all: [VisualMode] = [
-        VisualMode(venue: "macos", viewport: "430x760", appearance: "light")
+        VisualMode(venue: "macos", viewport: "430x760", appearance: "light"),
+        VisualMode(venue: "macos", viewport: "430x760", appearance: "dark")
     ]
 }
 
