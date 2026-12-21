@@ -131,18 +131,25 @@ final class ReadingExtendedTests: XCTestCase {
         let start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
 
         // Scrub to the last words: one commit, then play finishes in a
-        // fraction of a second at the fast scripted voice.
+        // fraction of a second at the fast scripted voice. Visit the end,
+        // leave, and return so windowed layout measures the end region before
+        // the final scroll target is computed.
         JourneySteps.front(app)
-        #if os(macOS)
-        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).click()
-        #else
-        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-        #endif
-        waitForPredicate(
-            NSPredicate(format: "value != %@", start),
-            on: progress,
-            timeout: Waits.state,
-            "the scrub did not move the wash"
+        let nearEnd = try scrub(
+            progress,
+            to: CGVector(dx: 0.5, dy: 0.98),
+            from: start
+        )
+        Thread.sleep(forTimeInterval: 1)
+        let middle = try scrub(
+            progress,
+            to: CGVector(dx: 0.5, dy: 0.5),
+            from: nearEnd
+        )
+        _ = try scrub(
+            progress,
+            to: CGVector(dx: 0.5, dy: 0.98),
+            from: middle
         )
 
         JourneySteps.tap(app, play)
@@ -271,6 +278,27 @@ final class ReadingExtendedTests: XCTestCase {
         JourneySteps.tap(app, speed)
         JourneySteps.tap(app, speed)
         waitForLabel(label, on: speed, timeout: Waits.state, "the speed did not change")
+    }
+
+    /// Runs one rail scrub commit and returns the new progress value.
+    private func scrub(
+        _ progress: XCUIElement,
+        to offset: CGVector,
+        from previous: String
+    ) throws -> String {
+        let point = progress.coordinate(withNormalizedOffset: offset)
+        #if os(macOS)
+        point.click()
+        #else
+        point.tap()
+        #endif
+        waitForPredicate(
+            NSPredicate(format: "value != %@", previous),
+            on: progress,
+            timeout: Waits.state,
+            "the scrub did not move the wash"
+        )
+        return try XCTUnwrap(progress.value as? String, "the progress element has no value")
     }
 
     /// Lets async block-height measurement and finish scrolling settle so
