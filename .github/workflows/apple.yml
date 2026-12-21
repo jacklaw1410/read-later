@@ -679,15 +679,15 @@ jobs:
             exit 1
           fi
       - name: export screenshots and failure context
-        if: failure()
+        if: always()
         working-directory: apps/apple
         run: |
           BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
           [ -d "$BUNDLE" ] || exit 0
           mkdir -p screenshots
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload failure artefacts
-        if: failure()
+      - name: upload artefacts
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.platform }}
@@ -699,7 +699,7 @@ jobs:
 
   # Runs the committed visual baselines against the Developer app built once
   # by build-developer-macos. Both macOS modes run in one pass. Verify is the
-  # default: READ_LATER_VISUAL_RECORD is not set, so a missing or changed
+  # default: READ_LATER_UPDATE_SNAPSHOTS is not set, so a missing or changed
   # capture fails and attaches the actual capture plus a diff image to the
   # result bundle.
   visual-macos:
@@ -745,11 +745,6 @@ jobs:
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
       - name: run visual suite (macOS light and dark)
         working-directory: apps/apple
-        env:
-          # Explicit verify default. Record mode is opt-in on a workstation.
-          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
-          # runner, which strips the prefix.
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-macos.xcresult
           mkdir -p artifacts
@@ -848,11 +843,6 @@ jobs:
           xcrun simctl bootstatus "iPhone 17" -b || true
       - name: run visual suite (iPhone 17 light and dark)
         working-directory: apps/apple
-        env:
-          # Explicit verify default. Record mode is opt-in on a workstation.
-          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
-          # runner, which strips the prefix.
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-ios.xcresult
           mkdir -p artifacts

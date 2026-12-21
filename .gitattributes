@@ -1,2 +1,3 @@
 # Visual regression baselines are opaque PNG pixels.
 apps/apple/VisualTests/__Snapshots__/**/*.png binary
+apps/apple/E2ETests/__Snapshots__/**/*.png binary

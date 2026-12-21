@@ -18,7 +18,9 @@ final class ReadingTests: XCTestCase {
 #if os(macOS)
         throw XCTSkip("reading progress value does not update under XCUI on macOS; tracked separately")
 #endif
-        let app = AppLauncher.launch()
+        // One word every 10 seconds gives the progress wait and pause tap
+        // a wide window before the next word, so the frame is reproducible.
+        let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=10000"])
 
         let open = app.buttons[AccessibilityID.entryOpen]
         XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
@@ -46,7 +48,7 @@ final class ReadingTests: XCTestCase {
         waitForPredicate(
             NSPredicate(format: "value != %@", start),
             on: progress,
-            timeout: Waits.state,
+            timeout: Waits.state + 5,
             "the reading progress did not advance"
         )
 

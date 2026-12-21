@@ -112,13 +112,13 @@ final class VisualSnapshotTests: XCTestCase {
         }
     }
 
-    /// Proves two record-mode invariants without launching the app:
-    /// record mode writes only the selected case/mode pair, and verify mode
+    /// Proves two update-mode invariants without launching the app:
+    /// update mode writes only the selected case/mode pair, and verify mode
     /// never creates a missing reference.
-    func test_recordModeUpdatesOnlySelectedCaseAndMode() throws {
+    func test_updateModeUpdatesOnlySelectedCaseAndMode() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(
-                "readlater-visual-record-\(UUID().uuidString)",
+                "readlater-visual-update-\(UUID().uuidString)",
                 isDirectory: true
             )
         defer { try? FileManager.default.removeItem(at: root) }
@@ -142,24 +142,24 @@ final class VisualSnapshotTests: XCTestCase {
 
         let selection = VisualSelection(
             environment: [
-                VisualSelection.recordKey: "1",
+                VisualSelection.updateKey: "1",
                 VisualSelection.caseKey: "01-entry",
                 VisualSelection.modeKey: selectedMode.id,
             ]
         )
-        XCTAssertTrue(selection.isRecording)
+        XCTAssertTrue(selection.isUpdating)
         XCTAssertTrue(selection.records(caseName: "01-entry", modeID: selectedMode.id))
         XCTAssertFalse(selection.records(caseName: "01b-library", modeID: selectedMode.id))
         XCTAssertFalse(selection.records(caseName: "01-entry", modeID: otherMode.id))
 
         let prefixed = VisualSelection(
             environment: [
-                "TEST_RUNNER_\(VisualSelection.recordKey)": "1",
+                "TEST_RUNNER_\(VisualSelection.updateKey)": "1",
                 "TEST_RUNNER_\(VisualSelection.caseKey)": "01-entry",
                 "TEST_RUNNER_\(VisualSelection.modeKey)": selectedMode.id,
             ]
         )
-        XCTAssertTrue(prefixed.isRecording)
+        XCTAssertTrue(prefixed.isUpdating)
         XCTAssertTrue(prefixed.records(caseName: "01-entry", modeID: selectedMode.id))
         XCTAssertFalse(prefixed.records(caseName: "01b-library", modeID: selectedMode.id))
         XCTAssertFalse(prefixed.records(caseName: "01-entry", modeID: otherMode.id))
@@ -208,9 +208,9 @@ final class VisualSnapshotTests: XCTestCase {
         )
 
         let verifySelection = VisualSelection(
-            environment: [VisualSelection.recordKey: "0"]
+            environment: [VisualSelection.updateKey: "0"]
         )
-        XCTAssertFalse(verifySelection.isRecording)
+        XCTAssertFalse(verifySelection.isUpdating)
         let missing = try store.update(
             actualPNG: replacement,
             mode: unreferencedMode,
@@ -300,7 +300,7 @@ final class VisualSnapshotTests: XCTestCase {
                 attach(actualPNG, name: "\(caseName)-actual.png")
                 XCTFail(
                     "missing reference for \(caseName) in \(mode.id) at \(path); "
-                        + "record with \(VisualSelection.recordKey)=1"
+                        + "update with \(VisualSelection.updateKey)=1"
                 )
             case let .unreadableReference(path):
                 attach(actualPNG, name: "\(caseName)-actual.png")

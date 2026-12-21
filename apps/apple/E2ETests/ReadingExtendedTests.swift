@@ -79,7 +79,9 @@ final class ReadingExtendedTests: XCTestCase {
 #if os(macOS)
         throw XCTSkip("reading progress/wash updates are unreliable under XCUI on macOS; tracked separately")
 #endif
-        let app = AppLauncher.launch()
+        // Slow pace makes the pause land on the starting word for a stable
+        // checkpoint, while still recording the place for the relaunch.
+        let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=60000"])
         JourneySteps.openSample(app)
         setSpeed(app, to: "1.2×", label: "Speed 1.2 times")
 
@@ -129,22 +131,24 @@ final class ReadingExtendedTests: XCTestCase {
         let start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
 
         // Scrub to the last words: one commit, then play finishes in a
-        // fraction of a second at the fast scripted voice.
+        // fraction of a second at the fast scripted voice. Visit each stretch
+        // of the document first so windowed layout has measured the slots
+        // around the finish position, then leave the end so the final scrub
+        // computes its scroll target against measured heights.
         JourneySteps.front(app)
-        #if os(macOS)
-        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).click()
-        #else
-        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).tap()
-        #endif
-        waitForPredicate(
-            NSPredicate(format: "value != %@", start),
-            on: progress,
-            timeout: Waits.state,
-            "the scrub did not move the wash"
-        )
+        var current = start
+        for stop in [0.2, 0.4, 0.55, 0.72, 0.96, 0.5, 0.98] {
+            current = try scrub(
+                progress,
+                to: CGVector(dx: 0.5, dy: stop),
+                from: current
+            )
+            Thread.sleep(forTimeInterval: 0.5)
+        }
 
         JourneySteps.tap(app, play)
         waitForLabel("Replay", on: play, timeout: Waits.state, "the finish state did not offer a replay")
+        waitForSettledScroll()
         Artefacts.capture(app, name: "ios-replay", in: self)
     }
 
@@ -268,6 +272,33 @@ final class ReadingExtendedTests: XCTestCase {
         JourneySteps.tap(app, speed)
         JourneySteps.tap(app, speed)
         waitForLabel(label, on: speed, timeout: Waits.state, "the speed did not change")
+    }
+
+    /// Runs one rail scrub commit and returns the new progress value.
+    private func scrub(
+        _ progress: XCUIElement,
+        to offset: CGVector,
+        from previous: String
+    ) throws -> String {
+        let point = progress.coordinate(withNormalizedOffset: offset)
+        #if os(macOS)
+        point.click()
+        #else
+        point.tap()
+        #endif
+        waitForPredicate(
+            NSPredicate(format: "value != %@", previous),
+            on: progress,
+            timeout: Waits.state,
+            "the scrub did not move the wash"
+        )
+        return try XCTUnwrap(progress.value as? String, "the progress element has no value")
+    }
+
+    /// Lets async block-height measurement and finish scrolling settle so
+    /// the recorded and verified frames show the same final layout.
+    private func waitForSettledScroll() {
+        Thread.sleep(forTimeInterval: 2)
     }
 
     /// Waits for the element label to read `expected`.
