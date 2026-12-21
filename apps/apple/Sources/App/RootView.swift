@@ -161,14 +161,12 @@ struct RootView: View {
             }
         }
         #endif
-        #if os(macOS)
-        #if DEBUG || DEVELOPER
+        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
         .task {
             if SnapshotHarness.isEnabled {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
             }
         }
-        #endif
         #endif
     }
 
@@ -177,7 +175,7 @@ struct RootView: View {
     /// launch owns its appearance, locale, and motion, ignoring debug flags and
     /// host settings.
     private var debugAppearance: Appearance? {
-        #if os(macOS) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
         if SnapshotHarness.isEnabled { return SnapshotHarness.appearance }
         #endif
         #if DEBUG || DEVELOPER
@@ -188,7 +186,7 @@ struct RootView: View {
     }
 
     private var debugLocale: Locale? {
-        #if os(macOS) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
         if SnapshotHarness.isEnabled { return Locale(identifier: "en") }
         #endif
         #if DEBUG || DEVELOPER
@@ -199,7 +197,7 @@ struct RootView: View {
     }
 
     private var debugDisablesMotion: Bool {
-        #if os(macOS) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
         if SnapshotHarness.isEnabled { return true }
         #endif
         #if DEBUG || DEVELOPER
