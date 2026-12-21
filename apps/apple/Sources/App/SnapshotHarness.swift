@@ -229,7 +229,7 @@ enum SnapshotHarness {
                     // queue; the progress state lives between the press and the
                     // open. iOS has no public in-process event injection, so its
                     // adapter invokes the same sample-open path the button uses.
-                    try SnapshotCapture.triggerPrimaryAction(app: context.app, name: "02-entry-progress")
+                    try await SnapshotCapture.triggerPrimaryAction(app: context.app, name: "02-entry-progress")
                     await pause(0.35)
                 }
             ),
@@ -251,6 +251,7 @@ enum SnapshotHarness {
                 },
                 prepare: { context in
                     let session = try requireSession(context, "04-playing")
+                    session.detachVoiceWashCallbacks()
                     session.togglePlay()
                     await pause(0.4)
                 }

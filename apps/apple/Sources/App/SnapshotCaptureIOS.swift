@@ -72,7 +72,7 @@ enum SnapshotCapture {
     /// UIKit has no public in-process event injection for a SwiftUI button, so
     /// invoke the same sample-document path the entry screen's Open button
     /// takes. This is the iOS counterpart of the macOS synthetic click.
-    static func triggerPrimaryAction(app: AppModel, name: String) throws {
+    static func triggerPrimaryAction(app: AppModel, name: String) async throws {
         guard mainWindow() != nil else {
             throw SnapshotError.missingWindow(name)
         }

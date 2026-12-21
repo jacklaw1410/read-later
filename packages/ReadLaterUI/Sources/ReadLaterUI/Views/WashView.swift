@@ -579,9 +579,15 @@ struct _WashableTextView: NSViewRepresentable {
             (textView as? _WashedTextView)?.updateMarkerButton()
         }
         context.coordinator.applyMarks(marks, to: textView)
-        if followsWash, marks != context.coordinator.lastRevealedMarks {
-            context.coordinator.lastRevealedMarks = marks
-            DispatchQueue.main.async { revealWash(in: textView) }
+        if followsWash {
+            if marks != context.coordinator.lastRevealedMarks {
+                context.coordinator.lastRevealedMarks = marks
+                DispatchQueue.main.async { revealWash(in: textView) }
+            }
+        } else {
+            // Losing the wash and later regaining it at the same word must
+            // reveal again; keeping the old marks would skip the scroll.
+            context.coordinator.lastRevealedMarks = []
         }
     }
 

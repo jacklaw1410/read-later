@@ -69,8 +69,7 @@ enum SnapshotCapture {
     ///
     /// The button is found in this process's own accessibility tree, so the
     /// click follows the layout instead of a remembered coordinate.
-    static func triggerPrimaryAction(app: AppModel, name: String) throws {
-        _ = app
+    static func triggerPrimaryAction(app: AppModel, name: String) async throws {
         guard let window = mainWindow() else {
             throw SnapshotError.missingWindow(name)
         }
@@ -83,6 +82,10 @@ enum SnapshotCapture {
         let width = window.frame.width
         for fraction in stride(from: 0.52, through: 0.80, by: 0.035) {
             click(at: NSPoint(x: width / 2, y: height * (1 - fraction)), in: window)
+            await SnapshotHarness.pause(0.05)
+            // Stop once the reader opens; later clicks in the sweep would hit
+            // the reader or start a second open and make the frame vary.
+            if app.session != nil { return }
         }
     }
 
