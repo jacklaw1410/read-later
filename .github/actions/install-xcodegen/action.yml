@@ -1,0 +1,29 @@
+name: Install XcodeGen
+description: Install the pinned XcodeGen version and assert the documented version.
+
+runs:
+  using: composite
+  steps:
+    - name: install and assert XcodeGen 2.46.0
+      shell: bash
+      run: |
+        version="2.46.0"
+        sha256="4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
+        archive="$RUNNER_TEMP/xcodegen-$version.zip"
+        extracted="$RUNNER_TEMP/xcodegen-$version"
+        prefix="$RUNNER_TEMP/xcodegen-prefix-$version"
+        curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+          "https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip" \
+          -o "$archive"
+        echo "$sha256  $archive" | shasum -a 256 -c -
+        rm -rf "$extracted" "$prefix"
+        mkdir -p "$extracted" "$prefix"
+        unzip -q "$archive" -d "$extracted"
+        PREFIX="$prefix" bash "$extracted/xcodegen/install.sh"
+        echo "$prefix/bin" >> "$GITHUB_PATH"
+        actual="$("$prefix/bin/xcodegen" --version)"
+        if [ "$actual" != "Version: $version" ]; then
+          echo "::error::expected XcodeGen Version: $version, got: $actual"
+          exit 1
+        fi
+        echo "$actual"
