@@ -170,10 +170,17 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         .onChange(of: returnToken) {
             handleReturnTokenChange()
         }
+        .onChange(of: washBlockID) {
+            ensureWashBlockPreparedIfFollowing()
+        }
         .onChange(of: autoScroll) {
             reconcileMounts()
+            ensureWashBlockPreparedIfFollowing()
         }
         .onChange(of: isScrubbing) {
+            reconcileMounts()
+        }
+        .onChange(of: playback.status) {
             reconcileMounts()
         }
     }
@@ -475,6 +482,21 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         requestScroll(to: target, animated: true)
     }
 
+    private func ensureWashBlockPreparedIfFollowing() {
+        guard autoScroll, !isScrubbing, let id = washBlockID, var next = layout else { return }
+        let slotID = ReaderSlotID.block(id)
+        guard !next.isMounted(slotID) else { return }
+        let oldOffset = next.offset
+        guard let target = next.scroll(to: slotID) else { return }
+        let direction = Self.scrollDirection(from: oldOffset, to: target)
+        if scrollDirection != direction {
+            scrollDirection = direction
+        }
+        layout = next
+        reconcileMounts(with: next)
+        requestScroll(to: target, animated: false)
+    }
+
     private func resetForDocumentChange() {
         scrollRequest = nil
         layout = nil
@@ -513,7 +535,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         if let current = target ?? layout {
             _ = next.reconcile(
                 layout: current,
-                following: autoScroll && !isScrubbing,
+                following: autoScroll && playback.isPlaying && !isScrubbing,
                 direction: scrollDirection
             )
             if next.hasPending {
