@@ -657,9 +657,10 @@ jobs:
           retention-days: 14
 
   # Runs the committed visual baselines against the Developer app built once
-  # by build-developer-macos. Verify is the default: READ_LATER_VISUAL_RECORD
-  # is not set, so a missing or changed capture fails and attaches the actual
-  # capture plus a diff image to the result bundle.
+  # by build-developer-macos. Both macOS modes run in one pass. Verify is the
+  # default: READ_LATER_VISUAL_RECORD is not set, so a missing or changed
+  # capture fails and attaches the actual capture plus a diff image to the
+  # result bundle.
   visual-macos:
     name: visual (macos)
     if: >-
@@ -672,6 +673,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
+      - name: report runner OS and Xcode build
+        run: |
+          OS_VERSION="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          XCODE_VERSION="$(xcodebuild -version | paste -sd ' ' -)"
+          echo "Runner OS: macOS $OS_VERSION"
+          echo "Xcode: $XCODE_VERSION"
+          {
+            echo "### visual (macOS) environment"
+            echo
+            echo "| Runner OS | Xcode |"
+            echo "|---|---|"
+            echo "| macOS $OS_VERSION | $XCODE_VERSION |"
+          } >> "$GITHUB_STEP_SUMMARY"
       # Slim consumer: no xcodegen install, no package resolution, no
       # build caches. The producer ships the generated project in the
       # artifact; this job selects Xcode, unzips, and runs the visual scheme.
@@ -688,7 +702,7 @@ jobs:
           ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
           ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
-      - name: run visual suite (macOS light)
+      - name: run visual suite (macOS light and dark)
         working-directory: apps/apple
         env:
           # Explicit verify default. Record mode is opt-in on a workstation.
@@ -721,8 +735,8 @@ jobs:
             echo "::error::$FAILED visual tests failed"
             exit 1
           fi
-          if [ "$TOTAL" -ne 3 ]; then
-            echo "::error::visual suite ran $TOTAL tests; expected 3"
+          if [ "$TOTAL" -ne 4 ]; then
+            echo "::error::visual suite ran $TOTAL tests; expected 4"
             exit 1
           fi
           if [ "$SKIPPED" -gt 0 ]; then

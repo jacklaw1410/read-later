@@ -72,6 +72,26 @@ final class VisualSnapshotTests: XCTestCase {
         }
     }
 
+    /// Proves the mode matrix lists both macOS appearances and pins the
+    /// selected appearance on the harness launch.
+    func test_visualModesIncludeBothMacOSAppearances() {
+        XCTAssertEqual(
+            VisualMode.all.map(\.id),
+            ["macos-430x760-light", "macos-430x760-dark"]
+        )
+        for mode in VisualMode.all {
+            let arguments = Self.launchArguments(
+                for: mode,
+                snapshots: URL(fileURLWithPath: "/tmp/snapshots"),
+                store: URL(fileURLWithPath: "/tmp/store")
+            )
+            XCTAssertTrue(
+                arguments.contains("--debug.appearance=\(mode.appearance)"),
+                "mode \(mode.id) must pin its appearance on the harness launch"
+            )
+        }
+    }
+
     /// Proves two record-mode invariants without launching the app:
     /// record mode writes only the selected case/mode pair, and verify mode
     /// never creates a missing reference.
@@ -286,6 +306,19 @@ final class VisualSnapshotTests: XCTestCase {
         add(attachment)
     }
 
+    private static func launchArguments(
+        for mode: VisualMode,
+        snapshots: URL,
+        store: URL
+    ) -> [String] {
+        [
+            "--debug.snapshot=\(snapshots.path)",
+            "--debug.storeDir=\(store.path)",
+            "--debug.preset=e2e",
+            "--debug.appearance=\(mode.appearance)",
+        ]
+    }
+
     private func captureMode(_ mode: VisualMode) throws -> HarnessCapture {
         let fileManager = FileManager.default
         let root = fileManager.temporaryDirectory
@@ -302,11 +335,11 @@ final class VisualSnapshotTests: XCTestCase {
         defer { try? fileManager.removeItem(at: root) }
 
         let app = XCUIApplication()
-        app.launchArguments = [
-            "--debug.snapshot=\(snapshots.path)",
-            "--debug.storeDir=\(store.path)",
-            "--debug.preset=e2e",
-        ]
+        app.launchArguments = Self.launchArguments(
+            for: mode,
+            snapshots: snapshots,
+            store: store
+        )
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         app.launch()
         defer { app.terminate() }
