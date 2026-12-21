@@ -1,6 +1,20 @@
 import ReadLaterCore
 import SwiftUI
 
+/// Height reports from the mounted slots inside the fixed-height canvas.
+/// Preferences cannot cross the hosting-view boundary, so the canvas reads
+/// these and hands the batch to the Reader.
+struct ReaderSlotHeightKey: PreferenceKey {
+    static let defaultValue: [ReaderSlotID: CGFloat] = [:]
+
+    static func reduce(
+        value: inout [ReaderSlotID: CGFloat],
+        nextValue: () -> [ReaderSlotID: CGFloat]
+    ) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 /// Reads a document in order. The body renders `input.blocks`; notes
 /// render in a `Notes` section at the end. The caller owns the player and any
 /// overlay: the player sits below the scroll view, the overlay layers on top.
@@ -36,16 +50,18 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     private let player: () -> Player
     private let overlay: () -> Overlay
 
-    @State private var holdDetector = HoldDetector()
-    @State private var userDriving = false
-    @State private var didMarkEntered = false
-    /// Block frames in the hosted document's coordinate space, measured inside
-    /// `ReaderDocument`. Both scroll surfaces scroll the document, so these
-    /// stay valid.
-    @State private var blockFrames: [Int: CGRect] = [:]
+    /// Viewport metrics written by the platform scroll coordinator on every
+    /// tick without invalidating SwiftUI state.
+    @State private var viewport = ReaderViewportState()
+    /// Pure slot geometry and mounted window. Nil until the real viewport
+    /// size arrives, so opening never lays out the whole document.
+    @State private var layout: ReaderLayout?
     @State private var scrollRequest: ReaderScrollRequest?
+    @State private var scrollToken = 0
+    @State private var didMarkEntered = false
     /// One per open: records `reader.first_frame` on the first presented frame.
     @State private var firstFrameProbe: ReaderFirstFrameProbe?
+    @State private var firstFrameProbeStarted = false
 
     public init(
         input: ReaderInput,
@@ -105,6 +121,17 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         input.blocks.first { $0.washCursor.wordIndex != nil }?.id
     }
 
+    /// Open around a saved word deep in the article, but leave the first word
+    /// at the top so a fresh open shows the header as before. A saved word at
+    /// the first position of a later block still anchors to that block.
+    private var initialAnchorSlotID: ReaderSlotID? {
+        guard let blockID = washBlockID,
+              let item = input.blocks.first(where: { $0.id == blockID }),
+              let wordIndex = item.washCursor.wordIndex else { return nil }
+        if wordIndex == 0, blockID == input.blocks.first?.id { return nil }
+        return .block(blockID)
+    }
+
     public var body: some View {
         ZStack {
             VStack(spacing: 0) {
@@ -121,20 +148,115 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             telemetry.markReaderEntered(source: source.rawValue)
             let probe = ReaderFirstFrameProbe(telemetry: telemetry, since: since)
             firstFrameProbe = probe
-            probe.start()
+            startFirstFrameProbeIfReady()
         }
         .onDisappear {
             // Closing before the first tick must not report a paint.
             firstFrameProbe?.stop()
         }
+        .onChange(of: layout != nil) {
+            if layout != nil {
+                startFirstFrameProbeIfReady()
+            }
+        }
+        .onChange(of: input.document.id) {
+            resetForDocumentChange()
+        }
+        .onChange(of: returnToken) {
+            handleReturnTokenChange()
+        }
+        .onChange(of: washBlockID) {
+            ensureWashBlockPreparedIfFollowing()
+        }
+        .onChange(of: autoScroll) {
+            if autoScroll {
+                ensureWashBlockPreparedIfFollowing()
+            }
+        }
     }
 
     // MARK: - Reader surface
 
-    /// The reader body. Both platforms draw the same document and hand it to
-    /// the same platform-owned scroll surface.
-    private func readerDocument() -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    /// Both platforms draw the same document inside a platform scroll view
+    /// that owns the real frames. SwiftUI's `ScrollView` only repositions its
+    /// hosted layers, which leaves the embedded text views at unscrolled
+    /// frames, so AppKit and UIKit hit-testing never finds them where they are
+    /// drawn. Here AppKit and UIKit own the scroll, so frames, drawing, hit
+    /// testing, and accessibility all agree.
+    private var readerSurface: some View {
+        ReaderScrollSurface(
+            content: readerCanvasContent(),
+            layout: layout,
+            washSlotID: washBlockID.map(ReaderSlotID.block),
+            scrollRequest: scrollRequest,
+            viewportState: viewport,
+            autoScroll: autoScroll,
+            isScrubbing: isScrubbing,
+            onViewportChange: { size, offset in
+                handleViewportChange(size, offset: offset)
+            },
+            onWindowChange: { offset in
+                handleWindowChange(offset)
+            },
+            onHold: onHold,
+            onWashVisibilityChange: onWashVisibilityChanged,
+            onEscape: onDismissOverlay
+        )
+    }
+
+    @ViewBuilder
+    private func readerCanvasContent() -> some View {
+        if let layout {
+            readerCanvas(layout)
+        } else {
+            Color.clear.frame(height: 1)
+        }
+    }
+
+    /// Fixed-height canvas: unmounted slots are lightweight placeholders that
+    /// reserve their layout height and create no Block content or platform
+    /// text control. Only mounted slots create real Block views.
+    private func readerCanvas(_ layout: ReaderLayout) -> some View {
+        let mounted = Set(layout.mountedIDs)
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: layout.viewportWidth, height: layout.contentHeight)
+            ForEach(layout.slots, id: \.id) { slot in
+                if mounted.contains(slot.id) {
+                    slotContent(for: slot)
+                        .frame(width: layout.columnWidth, alignment: .leading)
+                        // The ZStack proposes the whole canvas height to each
+                        // child. Fix vertical size to the slot's own ideal
+                        // height so flexible content cannot stretch.
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: ReaderSlotHeightKey.self,
+                                    value: [slot.id: geo.size.height]
+                                )
+                            }
+                        }
+                        .offset(x: layout.columnOriginX, y: slot.minY)
+                } else {
+                    Color.clear
+                        .frame(width: layout.columnWidth, height: slot.height)
+                        .offset(x: layout.columnOriginX, y: slot.minY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(width: layout.viewportWidth, height: layout.contentHeight, alignment: .topLeading)
+        .onPreferenceChange(ReaderSlotHeightKey.self) { heights in
+            DispatchQueue.main.async {
+                handleMeasuredHeights(heights)
+            }
+        }
+    }
+
+    private var headerContent: some View {
+        VStack(alignment: .leading, spacing: ReaderMetrics.paragraphGap) {
             Text(input.document.title)
                 .font(Theme.title())
                 .foregroundStyle(Theme.ink)
@@ -143,7 +265,48 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 .font(Theme.caption())
                 .foregroundStyle(Theme.inkSecondary)
                 .padding(.bottom, 12)
-            ForEach(input.blocks) { item in
+        }
+    }
+
+    private var notesHeadingContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Notes")
+                .font(Theme.mono())
+                .foregroundStyle(Theme.inkSecondary)
+            Divider()
+        }
+        .padding(.top, 18)
+    }
+
+    private func noteRow(_ note: ReadLaterCore.Block) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            WashableText(
+                text: note.text,
+                slots: [],
+                washCursor: BlockWashState(),
+                playback: PlaybackState(),
+                style: .note
+            ) { _, word in
+                onTapWord(note.id, nil, word)
+            }
+        }
+    }
+
+    private func blockInput(for id: Int) -> ReaderBlockInput? {
+        input.blocks.first { $0.id == id }
+    }
+
+    private func noteBlock(for id: Int) -> ReadLaterCore.Block? {
+        input.blockRoles.noteBlocks.first { $0.id == id }
+    }
+
+    @ViewBuilder
+    private func slotContent(for slot: ReaderLayout.Slot) -> some View {
+        switch slot.id {
+        case .header:
+            headerContent
+        case .block(let id):
+            if let item = blockInput(for: id) {
                 BlockView(
                     block: item.block,
                     washCursor: item.washCursor,
@@ -156,82 +319,168 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                     onTapNote: onTapNote,
                     onOpenOriginal: openOriginalAction(for: item.block)
                 )
-                .id(item.id)
-                .background {
-                    // The scroll surface aims the return-to-wash scroll at the
-                    // block's centre and decides whether the wash is on screen,
-                    // so it needs every block's frame on both platforms.
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: ReaderBlockFrameKey.self,
-                            value: [item.id: geo.frame(in: .named(ReaderDocumentSpace.name))]
-                        )
-                    }
-                }
             }
-            if !input.blockRoles.noteBlocks.isEmpty {
-                notesSection
+        case .notesHeading:
+            notesHeadingContent
+        case .note(let id):
+            if let note = noteBlock(for: id) {
+                noteRow(note)
             }
         }
-        .padding(.horizontal, Theme.screenGutter)
-        .padding(.vertical, Theme.breathingRoom)
-        .frame(maxWidth: Theme.maxLineWidth)
-        .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    /// Both platforms draw the same document inside a platform scroll view
-    /// that owns the real frames. SwiftUI's `ScrollView` only repositions its
-    /// hosted layers, which leaves the embedded text views at unscrolled
-    /// frames, so AppKit and UIKit hit-testing never finds them where they are
-    /// drawn. Here AppKit and UIKit own the scroll, so frames, drawing, hit
-    /// testing, and accessibility all agree.
-    private var readerSurface: some View {
-        ReaderScrollSurface(
-            content: ReaderDocument(
-                content: readerDocument(),
-                blockFrames: $blockFrames
-            ),
-            blockFrames: blockFrames,
-            washBlockID: washBlockID,
-            scrollRequest: scrollRequest,
-            onOffsetChange: { offset in
-                if holdDetector.scrollEvent(
-                    offset: offset,
-                    isDriving: userDriving,
-                    isFollowing: autoScroll && !isScrubbing
-                ) {
-                    onHold()
-                }
-            },
-            onUserDrivingChange: { driving in
-                userDriving = driving
-                if !driving { holdDetector.endGesture() }
-            },
-            onWashVisibilityChange: onWashVisibilityChanged,
-            onEscape: onDismissOverlay
+    // MARK: - Layout and scroll state
+
+    private var layoutMetrics: ReaderLayout.Metrics {
+        ReaderLayout.Metrics(
+            maxLineWidth: Theme.maxLineWidth,
+            horizontalGutter: Theme.screenGutter,
+            verticalPadding: Theme.breathingRoom,
+            bodySize: Theme.bodySize,
+            bodyLineHeight: Theme.bodyLine,
+            titleSize: Theme.titleSize,
+            titleLineHeight: Theme.titleLine,
+            captionSize: Theme.captionSize,
+            captionLineHeight: Theme.captionSize * 1.4,
+            codeSize: Theme.codeSize,
+            blockSpacing: ReaderMetrics.paragraphGap,
+            noteSpacing: 8,
+            notesHeadingTopPadding: 18
         )
-        .onChange(of: returnToken) {
-            guard returnToken > 0, let id = washBlockID else { return }
-            scrollRequest = ReaderScrollRequest(token: returnToken, blockID: id)
+    }
+
+    private func layoutItems() -> [ReaderLayoutItem] {
+        var items: [ReaderLayoutItem] = []
+        items.reserveCapacity(input.blocks.count + input.blockRoles.noteBlocks.count + 2)
+        items.append(ReaderLayoutItem(
+            id: .header,
+            kind: .header,
+            text: input.document.title + "\n" + metaLine
+        ))
+        for item in input.blocks {
+            items.append(ReaderLayoutItem(
+                id: .block(item.id),
+                kind: .block(item.block.kind),
+                text: item.block.text,
+                isTrackingPixel: item.block.isTrackingPixel
+            ))
+        }
+        if !input.blockRoles.noteBlocks.isEmpty {
+            items.append(ReaderLayoutItem(
+                id: .notesHeading,
+                kind: .notesHeading,
+                text: "Notes"
+            ))
+            for note in input.blockRoles.noteBlocks {
+                items.append(ReaderLayoutItem(
+                    id: .note(note.id),
+                    kind: .note,
+                    text: note.text
+                ))
+            }
+        }
+        return items
+    }
+
+    private func requestScroll(to offset: CGFloat, animated: Bool) {
+        // Keep the out-of-band viewport offset in step with the requested
+        // target so a measurement callback that lands before the platform
+        // scroll view reports its new bounds still anchors to the target.
+        viewport.offset = offset
+        scrollToken = scrollToken + 1
+        scrollRequest = ReaderScrollRequest(
+            token: scrollToken,
+            offset: offset,
+            animated: animated
+        )
+    }
+
+    private func handleViewportChange(_ size: CGSize, offset: CGFloat) {
+        guard size.width > 0, size.height > 0 else { return }
+        if layout == nil {
+            let next = ReaderLayout(
+                items: layoutItems(),
+                metrics: layoutMetrics,
+                viewportWidth: size.width,
+                viewportHeight: size.height,
+                offset: offset,
+                anchor: initialAnchorSlotID
+            )
+            layout = next
+            if abs(next.offset - offset) > 0.5 {
+                requestScroll(to: next.offset, animated: false)
+            }
+            return
+        }
+        guard var next = layout else { return }
+        let changed = next.setViewport(
+            width: size.width,
+            height: size.height,
+            offset: offset
+        )
+        guard changed else { return }
+        layout = next
+        if abs(next.offset - offset) > 0.5 {
+            requestScroll(to: next.offset, animated: false)
         }
     }
 
-    private var notesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Notes")
-                .font(Theme.mono())
-                .foregroundStyle(Theme.inkSecondary)
-            Divider()
-            ForEach(input.blockRoles.noteBlocks) { note in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    WashableText(text: note.text, slots: [], washCursor: BlockWashState(), playback: PlaybackState(), style: .note) { _, word in
-                        onTapWord(note.id, nil, word)
-                    }
-                }
-                .id(note.id)
-            }
+    private func handleWindowChange(_ offset: CGFloat) {
+        guard var next = layout else { return }
+        _ = next.setOffset(offset)
+        guard next != layout else { return }
+        layout = next
+    }
+
+    private func handleMeasuredHeights(_ heights: [ReaderSlotID: CGFloat]) {
+        guard var next = layout, viewport.width > 0, viewport.height > 0 else { return }
+        // The coordinator tracks the live offset locally between window
+        // crossings; sync it before anchor correction so the correction is
+        // relative to the real viewport top.
+        _ = next.setOffset(viewport.offset)
+        let change = next.recordMeasuredHeights(heights)
+        guard change.changed else { return }
+        layout = next
+        if abs(change.offsetCorrection) > 0.01 {
+            requestScroll(to: next.offset, animated: false)
         }
-        .padding(.top, 18)
+    }
+
+    private func handleReturnTokenChange() {
+        guard returnToken > 0, let id = washBlockID, var next = layout else { return }
+        guard let target = next.scroll(to: .block(id)) else { return }
+        layout = next
+        requestScroll(to: target, animated: true)
+    }
+
+    private func ensureWashBlockPreparedIfFollowing() {
+        guard autoScroll, !isScrubbing, let id = washBlockID, var next = layout else { return }
+        let slotID = ReaderSlotID.block(id)
+        guard !next.isMounted(slotID) else { return }
+        guard let target = next.scroll(to: slotID) else { return }
+        layout = next
+        requestScroll(to: target, animated: false)
+    }
+
+    private func resetForDocumentChange() {
+        scrollRequest = nil
+        layout = nil
+        guard viewport.width > 0, viewport.height > 0 else { return }
+        let next = ReaderLayout(
+            items: layoutItems(),
+            metrics: layoutMetrics,
+            viewportWidth: viewport.width,
+            viewportHeight: viewport.height,
+            offset: 0,
+            anchor: initialAnchorSlotID
+        )
+        layout = next
+        requestScroll(to: next.offset, animated: false)
+    }
+
+    private func startFirstFrameProbeIfReady() {
+        guard !firstFrameProbeStarted, layout != nil, let probe = firstFrameProbe else { return }
+        firstFrameProbeStarted = true
+        probe.start()
     }
 }
-

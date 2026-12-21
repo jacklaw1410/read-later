@@ -774,14 +774,14 @@ final class InteractionPerformanceTests: XCTestCase {
         let block = linkedBlock(app)
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(
-            block.waitForExistence(timeout: Waits.screen),
-            "the linked-word block never surfaced"
+            wash.waitForExistence(timeout: Waits.screen),
+            "the reader body did not appear"
         )
         for _ in 0 ..< 15 {
             if block.exists, block.isHittable { return }
             wash.swipeUp()
         }
-        XCTAssertTrue(block.isHittable, "the linked-word block is not hittable")
+        XCTAssertTrue(block.exists && block.isHittable, "the linked-word block never surfaced")
     }
 
     private func hitCard(_ app: XCUIApplication) -> XCUIElement {
