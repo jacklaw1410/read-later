@@ -197,7 +197,7 @@ A journey can override one field of the preset:
 |---|---|
 | `--debug.reset` | `store`, `defaults`, `all` |
 | `--debug.voice` | `system`, `scripted` |
-| `--debug.voice-pace` | milliseconds per word, 20 to 1000, default 80 |
+| `--debug.voice-pace` | milliseconds per word, 20 to 60000, default 80 |
 | `--debug.animations` | `on`, `off` |
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
