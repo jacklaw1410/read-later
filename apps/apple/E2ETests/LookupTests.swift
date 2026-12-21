@@ -44,12 +44,8 @@ final class LookupTests: XCTestCase {
         let block = app.textViews.matching(
             NSPredicate(format: "value CONTAINS[c] %@ OR label CONTAINS[c] %@", "zxqv", "zxqv")
         ).firstMatch
-        XCTAssertTrue(
-            block.waitForExistence(timeout: Waits.screen),
-            "the linked-word block never surfaced"
-        )
         scrollIntoView(app, element: block)
-        XCTAssertTrue(block.isHittable, "the linked-word block is not hittable")
+        XCTAssertTrue(block.exists && block.isHittable, "the linked-word block never surfaced")
 
         let rendered = words(in: JourneySteps.displayed(block))
         XCTAssertTrue(rendered.contains("susurrus"), "the block does not render susurrus")

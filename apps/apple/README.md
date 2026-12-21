@@ -183,10 +183,11 @@ open -n ./build/Build/Products/Developer/ReadLater.app --args \
   --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
-The harness forces light appearance, `en` locale and disabled animations inside
-the app, ignoring debug flags and host settings, and writes
-`snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
-capture or readiness check fails.
+The harness pins light appearance by default, `en` locale and disabled
+animations inside the app, ignoring host settings. Pass
+`--debug.appearance=dark` after the preset to capture the dark appearance. It
+writes `snapshot-complete.json` after the final case, or `snapshot-failed.json`
+when a capture or readiness check fails.
 
 PNGs land in `/tmp/rlsnap`. This is the canonical Developer invocation from
 root README §7. Running the binary directly produces no captures. Use `open -n`.
