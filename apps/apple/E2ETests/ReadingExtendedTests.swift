@@ -147,6 +147,7 @@ final class ReadingExtendedTests: XCTestCase {
 
         JourneySteps.tap(app, play)
         waitForLabel("Replay", on: play, timeout: Waits.state, "the finish state did not offer a replay")
+        waitForSettledScroll(app)
         Artefacts.capture(app, name: "ios-replay", in: self)
     }
 
@@ -270,6 +271,27 @@ final class ReadingExtendedTests: XCTestCase {
         JourneySteps.tap(app, speed)
         JourneySteps.tap(app, speed)
         waitForLabel(label, on: speed, timeout: Waits.state, "the speed did not change")
+    }
+
+    /// Waits until auto-scroll stops moving the document before a capture.
+    private func waitForSettledScroll(_ app: XCUIApplication, timeout: TimeInterval = Waits.state) {
+        let anchor = app.staticTexts["Notes"].firstMatch
+        XCTAssertTrue(anchor.waitForExistence(timeout: Waits.screen), "the Notes heading is missing")
+        let deadline = Date().addingTimeInterval(timeout)
+        var previous = anchor.frame.minY
+        var stableSamples = 0
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+            let current = anchor.frame.minY
+            if abs(current - previous) <= 0.5 {
+                stableSamples += 1
+                if stableSamples >= 2 { return }
+            } else {
+                stableSamples = 0
+            }
+            previous = current
+        }
+        XCTFail("the reader scroll did not settle")
     }
 
     /// Waits for the element label to read `expected`.
