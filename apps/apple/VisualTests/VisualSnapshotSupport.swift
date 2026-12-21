@@ -1,23 +1,47 @@
-#if os(macOS)
-import AppKit
 import Foundation
 import SnapshotTesting
+#if os(macOS)
+import AppKit
+typealias VisualImage = NSImage
+#elseif os(iOS)
+import UIKit
+typealias VisualImage = UIImage
+#endif
 
-/// One visual mode. Its directory name is `<venue>-<viewport or device>-<appearance>`.
+/// One visual mode. Its directory name is `<venue>[-<viewport>]-<appearance>`.
 struct VisualMode: Sendable, Equatable {
     let venue: String
-    let viewport: String
+    let viewport: String?
     let appearance: String
 
-    var id: String {
-        "\(venue)-\(viewport)-\(appearance)"
+    init(venue: String, viewport: String? = nil, appearance: String) {
+        self.venue = venue
+        self.viewport = viewport
+        self.appearance = appearance
     }
 
-    /// Modes the suite runs today. iOS capture arrives in a separate ticket;
-    /// it appends here when its harness support lands.
+    var id: String {
+        var components = [venue]
+        if let viewport { components.append(viewport) }
+        components.append(appearance)
+        return components.joined(separator: "-")
+    }
+
+    var runsOnCurrentPlatform: Bool {
+#if os(macOS)
+        venue == "macos"
+#elseif os(iOS)
+        venue == "iphone17"
+#else
+        false
+#endif
+    }
+
     static let all: [VisualMode] = [
         VisualMode(venue: "macos", viewport: "430x760", appearance: "light"),
-        VisualMode(venue: "macos", viewport: "430x760", appearance: "dark")
+        VisualMode(venue: "macos", viewport: "430x760", appearance: "dark"),
+        VisualMode(venue: "iphone17", appearance: "light"),
+        VisualMode(venue: "iphone17", appearance: "dark")
     ]
 }
 
@@ -93,7 +117,7 @@ enum VisualUpdate: Equatable {
 }
 
 /// Reads, compares and records baselines one mode/case pair at a time.
-/// Comparison goes through swift-snapshot-testing's NSImage diffing; the thin
+/// Comparison goes through swift-snapshot-testing's image diffing; the thin
 /// wrapper keeps the committed file name exactly `<case-name>.png` and makes
 /// verify mode structurally unable to write.
 struct VisualReferenceStore {
@@ -142,16 +166,16 @@ struct VisualReferenceStore {
             return .missingReference(path: url.path)
         }
         guard let referenceData = try? Data(contentsOf: url),
-            let reference = NSImage(data: referenceData)
+            let reference = VisualImage(data: referenceData)
         else {
             return .unreadableReference(path: url.path)
         }
-        guard let actual = NSImage(data: actualPNG) else {
+        guard let actual = VisualImage(data: actualPNG) else {
             return .unreadableCapture
         }
 
         let precision = VisualTolerance.precision(for: caseName)
-        let diffing = Diffing<NSImage>.image(
+        let diffing = Diffing<VisualImage>.image(
             precision: precision,
             perceptualPrecision: precision
         )
@@ -187,4 +211,3 @@ struct VisualReferenceStore {
         return .mismatch(message: message, attachments: attachments)
     }
 }
-#endif

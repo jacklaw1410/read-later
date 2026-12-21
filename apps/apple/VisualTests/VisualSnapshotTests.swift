@@ -1,5 +1,5 @@
-#if os(macOS)
-import AppKit
+import CoreGraphics
+import ImageIO
 import XCTest
 
 final class VisualSnapshotTests: XCTestCase {
@@ -33,10 +33,13 @@ final class VisualSnapshotTests: XCTestCase {
         let selection = VisualSelection()
         validate(selection: selection)
 
-        let modes = VisualMode.all.filter { selection.includes(modeID: $0.id) }
+        let modes = VisualMode.all.filter {
+            $0.runsOnCurrentPlatform && selection.includes(modeID: $0.id)
+        }
         XCTAssertFalse(modes.isEmpty, "no visual mode selected")
 
         let expectedPNGFiles = Set(Self.expectedCases.map { "\($0).png" })
+        var capturesByMode: [String: HarnessCapture] = [:]
         for mode in modes {
             let capture: HarnessCapture
             do {
@@ -45,6 +48,7 @@ final class VisualSnapshotTests: XCTestCase {
                 XCTFail("snapshot harness failed for \(mode.id): \(error)")
                 continue
             }
+            capturesByMode[mode.id] = capture
 
             XCTAssertEqual(
                 capture.marker.captured,
@@ -70,14 +74,30 @@ final class VisualSnapshotTests: XCTestCase {
                 handle(update, actualPNG: png, caseName: caseName, mode: mode)
             }
         }
+
+        for (lightID, darkID) in [
+            ("macos-430x760-light", "macos-430x760-dark"),
+            ("iphone17-light", "iphone17-dark"),
+        ] {
+            if let light = capturesByMode[lightID], let dark = capturesByMode[darkID] {
+                XCTAssertNotEqual(
+                    light.pngs,
+                    dark.pngs,
+                    "\(lightID) and \(darkID) captures must differ; --debug.appearance was not applied"
+                )
+            }
+        }
     }
 
-    /// Proves the mode matrix lists both macOS appearances and pins the
+    /// Proves the mode matrix lists both platforms' appearances and pins the
     /// selected appearance on the harness launch.
-    func test_visualModesIncludeBothMacOSAppearances() {
+    func test_visualModesCoverPlatformsAndAppearances() {
         XCTAssertEqual(
             VisualMode.all.map(\.id),
-            ["macos-430x760-light", "macos-430x760-dark"]
+            [
+                "macos-430x760-light", "macos-430x760-dark",
+                "iphone17-light", "iphone17-dark",
+            ]
         )
         for mode in VisualMode.all {
             let arguments = Self.launchArguments(
@@ -397,8 +417,13 @@ final class VisualSnapshotTests: XCTestCase {
         context.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
         let image = try XCTUnwrap(context.makeImage())
-        let representation = NSBitmapImageRep(cgImage: image)
-        return try XCTUnwrap(representation.representation(using: .png, properties: [:]))
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 }
 
@@ -433,4 +458,3 @@ private enum VisualHarnessError: Error, CustomStringConvertible {
         }
     }
 }
-#endif
