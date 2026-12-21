@@ -61,7 +61,9 @@ enum SnapshotCapture {
         var seen = Set<ObjectIdentifier>()
         while let controller = stack.popLast() {
             guard seen.insert(ObjectIdentifier(controller)).inserted else { continue }
-            if let presented = controller.presentedViewController, !presented.isBeingDismissed {
+            if let presented = controller.presentedViewController,
+                !presented.isBeingDismissed,
+                !presented.isBeingPresented {
                 return true
             }
             stack.append(contentsOf: controller.children)
