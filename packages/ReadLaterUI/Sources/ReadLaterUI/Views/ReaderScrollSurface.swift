@@ -5,76 +5,40 @@ import UIKit
 #endif
 import SwiftUI
 
-/// A request to centre a block in the reader viewport. The token lets the
-/// surface tell a new request from the previous one.
+/// A request to set the platform scroll view's content offset. The token lets
+/// the surface tell a new request from the previous one.
 struct ReaderScrollRequest: Equatable {
     var token: Int
-    var blockID: Int
+    var offset: CGFloat
+    var animated: Bool
 }
 
-/// Content-space frames for every reader block, measured inside the hosted
-/// document so the scroll surface can aim the return-to-wash scroll and decide
-/// whether the wash is on screen.
-struct ReaderBlockFrameKey: PreferenceKey {
-    static var defaultValue: [Int: CGRect] { [:] }
-
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
-/// Whether the wash block sits inside the viewport. Both platforms read the
-/// same frames and offsets, so the rule lives in one place.
-enum ReaderWashVisibility {
-    static func isVisible(
-        washBlockID: Int?,
-        blockFrames: [Int: CGRect],
-        offset: CGFloat,
-        viewportHeight: CGFloat
-    ) -> Bool {
-        guard let washBlockID, let frame = blockFrames[washBlockID], viewportHeight > 0 else {
-            return true
-        }
-        let onScreen = frame.midY - offset
-        return onScreen >= 0 && onScreen <= viewportHeight
-    }
-}
-
-/// The coordinate space the hosted document measures its blocks in.
-enum ReaderDocumentSpace {
-    static let name = "readerContent"
-}
-
-/// The reader body inside the platform scroll surface. Preferences cannot
-/// cross the hosting-view boundary, so the measurements the surface needs are
-/// read here and written into the reader's own state.
-struct ReaderDocument<Content: View>: View {
-    let content: Content
-    @Binding var blockFrames: [Int: CGRect]
-
-    var body: some View {
-        content
-            .coordinateSpace(name: ReaderDocumentSpace.name)
-            .onPreferenceChange(ReaderBlockFrameKey.self) { frames in
-                DispatchQueue.main.async {
-                    if frames != blockFrames { blockFrames = frames }
-                }
-            }
-    }
+/// Viewport metrics shared with the Reader's main-actor closures. The scroll
+/// coordinator writes these on every scroll tick; mutating them never
+/// invalidates SwiftUI state.
+final class ReaderViewportState: @unchecked Sendable {
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+    var offset: CGFloat = 0
 }
 
 #if os(macOS)
 /// One AppKit scroll view owns the reader surface. The document view is a
-/// SwiftUI hosting view sized to the content, so AppKit moves real frames when
-/// it scrolls instead of transforming the drawn content. That keeps hit
-/// testing, accessibility frames, and drawing in one coordinate space.
+/// SwiftUI hosting view sized to a fixed-height canvas from `ReaderLayout`, so
+/// AppKit moves real frames when it scrolls instead of transforming the drawn
+/// content. That keeps hit testing, accessibility frames, and drawing in one
+/// coordinate space.
 struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
     var content: Content
-    var blockFrames: [Int: CGRect]
-    var washBlockID: Int?
+    var layout: ReaderLayout?
+    var washSlotID: ReaderSlotID?
     var scrollRequest: ReaderScrollRequest?
-    var onOffsetChange: (CGFloat) -> Void
-    var onUserDrivingChange: (Bool) -> Void
+    var viewportState: ReaderViewportState
+    var autoScroll: Bool
+    var isScrubbing: Bool
+    var onViewportChange: (CGSize, CGFloat) -> Void
+    var onWindowChange: (CGFloat) -> Void
+    var onHold: () -> Void
     var onWashVisibilityChange: (Bool) -> Void
     var onEscape: () -> Void
 
@@ -95,33 +59,31 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
         scrollView.setAccessibilityIdentifier(AccessibilityID.readerWash)
 
         let host = NSHostingView(rootView: content)
-        host.sizingOptions = [.intrinsicContentSize]
+        // The canvas already has the layout's fixed height. Do not ask the
+        // hosting view to measure the whole document intrinsically.
+        host.sizingOptions = []
         host.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = host
+        let canvasHeight = host.heightAnchor.constraint(
+            equalToConstant: max(layout?.contentHeight ?? 1, 1)
+        )
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             host.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
             host.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            canvasHeight,
         ])
 
-        context.coordinator.install(scrollView: scrollView, host: host)
+        context.coordinator.install(
+            scrollView: scrollView,
+            host: host,
+            heightConstraint: canvasHeight
+        )
         return scrollView
     }
 
     func updateNSView(_ scrollView: ReaderScrollView, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.parent = self
-        coordinator.host?.rootView = content
-        coordinator.blockFrames = blockFrames
-        coordinator.washBlockID = washBlockID
-        coordinator.refreshVisibility()
-        scrollView.onEscape = onEscape
-        if let request = scrollRequest, request != coordinator.lastRequest {
-            coordinator.lastRequest = request
-            if let frame = blockFrames[request.blockID] {
-                coordinator.scroll(to: frame.midY, animated: true)
-            }
-        }
+        context.coordinator.update(parent: self, scrollView: scrollView)
     }
 
     static func dismantleNSView(_ scrollView: ReaderScrollView, coordinator: Coordinator) {
@@ -133,21 +95,35 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
         var parent: ReaderScrollSurface
         var host: NSHostingView<Content>?
         weak var scrollView: ReaderScrollView?
-        var blockFrames: [Int: CGRect] = [:]
-        var washBlockID: Int?
+        var layout: ReaderLayout?
+        var washSlotID: ReaderSlotID?
         var lastRequest: ReaderScrollRequest?
+        private var heightConstraint: NSLayoutConstraint?
         private var offset: CGFloat = 0
+        private var viewportWidth: CGFloat = 0
         private var viewportHeight: CGFloat = 0
+        private var lastReportedSize: CGSize = .zero
         private var lastVisible = true
+        private var holdDetector = HoldDetector()
+        private var userDriving = false
+        private var isProgrammaticScrolling = false
+        private var isSyncing = false
         private var keyMonitor: Any?
 
         init(_ parent: ReaderScrollSurface) {
             self.parent = parent
+            self.layout = parent.layout
+            self.washSlotID = parent.washSlotID
         }
 
-        func install(scrollView: ReaderScrollView, host: NSHostingView<Content>) {
+        func install(
+            scrollView: ReaderScrollView,
+            host: NSHostingView<Content>,
+            heightConstraint: NSLayoutConstraint
+        ) {
             self.scrollView = scrollView
             self.host = host
+            self.heightConstraint = heightConstraint
             scrollView.onLayout = { [weak self] in self?.readMetrics() }
             scrollView.onEscape = parent.onEscape
             let center = NotificationCenter.default
@@ -180,6 +156,26 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
             readMetrics()
         }
 
+        func update(parent newParent: ReaderScrollSurface, scrollView: ReaderScrollView) {
+            self.parent = newParent
+            layout = newParent.layout
+            washSlotID = newParent.washSlotID
+            host?.rootView = newParent.content
+            scrollView.onEscape = newParent.onEscape
+
+            isSyncing = true
+            updateCanvasHeight(newParent.layout?.contentHeight ?? 1)
+            scrollView.layoutSubtreeIfNeeded()
+            isSyncing = false
+
+            if let request = newParent.scrollRequest,
+               request.token != lastRequest?.token {
+                apply(request)
+            }
+            readMetrics()
+            refreshVisibility()
+        }
+
         func dismantle() {
             NotificationCenter.default.removeObserver(self)
             if let keyMonitor {
@@ -187,6 +183,15 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
                 self.keyMonitor = nil
             }
             scrollView?.onLayout = nil
+            scrollView?.onEscape = nil
+        }
+
+        private func updateCanvasHeight(_ height: CGFloat) {
+            let target = max(height, 1)
+            guard let heightConstraint else { return }
+            if abs(heightConstraint.constant - target) > 0.5 {
+                heightConstraint.constant = target
+            }
         }
 
         @objc private func boundsChanged() {
@@ -194,56 +199,108 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
         }
 
         @objc private func liveScrollStarted() {
-            parent.onUserDrivingChange(true)
+            userDriving = true
         }
 
         @objc private func liveScrollEnded() {
-            parent.onUserDrivingChange(false)
+            userDriving = false
+            holdDetector.endGesture()
         }
 
         private func readMetrics() {
-            guard let scrollView else { return }
+            guard !isSyncing, let scrollView else { return }
             let clip = scrollView.contentView.bounds
-            offset = clip.minY
+            viewportWidth = clip.width
             viewportHeight = clip.height
-            // Layout runs inside SwiftUI's update pass; notifying the reader
-            // there would mutate its state mid-update.
+            offset = clip.minY
+            parent.viewportState.width = viewportWidth
+            parent.viewportState.height = viewportHeight
+            parent.viewportState.offset = offset
+
+            reportViewportIfNeeded()
+            if holdDetector.scrollEvent(
+                offset: offset,
+                isDriving: userDriving,
+                isFollowing: parent.autoScroll && !parent.isScrubbing
+            ) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onHold()
+                }
+            }
+            updateWindowForCurrentOffset()
+            refreshVisibility()
+        }
+
+        private func reportViewportIfNeeded() {
+            guard viewportWidth > 0, viewportHeight > 0 else { return }
+            let size = CGSize(width: viewportWidth, height: viewportHeight)
+            guard abs(size.width - lastReportedSize.width) > 0.5
+                || abs(size.height - lastReportedSize.height) > 0.5 else { return }
+            lastReportedSize = size
+            let reportedOffset = offset
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.parent.onOffsetChange(self.offset)
-                self.refreshVisibility()
+                self.parent.onViewportChange(size, reportedOffset)
+            }
+        }
+
+        private func updateWindowForCurrentOffset() {
+            guard !isProgrammaticScrolling,
+                  viewportWidth > 0,
+                  viewportHeight > 0,
+                  var current = layout,
+                  abs(current.viewportWidth - viewportWidth) <= 0.5,
+                  abs(current.viewportHeight - viewportHeight) <= 0.5 else { return }
+            let previousMounted = current.mountedRange
+            current.setOffset(offset)
+            layout = current
+            guard current.mountedRange != previousMounted else { return }
+            let reportedOffset = offset
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onWindowChange(reportedOffset)
             }
         }
 
         func refreshVisibility() {
-            let visible = ReaderWashVisibility.isVisible(
-                washBlockID: washBlockID,
-                blockFrames: blockFrames,
+            guard let layout else { return }
+            let visible = layout.isWashVisible(
+                washSlotID,
                 offset: offset,
                 viewportHeight: viewportHeight
             )
             guard visible != lastVisible else { return }
             lastVisible = visible
-            parent.onWashVisibilityChange(visible)
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onWashVisibilityChange(visible)
+            }
         }
 
-        func scroll(to contentMidY: CGFloat, animated: Bool) {
+        private func apply(_ request: ReaderScrollRequest) {
+            lastRequest = request
             guard let scrollView else { return }
             let clip = scrollView.contentView
-            let contentHeight = scrollView.documentView?.frame.height ?? 0
-            let maxY = max(0, contentHeight - clip.bounds.height)
-            let y = min(max(contentMidY - clip.bounds.height / 2, 0), maxY)
-            let target = NSPoint(x: clip.bounds.origin.x, y: y)
-            if animated {
+            let contentHeight = layout?.contentHeight ?? scrollView.documentView?.frame.height ?? 0
+            let maxY = max(0, contentHeight - viewportHeight)
+            let targetY = min(max(request.offset, 0), maxY)
+            let target = NSPoint(x: clip.bounds.origin.x, y: targetY)
+            let currentY = clip.bounds.minY
+
+            if request.animated, abs(targetY - currentY) > 0.5 {
+                isProgrammaticScrolling = true
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.25
                     clip.animator().setBoundsOrigin(target)
-                } completionHandler: {
+                } completionHandler: { [weak self] in
                     Task { @MainActor in
-                        scrollView.reflectScrolledClipView(clip)
+                        guard let self, let scrollView = self.scrollView else { return }
+                        self.isProgrammaticScrolling = false
+                        scrollView.contentView.setBoundsOrigin(target)
+                        scrollView.reflectScrolledClipView(scrollView.contentView)
+                        self.readMetrics()
                     }
                 }
             } else {
+                isProgrammaticScrolling = false
                 clip.setBoundsOrigin(target)
                 scrollView.reflectScrolledClipView(clip)
             }
@@ -298,16 +355,20 @@ final class ReaderScrollView: NSScrollView {
 }
 #else
 /// One `UIScrollView` owns the reader surface, exactly as AppKit owns it on
-/// macOS. The document is a SwiftUI hosting controller sized to its content,
-/// so scrolling moves real frames; hit testing, accessibility frames and
-/// drawing stay in one coordinate space on both platforms.
+/// macOS. The document is a SwiftUI hosting controller sized to a fixed-height
+/// canvas, so scrolling moves real frames; hit testing, accessibility frames
+/// and drawing stay in one coordinate space on both platforms.
 struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     var content: Content
-    var blockFrames: [Int: CGRect]
-    var washBlockID: Int?
+    var layout: ReaderLayout?
+    var washSlotID: ReaderSlotID?
     var scrollRequest: ReaderScrollRequest?
-    var onOffsetChange: (CGFloat) -> Void
-    var onUserDrivingChange: (Bool) -> Void
+    var viewportState: ReaderViewportState
+    var autoScroll: Bool
+    var isScrubbing: Bool
+    var onViewportChange: (CGSize, CGFloat) -> Void
+    var onWindowChange: (CGFloat) -> Void
+    var onHold: () -> Void
     var onWashVisibilityChange: (Bool) -> Void
     var onEscape: () -> Void
 
@@ -332,19 +393,7 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     }
 
     func updateUIView(_ scrollView: ReaderScrollView, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.parent = self
-        coordinator.update(content: content)
-        coordinator.blockFrames = blockFrames
-        coordinator.washBlockID = washBlockID
-        coordinator.refreshVisibility()
-        scrollView.onEscape = onEscape
-        if let request = scrollRequest, request != coordinator.lastRequest {
-            coordinator.lastRequest = request
-            if let frame = blockFrames[request.blockID] {
-                coordinator.scroll(to: frame.midY, animated: true)
-            }
-        }
+        context.coordinator.update(parent: self, scrollView: scrollView)
     }
 
     static func dismantleUIView(_ scrollView: ReaderScrollView, coordinator: Coordinator) {
@@ -356,23 +405,30 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
         var parent: ReaderScrollSurface
         var host: UIHostingController<Content>?
         weak var scrollView: ReaderScrollView?
-        var blockFrames: [Int: CGRect] = [:]
-        var washBlockID: Int?
+        var layout: ReaderLayout?
+        var washSlotID: ReaderSlotID?
         var lastRequest: ReaderScrollRequest?
         private var offset: CGFloat = 0
+        private var viewportWidth: CGFloat = 0
         private var viewportHeight: CGFloat = 0
+        private var lastReportedSize: CGSize = .zero
         private var lastVisible = true
+        private var holdDetector = HoldDetector()
+        private var userDriving = false
+        private var isProgrammaticScrolling = false
+        private var isSyncing = false
         private var heightConstraint: NSLayoutConstraint?
-        private var lastWidth: CGFloat = 0
 
         init(_ parent: ReaderScrollSurface) {
             self.parent = parent
+            self.layout = parent.layout
+            self.washSlotID = parent.washSlotID
         }
 
         func install(scrollView: ReaderScrollView) {
             self.scrollView = scrollView
             scrollView.delegate = self
-            scrollView.onLayout = { [weak self] in self?.layoutDocument() }
+            scrollView.onLayout = { [weak self] in self?.readMetrics() }
             scrollView.onEscape = parent.onEscape
 
             let host = UIHostingController(rootView: parent.content)
@@ -380,7 +436,9 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
             host.view.backgroundColor = .clear
             host.view.setContentHuggingPriority(.required, for: .vertical)
             scrollView.addSubview(host.view)
-            let height = host.view.heightAnchor.constraint(equalToConstant: 1)
+            let height = host.view.heightAnchor.constraint(
+                equalToConstant: max(parent.layout?.contentHeight ?? 1, 1)
+            )
             NSLayoutConstraint.activate([
                 host.view.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
                 host.view.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
@@ -394,9 +452,24 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
             readMetrics()
         }
 
-        func update(content: Content) {
-            host?.rootView = content
-            layoutDocument()
+        func update(parent newParent: ReaderScrollSurface, scrollView: ReaderScrollView) {
+            self.parent = newParent
+            layout = newParent.layout
+            washSlotID = newParent.washSlotID
+            host?.rootView = newParent.content
+            scrollView.onEscape = newParent.onEscape
+
+            isSyncing = true
+            updateCanvasHeight(newParent.layout?.contentHeight ?? 1)
+            scrollView.layoutIfNeeded()
+            isSyncing = false
+
+            if let request = newParent.scrollRequest,
+               request.token != lastRequest?.token {
+                apply(request)
+            }
+            readMetrics()
+            refreshVisibility()
         }
 
         func dismantle() {
@@ -405,18 +478,12 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
             scrollView?.delegate = nil
         }
 
-        func layoutDocument() {
-            guard let scrollView, let host else { return }
-            let width = scrollView.bounds.width
-            guard width > 0 else { return }
-            if abs(width - lastWidth) > 0.5 {
-                lastWidth = width
+        private func updateCanvasHeight(_ height: CGFloat) {
+            let target = max(height, 1)
+            guard let heightConstraint else { return }
+            if abs(heightConstraint.constant - target) > 0.5 {
+                heightConstraint.constant = target
             }
-            let height = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            if abs((heightConstraint?.constant ?? 0) - height) > 0.5 {
-                heightConstraint?.constant = max(height, 1)
-            }
-            readMetrics()
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -424,49 +491,109 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            parent.onUserDrivingChange(true)
+            userDriving = true
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate {
-                parent.onUserDrivingChange(false)
+                userDriving = false
+                holdDetector.endGesture()
             }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-            parent.onUserDrivingChange(false)
+            userDriving = false
+            holdDetector.endGesture()
+        }
+
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            guard isProgrammaticScrolling else { return }
+            isProgrammaticScrolling = false
+            readMetrics()
         }
 
         private func readMetrics() {
-            guard let scrollView else { return }
-            offset = scrollView.contentOffset.y
+            guard !isSyncing, let scrollView else { return }
+            viewportWidth = scrollView.bounds.width
             viewportHeight = scrollView.bounds.height
-            // Layout runs inside SwiftUI's update pass; notifying the reader
-            // there would mutate its state mid-update.
+            offset = scrollView.contentOffset.y
+            parent.viewportState.width = viewportWidth
+            parent.viewportState.height = viewportHeight
+            parent.viewportState.offset = offset
+
+            reportViewportIfNeeded()
+            if holdDetector.scrollEvent(
+                offset: offset,
+                isDriving: userDriving,
+                isFollowing: parent.autoScroll && !parent.isScrubbing
+            ) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onHold()
+                }
+            }
+            updateWindowForCurrentOffset()
+            refreshVisibility()
+        }
+
+        private func reportViewportIfNeeded() {
+            guard viewportWidth > 0, viewportHeight > 0 else { return }
+            let size = CGSize(width: viewportWidth, height: viewportHeight)
+            guard abs(size.width - lastReportedSize.width) > 0.5
+                || abs(size.height - lastReportedSize.height) > 0.5 else { return }
+            lastReportedSize = size
+            let reportedOffset = offset
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.parent.onOffsetChange(self.offset)
-                self.refreshVisibility()
+                self.parent.onViewportChange(size, reportedOffset)
+            }
+        }
+
+        private func updateWindowForCurrentOffset() {
+            guard !isProgrammaticScrolling,
+                  viewportWidth > 0,
+                  viewportHeight > 0,
+                  var current = layout,
+                  abs(current.viewportWidth - viewportWidth) <= 0.5,
+                  abs(current.viewportHeight - viewportHeight) <= 0.5 else { return }
+            let previousMounted = current.mountedRange
+            current.setOffset(offset)
+            layout = current
+            guard current.mountedRange != previousMounted else { return }
+            let reportedOffset = offset
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onWindowChange(reportedOffset)
             }
         }
 
         func refreshVisibility() {
-            let visible = ReaderWashVisibility.isVisible(
-                washBlockID: washBlockID,
-                blockFrames: blockFrames,
+            guard let layout else { return }
+            let visible = layout.isWashVisible(
+                washSlotID,
                 offset: offset,
                 viewportHeight: viewportHeight
             )
             guard visible != lastVisible else { return }
             lastVisible = visible
-            parent.onWashVisibilityChange(visible)
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onWashVisibilityChange(visible)
+            }
         }
 
-        func scroll(to contentMidY: CGFloat, animated: Bool) {
+        private func apply(_ request: ReaderScrollRequest) {
+            lastRequest = request
             guard let scrollView else { return }
-            let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
-            let y = min(max(contentMidY - scrollView.bounds.height / 2, 0), maxY)
-            scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
+            let contentHeight = layout?.contentHeight ?? scrollView.contentSize.height
+            let maxY = max(0, contentHeight - viewportHeight)
+            let targetY = min(max(request.offset, 0), maxY)
+            let currentY = scrollView.contentOffset.y
+
+            if request.animated, abs(targetY - currentY) > 0.5 {
+                isProgrammaticScrolling = true
+                scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+            } else {
+                isProgrammaticScrolling = false
+                scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
+            }
         }
     }
 }
