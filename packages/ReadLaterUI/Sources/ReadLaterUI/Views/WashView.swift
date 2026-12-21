@@ -339,6 +339,12 @@ final class _WashedTextView: NSTextView {
               let document = scrollView.documentView
         else { return }
 
+        // The enclosing scroll view can still carry the previous frame size
+        // until AppKit runs the pending SwiftUI layout pass. Settle it here so
+        // the anchor fraction and dead band measure the viewport that is
+        // actually on screen.
+        scrollView.window?.contentView?.layoutSubtreeIfNeeded()
+
         let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
         // First fragment, not the union box: a wrapping mark's union midY
         // sits between lines. Revealing its first row is enough.

@@ -25,7 +25,9 @@ public final class WashState {
     /// still updates exactly one cursor.
     public func move(to newIndex: Int?) {
         let oldIndex = wordIndex
-        wordIndex = newIndex
+        if wordIndex != newIndex {
+            wordIndex = newIndex
+        }
         syncCursors(from: oldIndex, to: newIndex)
     }
 
@@ -70,22 +72,44 @@ public final class WashState {
         let oldBlock = old.flatMap { blockIDOfWord?($0) }
         let newBlock = new.flatMap { blockIDOfWord?($0) }
         if oldBlock != newBlock, let oldBlock {
-            cursors[oldBlock]?.wordIndex = nil
+            cursors[oldBlock]?.setWordIndex(nil)
         }
         if let newBlock {
-            cursors[newBlock]?.wordIndex = new
+            cursors[newBlock]?.setWordIndex(new)
         }
     }
 }
 
 /// Wash position inside one block. `nil` means the wash is somewhere else.
+/// `containsWash` changes only when the block enters or leaves the Wash, so
+/// the Reader observes it without waking on every word tick. The unobserved
+/// snapshot lets non-view code read the block position without becoming an
+/// observation dependency.
 @Observable
 @MainActor
 public final class BlockWashState {
     public fileprivate(set) var wordIndex: Int?
+    public fileprivate(set) var containsWash: Bool
+
+    @ObservationIgnored private var snapshotWordIndex: Int?
+
+    var currentWordIndex: Int? { snapshotWordIndex }
 
     public init(wordIndex: Int? = nil) {
         self.wordIndex = wordIndex
+        self.containsWash = wordIndex != nil
+        self.snapshotWordIndex = wordIndex
+    }
+
+    fileprivate func setWordIndex(_ index: Int?) {
+        if wordIndex != index {
+            wordIndex = index
+        }
+        snapshotWordIndex = index
+        let nextContainsWash = index != nil
+        if containsWash != nextContainsWash {
+            containsWash = nextContainsWash
+        }
     }
 }
 

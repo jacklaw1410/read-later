@@ -18,6 +18,13 @@ enum ReaderSlotKind: Equatable, Sendable {
     case note
 }
 
+/// One measured slot height tagged with the column width that produced it, so
+/// stale reports from an earlier layout cannot corrupt the current width.
+struct ReaderSlotMeasurement: Equatable, Sendable {
+    var height: CGFloat
+    var width: CGFloat
+}
+
 /// One ordered item supplied to `ReaderLayout`.
 struct ReaderLayoutItem: Equatable, Sendable {
     let id: ReaderSlotID
@@ -86,6 +93,11 @@ struct ReaderLayout: Equatable, Sendable {
         let offsetCorrection: CGFloat
     }
 
+    private struct MeasurementKey: Hashable, Sendable {
+        let id: ReaderSlotID
+        let width: CGFloat
+    }
+
     private(set) var items: [ReaderLayoutItem]
     let metrics: Metrics
     private(set) var viewportWidth: CGFloat
@@ -99,8 +111,13 @@ struct ReaderLayout: Equatable, Sendable {
     private(set) var visibleRange: Range<Int>?
     /// Indices into `slots` intersecting the prepared window, including
     /// overscan, held with hysteresis so small scroll ticks change no IDs.
-    private(set) var mountedRange: Range<Int>?
-    private var measuredHeights: [ReaderSlotID: CGFloat]
+    private(set) var preparedRange: Range<Int>?
+    /// Source-compatible name for the prepared window. Actual mounted slots
+    /// are tracked by `ReaderMountState` in the view.
+    var mountedRange: Range<Int>? { preparedRange }
+    /// Measured heights keyed by both slot ID and column width. Entries for
+    /// other widths stay cached so returning to a width restores positions.
+    private var measuredHeights: [MeasurementKey: CGFloat]
     private var slotIndexByID: [ReaderSlotID: Int]
     private(set) var isScrubbing: Bool
     private(set) var scrubTarget: ReaderSlotID?
@@ -125,7 +142,7 @@ struct ReaderLayout: Equatable, Sendable {
         self.slots = []
         self.contentHeight = 0
         self.visibleRange = nil
-        self.mountedRange = nil
+        self.preparedRange = nil
         self.measuredHeights = [:]
         self.slotIndexByID = [:]
         self.isScrubbing = false
@@ -141,24 +158,29 @@ struct ReaderLayout: Equatable, Sendable {
         refreshRanges(force: true, preserveMounted: false)
     }
 
-    /// Previously measured heights stay cached by slot ID until a width
-    /// change or document reset.
-    var measuredSlotCount: Int { measuredHeights.count }
+    /// Number of slots measured at the current column width.
+    var measuredSlotCount: Int {
+        slots.lazy.filter(\.isMeasured).count
+    }
 
     var visibleIDs: [ReaderSlotID] {
         guard let range = visibleRange else { return [] }
         return slots[range].map(\.id)
     }
 
-    var mountedIDs: [ReaderSlotID] {
-        guard let range = mountedRange else { return [] }
+    var preparedIDs: [ReaderSlotID] {
+        guard let range = preparedRange else { return [] }
         return slots[range].map(\.id)
     }
 
-    var mountedSlots: [Slot] {
-        guard let range = mountedRange else { return [] }
+    var preparedSlots: [Slot] {
+        guard let range = preparedRange else { return [] }
         return Array(slots[range])
     }
+
+    /// Source-compatible aliases for the prepared window.
+    var mountedIDs: [ReaderSlotID] { preparedIDs }
+    var mountedSlots: [Slot] { preparedSlots }
 
     func slot(for id: ReaderSlotID) -> Slot? {
         guard let index = slotIndexByID[id] else { return nil }
@@ -166,13 +188,15 @@ struct ReaderLayout: Equatable, Sendable {
     }
 
     func measuredHeight(for id: ReaderSlotID) -> CGFloat? {
-        measuredHeights[id]
+        measuredHeights[MeasurementKey(id: id, width: columnWidth)]
     }
 
-    func isMounted(_ id: ReaderSlotID) -> Bool {
-        guard let index = slotIndexByID[id], let mountedRange else { return false }
-        return mountedRange.contains(index)
+    func isPrepared(_ id: ReaderSlotID) -> Bool {
+        guard let index = slotIndexByID[id], let preparedRange else { return false }
+        return preparedRange.contains(index)
     }
+
+    func isMounted(_ id: ReaderSlotID) -> Bool { isPrepared(id) }
 
     /// Content-space frame for a slot, used by Wash visibility and scrolling.
     func frame(of id: ReaderSlotID) -> CGRect? {
@@ -207,9 +231,9 @@ struct ReaderLayout: Equatable, Sendable {
         )
     }
 
-    /// Updates viewport size and live scroll offset. A width change clears
-    /// measured heights, recomputes estimates, and preserves the top visible
-    /// reading position around its slot anchor.
+    /// Updates viewport size and live scroll offset. A width change keeps the
+    /// width-keyed height cache, recomputes estimates for the new column width,
+    /// and preserves the top visible reading position around its slot anchor.
     @discardableResult
     mutating func setViewport(width: CGFloat, height: CGFloat, offset: CGFloat) -> Bool {
         let newWidth = max(0, width)
@@ -219,7 +243,7 @@ struct ReaderLayout: Equatable, Sendable {
         let reportedOffset = max(0, offset)
         let oldOffset = self.offset
         let oldVisible = visibleRange
-        let oldMounted = mountedRange
+        let oldMounted = preparedRange
 
         if widthChanged {
             let oldMaxOffset = max(0, contentHeight - viewportHeight)
@@ -230,7 +254,6 @@ struct ReaderLayout: Equatable, Sendable {
 
             viewportWidth = newWidth
             viewportHeight = newHeight
-            measuredHeights.removeAll()
             rebuildSlots()
             if let anchorID, let newAnchor = slot(for: anchorID) {
                 let newOffset = newAnchor.minY + min(max(anchorDelta, 0), newAnchor.height)
@@ -249,7 +272,7 @@ struct ReaderLayout: Equatable, Sendable {
         return heightChanged
             || abs(self.offset - oldOffset) > 0.01
             || visibleRange != oldVisible
-            || mountedRange != oldMounted
+            || preparedRange != oldMounted
     }
 
     @discardableResult
@@ -264,11 +287,11 @@ struct ReaderLayout: Equatable, Sendable {
         let clamped = clampedOffset(max(0, newOffset))
         let oldOffset = offset
         let oldVisible = visibleRange
-        let oldMounted = mountedRange
+        let oldMounted = preparedRange
         offset = clamped
         refreshRanges(force: false, preserveMounted: false)
         return abs(offset - oldOffset) > 0.01
-            || mountedRange != oldMounted
+            || preparedRange != oldMounted
             || visibleRange != oldVisible
     }
 
@@ -279,20 +302,35 @@ struct ReaderLayout: Equatable, Sendable {
         _ height: CGFloat,
         for id: ReaderSlotID
     ) -> HeightChange {
-        recordMeasuredHeights([id: height])
+        recordMeasuredHeights([id: ReaderSlotMeasurement(height: height, width: columnWidth)])
     }
 
     @discardableResult
     mutating func recordMeasuredHeights(_ heights: [ReaderSlotID: CGFloat]) -> HeightChange {
+        let measurements = heights.mapValues {
+            ReaderSlotMeasurement(height: $0, width: columnWidth)
+        }
+        return recordMeasuredHeights(measurements)
+    }
+
+    @discardableResult
+    mutating func recordMeasuredHeights(
+        _ measurements: [ReaderSlotID: ReaderSlotMeasurement]
+    ) -> HeightChange {
         var changed = false
-        for (id, rawHeight) in heights {
+        let currentWidth = columnWidth
+        for (id, measurement) in measurements {
             guard slotIndexByID[id] != nil else { continue }
-            let height = max(0, rawHeight)
-            if let existing = measuredHeights[id] {
-                guard abs(existing - height) > 0.5 else { continue }
+            let height = max(0, measurement.height)
+            let key = MeasurementKey(id: id, width: measurement.width)
+            if let existing = measuredHeights[key],
+               abs(existing - height) <= 0.5 {
+                continue
             }
-            measuredHeights[id] = height
-            changed = true
+            measuredHeights[key] = height
+            if abs(measurement.width - currentWidth) <= 0.5 {
+                changed = true
+            }
         }
         guard changed else {
             return HeightChange(changed: false, offsetCorrection: 0)
@@ -331,7 +369,7 @@ struct ReaderLayout: Equatable, Sendable {
         items = newItems
         measuredHeights.removeAll()
         visibleRange = nil
-        mountedRange = nil
+        preparedRange = nil
         isScrubbing = false
         scrubTarget = nil
         previewOffset = nil
@@ -351,7 +389,7 @@ struct ReaderLayout: Equatable, Sendable {
     mutating func beginScrubbing() {
         guard !isScrubbing else { return }
         isScrubbing = true
-        stickyRange = mountedRange
+        stickyRange = preparedRange
         scrubTarget = nil
         previewOffset = nil
     }
@@ -384,10 +422,10 @@ struct ReaderLayout: Equatable, Sendable {
         visibleRange = visible
         let destination = preparedRange(around: visible)
         if isScrubbing, let sticky = stickyRange {
-            mountedRange = boundedStickyRange(previous: sticky, destination: destination)
-            stickyRange = mountedRange
+            preparedRange = boundedStickyRange(previous: sticky, destination: destination)
+            stickyRange = preparedRange
         } else {
-            mountedRange = destination
+            preparedRange = destination
         }
         scrubTarget = nil
         previewOffset = nil
@@ -471,24 +509,24 @@ struct ReaderLayout: Equatable, Sendable {
         let newVisible = visibleIndexRange()
         visibleRange = newVisible
         guard let newVisible else {
-            if force { mountedRange = nil }
+            if force { preparedRange = nil }
             return
         }
 
         let desired = preparedRange(around: newVisible)
-        if force || mountedRange == nil {
-            mountedRange = desired
+        if force || preparedRange == nil {
+            preparedRange = desired
             return
         }
-        guard let mounted = mountedRange else {
-            mountedRange = desired
+        guard let mounted = preparedRange else {
+            preparedRange = desired
             return
         }
 
         let visibleOutside = newVisible.lowerBound < mounted.lowerBound
             || newVisible.upperBound > mounted.upperBound
         if visibleOutside {
-            mountedRange = desired
+            preparedRange = desired
             return
         }
         guard !preserveMounted else { return }
@@ -502,7 +540,7 @@ struct ReaderLayout: Equatable, Sendable {
         let nearBottom = mountedBottom - viewBottom < hysteresis
             && desired.upperBound > mounted.upperBound
         if nearTop || nearBottom {
-            mountedRange = desired
+            preparedRange = desired
         }
     }
 
@@ -547,7 +585,7 @@ struct ReaderLayout: Equatable, Sendable {
         indexByID.reserveCapacity(items.count)
         var y = metrics.verticalPadding
         for (index, item) in items.enumerated() {
-            let measured = measuredHeights[item.id]
+            let measured = measuredHeights[MeasurementKey(id: item.id, width: columnWidth)]
             let height = measured ?? estimatedHeight(for: item)
             indexByID[item.id] = index
             rebuilt.append(Slot(
