@@ -5,11 +5,11 @@ import SwiftUI
 /// Preferences cannot cross the hosting-view boundary, so the canvas reads
 /// these and hands the batch to the Reader.
 struct ReaderSlotHeightKey: PreferenceKey {
-    static let defaultValue: [ReaderSlotID: CGFloat] = [:]
+    static let defaultValue: [ReaderSlotID: ReaderSlotMeasurement] = [:]
 
     static func reduce(
-        value: inout [ReaderSlotID: CGFloat],
-        nextValue: () -> [ReaderSlotID: CGFloat]
+        value: inout [ReaderSlotID: ReaderSlotMeasurement],
+        nextValue: () -> [ReaderSlotID: ReaderSlotMeasurement]
     ) {
         value.merge(nextValue()) { _, new in new }
     }
@@ -53,9 +53,14 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     /// Viewport metrics written by the platform scroll coordinator on every
     /// tick without invalidating SwiftUI state.
     @State private var viewport = ReaderViewportState()
-    /// Pure slot geometry and mounted window. Nil until the real viewport
+    /// Pure slot geometry and prepared window. Nil until the real viewport
     /// size arrives, so opening never lays out the whole document.
     @State private var layout: ReaderLayout?
+    /// Slots actually handed to SwiftUI. Prepared slots enter in bounded
+    /// main-actor chunks ahead of the visible edge rather than all at once.
+    @State private var mounts = ReaderMountState()
+    @State private var mountTurn = 0
+    @State private var scrollDirection: ReaderScrollDirection = .forward
     @State private var scrollRequest: ReaderScrollRequest?
     @State private var scrollToken = 0
     @State private var didMarkEntered = false
@@ -118,7 +123,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     /// The block holding the wash word, for the return scroll. Per-block
     /// `scrollTo` is the accepted grain: SwiftUI cannot address a word.
     private var washBlockID: Int? {
-        input.blocks.first { $0.washCursor.wordIndex != nil }?.id
+        input.blocks.first { $0.washCursor.containsWash }?.id
     }
 
     /// Open around a saved word deep in the article, but leave the first word
@@ -127,7 +132,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     private var initialAnchorSlotID: ReaderSlotID? {
         guard let blockID = washBlockID,
               let item = input.blocks.first(where: { $0.id == blockID }),
-              let wordIndex = item.washCursor.wordIndex else { return nil }
+              let wordIndex = item.washCursor.currentWordIndex else { return nil }
         if wordIndex == 0, blockID == input.blocks.first?.id { return nil }
         return .block(blockID)
     }
@@ -165,13 +170,11 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         .onChange(of: returnToken) {
             handleReturnTokenChange()
         }
-        .onChange(of: washBlockID) {
-            ensureWashBlockPreparedIfFollowing()
-        }
         .onChange(of: autoScroll) {
-            if autoScroll {
-                ensureWashBlockPreparedIfFollowing()
-            }
+            reconcileMounts()
+        }
+        .onChange(of: isScrubbing) {
+            reconcileMounts()
         }
     }
 
@@ -195,8 +198,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             onViewportChange: { size, offset in
                 handleViewportChange(size, offset: offset)
             },
-            onWindowChange: { offset in
-                handleWindowChange(offset)
+            onWindowChange: { offset, direction in
+                handleWindowChange(offset, direction: direction)
             },
             onHold: onHold,
             onWashVisibilityChange: onWashVisibilityChanged,
@@ -217,7 +220,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     /// reserve their layout height and create no Block content or platform
     /// text control. Only mounted slots create real Block views.
     private func readerCanvas(_ layout: ReaderLayout) -> some View {
-        let mounted = Set(layout.mountedIDs)
+        let mounted = mounts.mountedIDs
         return ZStack(alignment: .topLeading) {
             Color.clear
                 .frame(width: layout.viewportWidth, height: layout.contentHeight)
@@ -233,7 +236,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                             GeometryReader { geo in
                                 Color.clear.preference(
                                     key: ReaderSlotHeightKey.self,
-                                    value: [slot.id: geo.size.height]
+                                    value: [slot.id: ReaderSlotMeasurement(
+                                        height: geo.size.height,
+                                        width: layout.columnWidth
+                                    )]
                                 )
                             }
                         }
@@ -407,6 +413,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 anchor: initialAnchorSlotID
             )
             layout = next
+            reconcileMounts(with: next)
             if abs(next.offset - offset) > 0.5 {
                 requestScroll(to: next.offset, animated: false)
             }
@@ -420,27 +427,36 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         )
         guard changed else { return }
         layout = next
+        reconcileMounts(with: next)
         if abs(next.offset - offset) > 0.5 {
             requestScroll(to: next.offset, animated: false)
         }
     }
 
-    private func handleWindowChange(_ offset: CGFloat) {
+    private func handleWindowChange(_ offset: CGFloat, direction: ReaderScrollDirection) {
         guard var next = layout else { return }
         _ = next.setOffset(offset)
         guard next != layout else { return }
+        if scrollDirection != direction {
+            scrollDirection = direction
+        }
         layout = next
+        reconcileMounts(with: next)
     }
 
-    private func handleMeasuredHeights(_ heights: [ReaderSlotID: CGFloat]) {
+    private func handleMeasuredHeights(_ heights: [ReaderSlotID: ReaderSlotMeasurement]) {
         guard var next = layout, viewport.width > 0, viewport.height > 0 else { return }
         // The coordinator tracks the live offset locally between window
         // crossings; sync it before anchor correction so the correction is
         // relative to the real viewport top.
         _ = next.setOffset(viewport.offset)
-        let change = next.recordMeasuredHeights(heights)
+        let mounted = mounts.mountedIDs
+        let filtered = heights.filter { mounted.contains($0.key) }
+        guard !filtered.isEmpty else { return }
+        let change = next.recordMeasuredHeights(filtered)
         guard change.changed else { return }
         layout = next
+        reconcileMounts(with: next)
         if abs(change.offsetCorrection) > 0.01 {
             requestScroll(to: next.offset, animated: false)
         }
@@ -448,23 +464,23 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     private func handleReturnTokenChange() {
         guard returnToken > 0, let id = washBlockID, var next = layout else { return }
+        let oldOffset = next.offset
         guard let target = next.scroll(to: .block(id)) else { return }
+        let direction = Self.scrollDirection(from: oldOffset, to: target)
+        if scrollDirection != direction {
+            scrollDirection = direction
+        }
         layout = next
+        reconcileMounts(with: next)
         requestScroll(to: target, animated: true)
-    }
-
-    private func ensureWashBlockPreparedIfFollowing() {
-        guard autoScroll, !isScrubbing, let id = washBlockID, var next = layout else { return }
-        let slotID = ReaderSlotID.block(id)
-        guard !next.isMounted(slotID) else { return }
-        guard let target = next.scroll(to: slotID) else { return }
-        layout = next
-        requestScroll(to: target, animated: false)
     }
 
     private func resetForDocumentChange() {
         scrollRequest = nil
         layout = nil
+        mountTurn += 1
+        mounts = ReaderMountState()
+        scrollDirection = .forward
         guard viewport.width > 0, viewport.height > 0 else { return }
         let next = ReaderLayout(
             items: layoutItems(),
@@ -475,7 +491,60 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             anchor: initialAnchorSlotID
         )
         layout = next
+        reconcileMounts(with: next)
         requestScroll(to: next.offset, animated: false)
+    }
+
+    private static func scrollDirection(
+        from oldOffset: CGFloat,
+        to newOffset: CGFloat
+    ) -> ReaderScrollDirection {
+        if newOffset < oldOffset - 0.5 { return .backward }
+        return .forward
+    }
+
+    /// Reconciles the real mounted set with the prepared window, mounts the
+    /// first bounded chunk synchronously (including every visible slot), then
+    /// lets later chunks prepare ahead of the visible edge on later main-
+    /// actor turns.
+    private func reconcileMounts(with target: ReaderLayout? = nil) {
+        mountTurn += 1
+        var next = mounts
+        if let current = target ?? layout {
+            _ = next.reconcile(
+                layout: current,
+                following: autoScroll && !isScrubbing,
+                direction: scrollDirection
+            )
+            if next.hasPending {
+                _ = next.mountNextChunk()
+            }
+        } else {
+            next = ReaderMountState()
+        }
+        if next != mounts {
+            mounts = next
+        }
+        if next.hasPending {
+            scheduleMountTurn(mountTurn)
+        }
+    }
+
+    private func scheduleMountTurn(_ token: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) {
+            guard token == mountTurn else { return }
+            advanceMountChunk()
+        }
+    }
+
+    private func advanceMountChunk() {
+        var next = mounts
+        guard next.hasPending else { return }
+        _ = next.mountNextChunk()
+        mounts = next
+        if next.hasPending {
+            scheduleMountTurn(mountTurn)
+        }
     }
 
     private func startFirstFrameProbeIfReady() {

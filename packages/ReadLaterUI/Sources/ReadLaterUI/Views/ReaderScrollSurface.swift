@@ -37,7 +37,7 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
     var autoScroll: Bool
     var isScrubbing: Bool
     var onViewportChange: (CGSize, CGFloat) -> Void
-    var onWindowChange: (CGFloat) -> Void
+    var onWindowChange: (CGFloat, ReaderScrollDirection) -> Void
     var onHold: () -> Void
     var onWashVisibilityChange: (Bool) -> Void
     var onEscape: () -> Void
@@ -102,7 +102,8 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
         private var offset: CGFloat = 0
         private var viewportWidth: CGFloat = 0
         private var viewportHeight: CGFloat = 0
-        private var lastReportedSize: CGSize = .zero
+        private var viewportCoalescer = ReaderViewportCoalescer()
+        private var scrollDirection: ReaderScrollDirection = .forward
         private var lastVisible = true
         private var holdDetector = HoldDetector()
         private var userDriving = false
@@ -212,7 +213,13 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
             let clip = scrollView.contentView.bounds
             viewportWidth = clip.width
             viewportHeight = clip.height
-            offset = clip.minY
+            let nextOffset = clip.minY
+            if nextOffset > offset + 0.5 {
+                scrollDirection = .forward
+            } else if nextOffset < offset - 0.5 {
+                scrollDirection = .backward
+            }
+            offset = nextOffset
             parent.viewportState.width = viewportWidth
             parent.viewportState.height = viewportHeight
             parent.viewportState.offset = offset
@@ -233,14 +240,17 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
 
         private func reportViewportIfNeeded() {
             guard viewportWidth > 0, viewportHeight > 0 else { return }
-            let size = CGSize(width: viewportWidth, height: viewportHeight)
-            guard abs(size.width - lastReportedSize.width) > 0.5
-                || abs(size.height - lastReportedSize.height) > 0.5 else { return }
-            lastReportedSize = size
-            let reportedOffset = offset
+            guard viewportCoalescer.submit(
+                width: viewportWidth,
+                height: viewportHeight,
+                offset: offset
+            ) else { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.parent.onViewportChange(size, reportedOffset)
+                guard let self, let change = self.viewportCoalescer.take() else { return }
+                self.parent.onViewportChange(
+                    CGSize(width: change.width, height: change.height),
+                    change.offset
+                )
             }
         }
 
@@ -251,13 +261,14 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
                   var current = layout,
                   abs(current.viewportWidth - viewportWidth) <= 0.5,
                   abs(current.viewportHeight - viewportHeight) <= 0.5 else { return }
-            let previousMounted = current.mountedRange
+            let previousPrepared = current.preparedRange
             current.setOffset(offset)
             layout = current
-            guard current.mountedRange != previousMounted else { return }
+            guard current.preparedRange != previousPrepared else { return }
             let reportedOffset = offset
+            let direction = scrollDirection
             DispatchQueue.main.async { [weak self] in
-                self?.parent.onWindowChange(reportedOffset)
+                self?.parent.onWindowChange(reportedOffset, direction)
             }
         }
 
@@ -367,7 +378,7 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     var autoScroll: Bool
     var isScrubbing: Bool
     var onViewportChange: (CGSize, CGFloat) -> Void
-    var onWindowChange: (CGFloat) -> Void
+    var onWindowChange: (CGFloat, ReaderScrollDirection) -> Void
     var onHold: () -> Void
     var onWashVisibilityChange: (Bool) -> Void
     var onEscape: () -> Void
@@ -411,7 +422,8 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
         private var offset: CGFloat = 0
         private var viewportWidth: CGFloat = 0
         private var viewportHeight: CGFloat = 0
-        private var lastReportedSize: CGSize = .zero
+        private var viewportCoalescer = ReaderViewportCoalescer()
+        private var scrollDirection: ReaderScrollDirection = .forward
         private var lastVisible = true
         private var holdDetector = HoldDetector()
         private var userDriving = false
@@ -516,7 +528,13 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
             guard !isSyncing, let scrollView else { return }
             viewportWidth = scrollView.bounds.width
             viewportHeight = scrollView.bounds.height
-            offset = scrollView.contentOffset.y
+            let nextOffset = scrollView.contentOffset.y
+            if nextOffset > offset + 0.5 {
+                scrollDirection = .forward
+            } else if nextOffset < offset - 0.5 {
+                scrollDirection = .backward
+            }
+            offset = nextOffset
             parent.viewportState.width = viewportWidth
             parent.viewportState.height = viewportHeight
             parent.viewportState.offset = offset
@@ -537,14 +555,17 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
 
         private func reportViewportIfNeeded() {
             guard viewportWidth > 0, viewportHeight > 0 else { return }
-            let size = CGSize(width: viewportWidth, height: viewportHeight)
-            guard abs(size.width - lastReportedSize.width) > 0.5
-                || abs(size.height - lastReportedSize.height) > 0.5 else { return }
-            lastReportedSize = size
-            let reportedOffset = offset
+            guard viewportCoalescer.submit(
+                width: viewportWidth,
+                height: viewportHeight,
+                offset: offset
+            ) else { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.parent.onViewportChange(size, reportedOffset)
+                guard let self, let change = self.viewportCoalescer.take() else { return }
+                self.parent.onViewportChange(
+                    CGSize(width: change.width, height: change.height),
+                    change.offset
+                )
             }
         }
 
@@ -555,13 +576,14 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
                   var current = layout,
                   abs(current.viewportWidth - viewportWidth) <= 0.5,
                   abs(current.viewportHeight - viewportHeight) <= 0.5 else { return }
-            let previousMounted = current.mountedRange
+            let previousPrepared = current.preparedRange
             current.setOffset(offset)
             layout = current
-            guard current.mountedRange != previousMounted else { return }
+            guard current.preparedRange != previousPrepared else { return }
             let reportedOffset = offset
+            let direction = scrollDirection
             DispatchQueue.main.async { [weak self] in
-                self?.parent.onWindowChange(reportedOffset)
+                self?.parent.onWindowChange(reportedOffset, direction)
             }
         }
 
