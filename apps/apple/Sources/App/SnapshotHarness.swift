@@ -295,6 +295,13 @@ enum SnapshotHarness {
                     session.endHold()
                     session.togglePlay()
                     await pause(0.4)
+                    // Cycle Hold once so the wash reveal settles on the same
+                    // scroll offset every run; coalesced SwiftUI updates can
+                    // otherwise skip the reveal after leaving hold.
+                    session.holdFollowing()
+                    await pause(0.2)
+                    session.endHold()
+                    await pause(0.2)
                     session.openNote(0)
                     await pause(0.8)
                 }
