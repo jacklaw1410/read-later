@@ -45,36 +45,36 @@ struct VisualMode: Sendable, Equatable {
     ]
 }
 
-/// Record mode selectors. Verify mode ignores filters and never writes.
+/// Snapshot-update selectors. Verify mode ignores filters and never writes.
 struct VisualSelection: Sendable {
-    static let recordKey = "READ_LATER_VISUAL_RECORD"
+    static let updateKey = "READ_LATER_UPDATE_SNAPSHOTS"
     static let caseKey = "READ_LATER_VISUAL_CASE"
     static let modeKey = "READ_LATER_VISUAL_MODE"
 
-    let isRecording: Bool
+    let isUpdating: Bool
     let caseFilter: Set<String>?
     let modeFilter: Set<String>?
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        isRecording = Self.value(for: Self.recordKey, in: environment) == "1"
+        isUpdating = Self.value(for: Self.updateKey, in: environment) == "1"
         caseFilter = Self.parseList(Self.value(for: Self.caseKey, in: environment))
         modeFilter = Self.parseList(Self.value(for: Self.modeKey, in: environment))
     }
 
-    init(isRecording: Bool, caseFilter: Set<String>? = nil, modeFilter: Set<String>? = nil) {
-        self.isRecording = isRecording
+    init(isUpdating: Bool, caseFilter: Set<String>? = nil, modeFilter: Set<String>? = nil) {
+        self.isUpdating = isUpdating
         self.caseFilter = caseFilter
         self.modeFilter = modeFilter
     }
 
     func includes(modeID: String) -> Bool {
-        guard isRecording else { return true }
+        guard isUpdating else { return true }
         guard let modeFilter else { return true }
         return modeFilter.contains(modeID)
     }
 
     func records(caseName: String, modeID: String) -> Bool {
-        guard isRecording else { return false }
+        guard isUpdating else { return false }
         if let modeFilter, !modeFilter.contains(modeID) { return false }
         if let caseFilter, !caseFilter.contains(caseName) { return false }
         return true
@@ -141,7 +141,7 @@ struct VisualReferenceStore {
         caseName: String,
         selection: VisualSelection
     ) throws -> VisualUpdate {
-        if selection.isRecording {
+        if selection.isUpdating {
             guard selection.records(caseName: caseName, modeID: mode.id) else {
                 return .skipped
             }

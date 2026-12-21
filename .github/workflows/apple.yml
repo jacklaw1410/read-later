@@ -611,8 +611,6 @@ jobs:
           echo "app minimum system version: $MIN"
       - name: run core journeys
         working-directory: apps/apple
-        env:
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           # One class per feature. A class that has not landed yet is left out,
           # so the count guard reports a short suite instead of a bad
@@ -701,7 +699,7 @@ jobs:
 
   # Runs the committed visual baselines against the Developer app built once
   # by build-developer-macos. Both macOS modes run in one pass. Verify is the
-  # default: READ_LATER_VISUAL_RECORD is not set, so a missing or changed
+  # default: READ_LATER_UPDATE_SNAPSHOTS is not set, so a missing or changed
   # capture fails and attaches the actual capture plus a diff image to the
   # result bundle.
   visual-macos:
@@ -747,11 +745,6 @@ jobs:
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
       - name: run visual suite (macOS light and dark)
         working-directory: apps/apple
-        env:
-          # Explicit verify default. Record mode is opt-in on a workstation.
-          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
-          # runner, which strips the prefix.
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-macos.xcresult
           mkdir -p artifacts
@@ -850,11 +843,6 @@ jobs:
           xcrun simctl bootstatus "iPhone 17" -b || true
       - name: run visual suite (iPhone 17 light and dark)
         working-directory: apps/apple
-        env:
-          # Explicit verify default. Record mode is opt-in on a workstation.
-          # xcodebuild forwards TEST_RUNNER_-prefixed variables to the UI test
-          # runner, which strips the prefix.
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf artifacts/visual-ios.xcresult
           mkdir -p artifacts
@@ -997,8 +985,6 @@ jobs:
           echo "recording on $UDID (pid $(cat artifacts/video.pid 2>/dev/null || echo unknown))"
       - name: run every journey
         working-directory: apps/apple
-        env:
-          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "0"
         run: |
           rm -rf "artifacts/e2e-${{ matrix.platform }}.xcresult"
           mkdir -p artifacts

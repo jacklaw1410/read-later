@@ -33,7 +33,7 @@ enum Artefacts {
         }
 
         switch update {
-        case .recorded, .skipped:
+        case .recorded:
             add(actualPNG, named: "\(name)-actual.png", to: test)
         case let .compared(comparison):
             switch comparison {
@@ -43,7 +43,7 @@ enum Artefacts {
                 add(actualPNG, named: "\(name)-actual.png", to: test)
                 XCTFail(
                     "missing checkpoint reference for \(name) in \(CheckpointVenue.current.rawValue) "
-                        + "at \(path); record with \(CheckpointSelection.recordKey)=1",
+                        + "at \(path); update with \(CheckpointSelection.updateKey)=1",
                     file: file,
                     line: line
                 )

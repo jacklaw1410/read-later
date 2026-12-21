@@ -290,22 +290,24 @@ xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
 ```
 
 Verify is the default and never writes a reference. To update baselines, opt in
-with `TEST_RUNNER_READ_LATER_VISUAL_RECORD=1`; add
+with `TEST_RUNNER_READ_LATER_UPDATE_SNAPSHOTS=1` (the code also accepts bare
+`READ_LATER_UPDATE_SNAPSHOTS=1`); add
 `TEST_RUNNER_READ_LATER_VISUAL_CASE=<case>` and/or
-`TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those files. Failed
-comparisons attach the actual capture and a diff image to the result bundle.
-The pull-request `visual (macos)` job runs both modes, exports those attachments
-to `screenshots`, uploads them with the result bundle, and reports the runner OS
-version and Xcode build in the job summary.
+`TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those visual-suite
+files. Failed comparisons attach the actual capture and a diff image to the
+result bundle. The pull-request `visual (macos)` job runs both modes, exports
+those attachments to `screenshots`, uploads them with the result bundle, and
+reports the runner OS version and Xcode build in the job summary.
 
 Behaviour E2E journeys compare their critical-frame checkpoints in place with the
-same tolerance constant and record flags. References live under
+same tolerance constant and snapshot-update flag. References live under
 `apps/apple/E2ETests/__Snapshots__/<venue>/<checkpoint>.png`, where `<venue>` is
 `macos` for the core journeys and `ios` for the nightly journeys. Baselines have
-no appearance suffix because each venue runs one deterministic appearance; add
-`TEST_RUNNER_READ_LATER_VISUAL_CASE=<checkpoint>` to record only selected
-checkpoints. Journeys without a checkpoint take no screenshots, and CI uploads
-checkpoint captures and diffs on green and failing runs.
+no appearance suffix because each venue runs one deterministic appearance. Select
+E2E tests with XCTest `-only-testing:` to update baselines; selecting a test
+updates every checkpoint it captures (some tests capture two). Journeys without a
+checkpoint take no screenshots, and CI uploads checkpoint captures and diffs on
+green and failing runs.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances

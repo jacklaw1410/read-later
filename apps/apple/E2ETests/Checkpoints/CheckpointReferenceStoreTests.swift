@@ -44,7 +44,7 @@ final class CheckpointReferenceStoreTests: XCTestCase {
         XCTAssertNotNil(attachments.first { $0.name == "checkpoint-diff.png" })
     }
 
-    func test_recordModeWritesOnlySelectedCheckpoint() throws {
+    func test_recordModeWritesReference() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "readlater-checkpoints-\(UUID().uuidString)",
@@ -53,35 +53,36 @@ final class CheckpointReferenceStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = CheckpointReferenceStore(root: root)
         let venue = CheckpointVenue.current
-        let selected = CheckpointSelection(
-            isRecording: true,
-            caseFilter: ["selected"]
-        )
-        let first = try solidPNG(red: 1, green: 0, blue: 0)
-        let second = try solidPNG(red: 0, green: 1, blue: 0)
+        let actual = try solidPNG(red: 1, green: 0, blue: 0)
 
         let recorded = try store.update(
-            actualPNG: first,
+            actualPNG: actual,
             venue: venue,
-            checkpoint: "selected",
-            selection: selected
+            checkpoint: "checkpoint",
+            selection: CheckpointSelection(isUpdating: true)
         )
         XCTAssertEqual(recorded, .recorded)
-        let skipped = try store.update(
-            actualPNG: second,
-            venue: venue,
-            checkpoint: "other",
-            selection: selected
-        )
-        XCTAssertEqual(skipped, .skipped)
         XCTAssertEqual(
-            try Data(contentsOf: store.referenceURL(venue: venue, checkpoint: "selected")),
-            first
+            try Data(contentsOf: store.referenceURL(venue: venue, checkpoint: "checkpoint")),
+            actual
+        )
+    }
+
+    func test_updateFlagAcceptsBareOrPrefixedEnvironment() {
+        XCTAssertTrue(
+            CheckpointSelection(
+                environment: [CheckpointSelection.updateKey: "1"]
+            ).isUpdating
+        )
+        XCTAssertTrue(
+            CheckpointSelection(
+                environment: ["TEST_RUNNER_\(CheckpointSelection.updateKey)": "1"]
+            ).isUpdating
         )
         XCTAssertFalse(
-            FileManager.default.fileExists(
-                atPath: store.referenceURL(venue: venue, checkpoint: "other").path
-            )
+            CheckpointSelection(
+                environment: [CheckpointSelection.updateKey: "0"]
+            ).isUpdating
         )
     }
 
@@ -100,7 +101,7 @@ final class CheckpointReferenceStoreTests: XCTestCase {
             actualPNG: actual,
             venue: venue,
             checkpoint: "missing",
-            selection: CheckpointSelection(isRecording: false)
+            selection: CheckpointSelection(isUpdating: false)
         )
         guard case let .compared(.missingReference(path)) = update else {
             return XCTFail("verify mode did not report a missing reference: \(update)")
