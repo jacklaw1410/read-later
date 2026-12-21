@@ -30,12 +30,6 @@ enum SnapshotCapture {
         applyAppearance()
     }
 
-    /// Pins one appearance for a matrix capture.
-    static func applyAppearance(_ appearance: SnapshotAppearance) {
-        guard let window = mainWindow() else { return }
-        window.overrideUserInterfaceStyle = appearance == .dark ? .dark : .light
-    }
-
     /// The simulator screen fixes the window size. Wait for the scene window so
     /// its appearance override is in place before the first capture; there is
     /// no content frame to pin on iOS.
@@ -91,7 +85,7 @@ enum SnapshotCapture {
         app.open(ArticleLibrary.demo, source: .sample)
     }
 
-    static func capture(name: String, surface: SnapshotSurface, size _: CGSize? = nil) async throws -> SnapshotCaptureResult {
+    static func capture(name: String, surface: SnapshotSurface) async throws -> SnapshotCaptureResult {
         guard let window = mainWindow() else {
             throw SnapshotError.missingWindow(name)
         }

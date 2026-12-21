@@ -9,22 +9,12 @@ import ReadLaterUI
 /// sheet window with AppKit's own bitmap cache.
 @MainActor
 enum SnapshotCapture {
-    private static let pinnedContentSize = SnapshotHarness.phoneContentSize
+    private static let pinnedContentSize = NSSize(width: 430, height: 760)
 
     static func configureAppearance() {
         NSApp.appearance = NSAppearance(
             named: SnapshotHarness.appearance == .dark ? .darkAqua : .aqua
         )
-    }
-
-    /// Pins one appearance for a matrix capture.
-    static func applyAppearance(_ appearance: SnapshotAppearance) {
-        let name: NSAppearance.Name = appearance == .dark ? .darkAqua : .aqua
-        let resolved = NSAppearance(named: name)
-        NSApp.appearance = resolved
-        for window in NSApp.windows {
-            window.appearance = resolved
-        }
     }
 
     /// Sets the window to the design's phone-sized frame, and holds it there.
@@ -99,12 +89,11 @@ enum SnapshotCapture {
         }
     }
 
-    static func capture(name: String, surface: SnapshotSurface, size: CGSize? = nil) async throws -> SnapshotCaptureResult {
+    static func capture(name: String, surface: SnapshotSurface) async throws -> SnapshotCaptureResult {
         guard let main = mainWindow() else {
             throw SnapshotError.missingWindow(name)
         }
         let window: NSWindow
-        let expected = size ?? pinnedContentSize
         switch surface {
         case .window:
             window = main
@@ -112,7 +101,7 @@ enum SnapshotCapture {
             guard let sheet = main.attachedSheet else {
                 throw SnapshotError.missingSheet(name)
             }
-            await pinSheetSize(sheet, size: expected)
+            await pinSheetSize(sheet)
             await SnapshotHarness.pause(0.15)
             window = sheet
         }
@@ -122,7 +111,7 @@ enum SnapshotCapture {
             throw SnapshotError.emptyContent(name)
         }
         let scale = window.backingScaleFactor
-        let pixels = pixelSize(for: scale, size: expected)
+        let pixels = pixelSize(for: scale)
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             throw SnapshotError.captureFailed(name, "bitmap image rep unavailable")
         }
@@ -196,7 +185,8 @@ enum SnapshotCapture {
         NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.sheetParent == nil }
     }
 
-    private static func pinSheetSize(_ sheet: NSWindow, size: NSSize = pinnedContentSize) async {
+    private static func pinSheetSize(_ sheet: NSWindow) async {
+        let size = pinnedContentSize
         func fits(_ actual: NSSize) -> Bool {
             abs(actual.width - size.width) < 1 && abs(actual.height - size.height) < 1
         }
@@ -210,10 +200,10 @@ enum SnapshotCapture {
         }
     }
 
-    private static func pixelSize(for scale: CGFloat, size: NSSize = pinnedContentSize) -> (width: Int, height: Int) {
+    private static func pixelSize(for scale: CGFloat) -> (width: Int, height: Int) {
         (
-            width: Int((size.width * scale).rounded()),
-            height: Int((size.height * scale).rounded())
+            width: Int((pinnedContentSize.width * scale).rounded()),
+            height: Int((pinnedContentSize.height * scale).rounded())
         )
     }
 }

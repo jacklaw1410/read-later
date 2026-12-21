@@ -26,12 +26,6 @@ enum SnapshotSurface {
     case sheet
 }
 
-/// One appearance a snapshot can pin, independent of the launch mode.
-enum SnapshotAppearance {
-    case light
-    case dark
-}
-
 @MainActor
 private struct SnapshotCase {
     typealias Prepare = @MainActor (SnapshotContext) async throws -> Void
@@ -41,23 +35,17 @@ private struct SnapshotCase {
     let surface: SnapshotSurface
     let prepare: Prepare
     let readiness: Readiness?
-    let size: CGSize?
-    let appearance: SnapshotAppearance?
 
     init(
         name: String,
         surface: SnapshotSurface = .window,
         readiness: Readiness? = nil,
-        size: CGSize? = nil,
-        appearance: SnapshotAppearance? = nil,
         prepare: @escaping Prepare
     ) {
         self.name = name
         self.surface = surface
         self.prepare = prepare
         self.readiness = readiness
-        self.size = size
-        self.appearance = appearance
     }
 }
 
@@ -117,15 +105,9 @@ enum SnapshotHarness {
         DebugLaunch.options.snapshotDirectory != nil
     }
 
-    /// The phone frame every capture pins to, shared by the capture adapters.
-    static let phoneContentSize = CGSize(width: 430, height: 760)
-
     private static let completeMarkerName = "snapshot-complete.json"
     private static let failureMarkerName = "snapshot-failed.json"
     private static let forcedReadinessFailureKey = "READ_LATER_SNAPSHOT_FAIL_READINESS"
-    /// The E2E test opts into the sheet matrix; the visual suite keeps its
-    /// fixed phone frame and committed baselines.
-    private static let matrixEnvironmentKey = "READ_LATER_SNAPSHOT_MATRIX"
 
     static func run(app: AppModel, registry: PackRegistry, telemetry: TelemetryHub) async {
         let directory = outputDirectory()
@@ -145,7 +127,6 @@ enum SnapshotHarness {
 
         do {
             SnapshotCapture.configureAppearance()
-            defer { SnapshotCapture.configureAppearance() }
             // Start from no pack, so the offer is exercised and then resolved by
             // the real installer rather than by whatever a past run left behind.
             registry.remove()
@@ -162,10 +143,6 @@ enum SnapshotHarness {
             await pause(1.4)
 
             for item in makeCases() {
-                if let appearance = item.appearance {
-                    SnapshotCapture.applyAppearance(appearance)
-                    await pause(0.25)
-                }
                 try await item.prepare(context)
                 var ready = true
                 if let readiness = item.readiness {
@@ -216,7 +193,7 @@ enum SnapshotHarness {
     /// Every capture entry is one app state. Order matters where a case builds
     /// on the state the previous case left; adding a state edits only this list.
     private static func makeCases() -> [SnapshotCase] {
-        var cases: [SnapshotCase] = [
+        [
             SnapshotCase(
                 name: "01-entry",
                 readiness: { _ in
@@ -484,61 +461,6 @@ enum SnapshotHarness {
                 }
             ),
         ]
-        #if os(macOS)
-        if ProcessInfo.processInfo.environment[matrixEnvironmentKey] == "1",
-           let index = cases.firstIndex(where: { $0.name == "01c-settings" }) {
-            cases.insert(contentsOf: sheetMatrixCases(), at: index + 1)
-        }
-        #endif
-        return cases
-    }
-
-    /// The sheet chrome matrix: both sheets at both phone widths, in both
-    /// appearances. Every entry pins its own size and appearance, so the
-    /// captures prove the chrome at each combination instead of one.
-    private static func sheetMatrixCases() -> [SnapshotCase] {
-        let widths: [CGFloat] = [390, 430]
-        let appearances: [(SnapshotAppearance, String)] = [(.light, "light"), (.dark, "dark")]
-        func ensure(
-            _ present: @escaping @MainActor (SnapshotContext) -> Bool,
-            show: @escaping @MainActor (SnapshotContext) -> Void
-        ) -> SnapshotCase.Prepare {
-            { context in
-                guard !present(context) else { return }
-                show(context)
-                await pause(0.9)
-            }
-        }
-        let showLibrary = ensure({ $0.app.isLibraryPresented }) { context in
-            context.app.isSettingsPresented = false
-            context.app.isLibraryPresented = true
-        }
-        let showSettings = ensure({ $0.app.isSettingsPresented }) { context in
-            context.app.isLibraryPresented = false
-            context.app.isSettingsPresented = true
-        }
-        let bases: [(String, SnapshotCase.Prepare)] = [
-            ("01b-library", showLibrary),
-            ("01c-settings", showSettings),
-        ]
-        return bases.flatMap { entry in
-            let (base, prepare) = entry
-            return appearances.flatMap { entry in
-                let (appearance, label) = entry
-                return widths.map { width in
-                    SnapshotCase(
-                        name: "\(base)-\(Int(width))-\(label)",
-                        surface: .sheet,
-                        readiness: { _ in
-                            await waitUntil { SnapshotCapture.isSheetPresented() }
-                        },
-                        size: CGSize(width: width, height: phoneContentSize.height),
-                        appearance: appearance,
-                        prepare: prepare
-                    )
-                }
-            }
-        }
     }
 
     private static func forcedReadinessFailureCase() -> String? {
@@ -635,7 +557,7 @@ enum SnapshotHarness {
     }
 
     private static func capture(_ item: SnapshotCase, context: SnapshotContext) async throws -> SnapshotCaptureResult {
-        let result = try await SnapshotCapture.capture(name: item.name, surface: item.surface, size: item.size)
+        let result = try await SnapshotCapture.capture(name: item.name, surface: item.surface)
         let url = context.directory.appendingPathComponent("\(item.name).png")
         do {
             try result.pngData.write(to: url, options: .atomic)

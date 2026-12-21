@@ -6,7 +6,7 @@ import XCTest
 /// writes the documented PNG set. The e2e-core job builds and launches Debug,
 /// so this executes acceptance criterion 5 instead of inferring it.
 final class SnapshotCaptureTests: XCTestCase {
-    private let baseCaptures = [
+    private let expectedCaptures = [
         "01-entry.png", "01b-library.png", "01c-settings.png", "02-entry-progress.png",
         "03-reader.png", "04-playing.png", "05-playing-scrolled.png", "06-hold.png",
         "07-footnote.png", "07b-after-note.png", "08-middle-blocks.png", "09-notes.png",
@@ -14,36 +14,6 @@ final class SnapshotCaptureTests: XCTestCase {
         "13-wrapping-token.png", "14-cjk.png",
         "15-list-ordered.png", "16-list-unordered.png",
     ]
-
-    private let sheetBases = ["01b-library", "01c-settings"]
-    private let sheetWidths = [390, 430]
-    private let sheetAppearances = ["light", "dark"]
-
-    private func sheetName(base: String, width: Int, appearance: String) -> String {
-        "\(base)-\(width)-\(appearance).png"
-    }
-
-    private var expectedCaptures: [String] {
-        let matrix = sheetBases.flatMap { base in
-            sheetAppearances.flatMap { appearance in
-                sheetWidths.map { sheetName(base: base, width: $0, appearance: appearance) }
-            }
-        }
-        var captures = baseCaptures
-        let insertion = captures.firstIndex(of: "01c-settings.png").map { $0 + 1 } ?? captures.endIndex
-        captures.insert(contentsOf: matrix, at: insertion)
-        return captures
-    }
-
-    private var expectedSheetWidths: [String: Int] {
-        Dictionary(uniqueKeysWithValues: sheetBases.flatMap { base in
-            sheetWidths.flatMap { width in
-                sheetAppearances.map { appearance in
-                    (sheetName(base: base, width: width, appearance: appearance), width)
-                }
-            }
-        })
-    }
     private let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
     private let completeMarker = "snapshot-complete.json"
     private let failureMarker = "snapshot-failed.json"
@@ -113,8 +83,7 @@ final class SnapshotCaptureTests: XCTestCase {
             }
             let width = data[16..<20].reduce(0) { ($0 << 8) | Int($1) }
             let height = data[20..<24].reduce(0) { ($0 << 8) | Int($1) }
-            let sheetWidth = expectedSheetWidths[name].map { Int((CGFloat($0) * screenScale).rounded()) }
-            XCTAssertEqual(width, sheetWidth ?? expectedWidth, "\(name) has the wrong width")
+            XCTAssertEqual(width, expectedWidth, "\(name) has the wrong width")
             XCTAssertEqual(height, expectedHeight, "\(name) has the wrong height")
         }
 
@@ -175,7 +144,6 @@ final class SnapshotCaptureTests: XCTestCase {
         // Redirect Application Support so the pack remove/install and defaults
         // stay in the temporary home, not the runner's real profile.
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
-        app.launchEnvironment["READ_LATER_SNAPSHOT_MATRIX"] = "1"
         for (key, value) in extraEnvironment {
             app.launchEnvironment[key] = value
         }
