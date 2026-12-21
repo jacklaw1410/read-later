@@ -1,24 +1,77 @@
 name: checkpoint-record-temp
 
-# Temporary one-off recorder for issue #214. Builds the iOS E2E bundle and
-# runs EntryExtendedTests with READ_LATER_VISUAL_RECORD=1 to refresh the
-# ios-reopened checkpoint after making its pause position deterministic.
-# Deleted before the PR is finalized.
+# Temporary one-off recorder for issue #214. Builds the E2E bundles and runs
+# them with READ_LATER_VISUAL_RECORD=1 to refresh the committed behaviour
+# checkpoints on both venues after the ReaderLayout merge. Dispatched manually
+# and deleted before the PR is finalized.
 on:
-  push:
-    paths:
-      - apps/apple/E2ETests/EntryExtendedTests.swift
-      - apps/apple/Sources/App/LaunchOptions.swift
-      - .github/workflows/checkpoint-record-temp.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  record-ios:
+  record-macos:
     runs-on: xcode-27
     timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+        id: xcode
+      - name: stub Developer.xcconfig for xcodegen
+        working-directory: apps/apple
+        run: |
+          if [ ! -f Config/Developer.xcconfig ]; then
+            cp Config/Developer.xcconfig.example Config/Developer.xcconfig
+          fi
+      - name: install xcodegen
+        run: brew install xcodegen
+      - name: generate project
+        working-directory: apps/apple
+        run: xcodegen generate
+      - name: build E2E bundle for testing, Developer (macOS)
+        working-directory: apps/apple
+        run: |
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj -scheme ReadLater \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterE2ETests \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO
+      - name: record macOS core checkpoints
+        working-directory: apps/apple
+        env:
+          TEST_RUNNER_READ_LATER_VISUAL_RECORD: "1"
+        run: |
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj -scheme ReadLater \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -resultBundlePath artifacts/checkpoint-record-macos.xcresult \
+            -only-testing:ReadLaterE2ETests/EntryTests \
+            -only-testing:ReadLaterE2ETests/LaunchSurfaceTests \
+            -only-testing:ReadLaterE2ETests/LookupTests \
+            -only-testing:ReadLaterE2ETests/SnapshotCaptureTests \
+            CODE_SIGNING_ALLOWED=NO
+      - name: upload macOS recorded checkpoints
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: checkpoint-record-macos
+          path: |
+            apps/apple/E2ETests/__Snapshots__
+            apps/apple/artifacts/checkpoint-record-macos.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+
+  record-ios:
+    runs-on: xcode-27
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
@@ -65,7 +118,7 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/e2e \
             -resultBundlePath artifacts/checkpoint-record-ios.xcresult \
-            -only-testing:ReadLaterE2ETests/EntryExtendedTests \
+            -only-testing:ReadLaterE2ETests \
             CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=17.0
       - name: upload iOS recorded checkpoints
         if: always()
