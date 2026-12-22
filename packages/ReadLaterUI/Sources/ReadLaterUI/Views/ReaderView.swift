@@ -70,6 +70,8 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     @State private var scrubDwelledTarget: ReaderSlotID?
     @State private var scrubDwellToken = 0
     @State private var scrubActiveTarget: ReaderSlotID?
+    /// Accessibility focus drives on-demand mounting for off-screen slots.
+    @AccessibilityFocusState private var accessibilityFocus: ReaderSlotID?
     @State private var didMarkEntered = false
     /// One per open: records `reader.first_frame` on the first presented frame.
     @State private var firstFrameProbe: ReaderFirstFrameProbe?
@@ -200,6 +202,9 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         .onChange(of: playback.status) {
             reconcileMounts()
         }
+        .onChange(of: accessibilityFocus) {
+            handleAccessibilityFocusChange()
+        }
     }
 
     // MARK: - Reader surface
@@ -275,6 +280,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                                 }
                             }
                             .offset(x: layout.columnOriginX, y: slot.minY)
+                            .accessibilityFocused($accessibilityFocus, equals: slot.id)
                     }
                 } else {
                     Color.clear
@@ -620,6 +626,23 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         requestScroll(to: target, animated: true)
     }
 
+    /// Mounts the slot accessibility focus targets, plus its immediate
+    /// neighbours, before focus can move past the prepared window.
+    private func handleAccessibilityFocusChange() {
+        guard let id = accessibilityFocus, var next = layout else { return }
+        let previousOffset = next.offset
+        let targetOffset = next.accessibilityTarget(id)
+        layout = next
+        if let targetOffset {
+            let direction = Self.scrollDirection(from: previousOffset, to: targetOffset)
+            if scrollDirection != direction {
+                scrollDirection = direction
+            }
+            requestScroll(to: targetOffset, animated: false)
+        }
+        reconcileMounts(with: next, anchor: id)
+    }
+
     private func ensureWashBlockPreparedIfFollowing() {
         guard autoScroll, !isScrubbing, let id = washBlockID, var next = layout else { return }
         let slotID = ReaderSlotID.block(id)
@@ -647,6 +670,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         scrubPlaceholderIDs.removeAll()
         scrubDwelledTarget = nil
         scrubActiveTarget = nil
+        accessibilityFocus = nil
         scrollDirection = .forward
         guard viewport.width > 0, viewport.height > 0 else { return }
         let next = ReaderLayout(

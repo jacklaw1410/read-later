@@ -560,4 +560,104 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertFalse(layout.mountedIDs.contains(.block(15)))
         XCTAssertLessThan(layout.mountedIDs.count, all.count / 4)
     }
+
+    // MARK: - Accessible window navigation
+
+    func testAccessibilityTargetMountsOffScreenBlockAndImmediateNeighbours() {
+        var layout = ReaderLayout(
+            items: items(blockCount: 40),
+            metrics: metrics(),
+            viewportWidth: 800,
+            viewportHeight: 400
+        )
+        let target = ReaderSlotID.block(30)
+        XCTAssertFalse(layout.isPrepared(target))
+
+        let moved = layout.accessibilityTarget(target)
+        XCTAssertNotNil(moved)
+        XCTAssertTrue(layout.isPrepared(target))
+        XCTAssertTrue(layout.isPrepared(.block(29)))
+        XCTAssertTrue(layout.isPrepared(.block(31)))
+        XCTAssertTrue(layout.visibleIDs.contains(target))
+        let slot = layout.slot(for: target)!
+        XCTAssertGreaterThanOrEqual(slot.minY, layout.offset - 0.01)
+        XCTAssertLessThanOrEqual(slot.maxY, layout.offset + 400 + 0.01)
+
+        var mounts = ReaderMountState()
+        XCTAssertTrue(mounts.reconcile(
+            layout: layout,
+            following: false,
+            direction: .forward,
+            anchor: target
+        ))
+        _ = mounts.mountNextChunk()
+        XCTAssertTrue(mounts.mountedIDs.contains(target))
+    }
+
+    func testAccessibilityTargetHandlesHeaderAndNotesThroughSameSlotPath() {
+        var layout = ReaderLayout(
+            items: items(blockCount: 40, noteCount: 2),
+            metrics: metrics(),
+            viewportWidth: 800,
+            viewportHeight: 400
+        )
+        _ = layout.accessibilityTarget(.block(30))
+        XCTAssertFalse(layout.isPrepared(.header))
+
+        let headerOffset = layout.accessibilityTarget(.header)
+        XCTAssertEqual(headerOffset, 0)
+        XCTAssertEqual(layout.offset, 0, accuracy: 0.01)
+        XCTAssertTrue(layout.isPrepared(.header))
+
+        let note = ReaderSlotID.note(1001)
+        XCTAssertFalse(layout.isPrepared(note))
+        let noteOffset = layout.accessibilityTarget(note)
+        XCTAssertNotNil(noteOffset)
+        XCTAssertTrue(layout.isPrepared(note))
+        XCTAssertTrue(layout.isPrepared(.notesHeading))
+        XCTAssertTrue(layout.visibleIDs.contains(note))
+
+        var mounts = ReaderMountState()
+        _ = mounts.reconcile(
+            layout: layout,
+            following: false,
+            direction: .forward,
+            anchor: note
+        )
+        _ = mounts.mountNextChunk()
+        XCTAssertTrue(mounts.mountedIDs.contains(note))
+    }
+
+    func testAccessibilityFocusExpandsNeighbourhoodWithoutMovingOffset() {
+        var layout = ReaderLayout(
+            items: items(blockCount: 40) { _ in "one line" },
+            metrics: metrics(),
+            viewportWidth: 800,
+            viewportHeight: 400
+        )
+        let initialOffset = layout.offset
+        let edge = layout.preparedIDs.last!
+        let edgeIndex = layout.slots.firstIndex { $0.id == edge }!
+        let beyond = layout.slots[edgeIndex + 1].id
+        XCTAssertFalse(layout.isPrepared(beyond))
+
+        var mounts = ReaderMountState()
+        _ = mounts.reconcile(layout: layout, following: false, direction: .forward)
+        while mounts.mountNextChunk() {}
+
+        let moved = layout.accessibilityTarget(edge)
+        XCTAssertNil(moved)
+        XCTAssertEqual(layout.offset, initialOffset, accuracy: 0.01)
+        XCTAssertTrue(layout.isPrepared(beyond))
+
+        XCTAssertTrue(mounts.reconcile(
+            layout: layout,
+            following: false,
+            direction: .forward,
+            anchor: edge
+        ))
+        _ = mounts.mountNextChunk()
+        XCTAssertTrue(mounts.mountedIDs.contains(edge))
+        XCTAssertTrue(mounts.mountedIDs.contains(beyond))
+    }
 }
