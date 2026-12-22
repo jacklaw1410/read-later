@@ -188,6 +188,7 @@ class StagePerformanceHarness: XCTestCase {
 
         let extractState = signposter.beginInterval("extract", id: signposter.makeSignpostID())
         Thread.sleep(forTimeInterval: 0.15) // Throwaway regression for gate rollback proof (#129/#187).
+        // Second commit: acceptance binds to the accepted SHA, so this new SHA must fail again.
         let extracted = try? SwiftSoupExtractor().extract(
             html: fixture.html,
             source: fixture.page.url.absoluteString,
