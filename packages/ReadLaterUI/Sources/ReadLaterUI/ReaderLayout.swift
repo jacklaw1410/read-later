@@ -123,6 +123,8 @@ struct ReaderLayout: Equatable, Sendable {
     private(set) var scrubTarget: ReaderSlotID?
     private(set) var previewOffset: CGFloat?
     private(set) var stickyRange: Range<Int>?
+    /// Slot kept fixed while post-Scrub mounts report measured heights.
+    private(set) var scrollAnchor: ReaderSlotID?
 
     init(
         items: [ReaderLayoutItem],
@@ -149,6 +151,7 @@ struct ReaderLayout: Equatable, Sendable {
         self.scrubTarget = nil
         self.previewOffset = nil
         self.stickyRange = nil
+        self.scrollAnchor = nil
         rebuildSlots()
         if let anchor, let target = scrollTarget(for: anchor) {
             self.offset = target
@@ -262,6 +265,7 @@ struct ReaderLayout: Equatable, Sendable {
                 self.offset = clampedOffset(liveOldOffset)
             }
             stickyRange = nil
+            scrollAnchor = nil
             refreshRanges(force: true, preserveMounted: false)
             return true
         }
@@ -288,6 +292,9 @@ struct ReaderLayout: Equatable, Sendable {
         let oldOffset = offset
         let oldVisible = visibleRange
         let oldMounted = preparedRange
+        if abs(clamped - oldOffset) > 0.5 {
+            scrollAnchor = nil
+        }
         offset = clamped
         refreshRanges(force: false, preserveMounted: false)
         return abs(offset - oldOffset) > 0.01
@@ -337,7 +344,7 @@ struct ReaderLayout: Equatable, Sendable {
         }
 
         let oldOffset = offset
-        let oldAnchor = topVisibleSlot(at: offset)
+        let oldAnchor = scrollAnchor.flatMap { slot(for: $0) } ?? topVisibleSlot(at: offset)
         let oldAnchorMinY = oldAnchor?.minY
         rebuildSlots()
 
@@ -358,6 +365,9 @@ struct ReaderLayout: Equatable, Sendable {
     @discardableResult
     mutating func scroll(to id: ReaderSlotID) -> CGFloat? {
         guard let target = scrollTarget(for: id) else { return nil }
+        if scrollAnchor != id {
+            scrollAnchor = nil
+        }
         offset = target
         refreshRanges(force: true, preserveMounted: false)
         return target
@@ -374,6 +384,7 @@ struct ReaderLayout: Equatable, Sendable {
         scrubTarget = nil
         previewOffset = nil
         stickyRange = nil
+        scrollAnchor = nil
         rebuildSlots()
         if let anchor, let target = scrollTarget(for: anchor) {
             offset = target
@@ -392,6 +403,7 @@ struct ReaderLayout: Equatable, Sendable {
         stickyRange = preparedRange
         scrubTarget = nil
         previewOffset = nil
+        scrollAnchor = nil
     }
 
     /// Coalesces a Scrub preview target without changing the mounted range.
@@ -414,6 +426,7 @@ struct ReaderLayout: Equatable, Sendable {
             return nil
         }
         offset = targetOffset
+        scrollAnchor = target
         guard let visible = visibleIndexRange() else {
             scrubTarget = nil
             previewOffset = nil

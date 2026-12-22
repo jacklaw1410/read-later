@@ -63,6 +63,13 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     @State private var scrollDirection: ReaderScrollDirection = .forward
     @State private var scrollRequest: ReaderScrollRequest?
     @State private var scrollToken = 0
+    /// Coalesced Scrub destination state. Newly mounted preview slots render a
+    /// lightweight placeholder until the drag dwells there or commits.
+    @State private var scrubCoalescer = ReaderScrubCoalescer()
+    @State private var scrubPlaceholderIDs: Set<ReaderSlotID> = []
+    @State private var scrubDwelledTarget: ReaderSlotID?
+    @State private var scrubDwellToken = 0
+    @State private var scrubActiveTarget: ReaderSlotID?
     @State private var didMarkEntered = false
     /// One per open: records `reader.first_frame` on the first presented frame.
     @State private var firstFrameProbe: ReaderFirstFrameProbe?
@@ -126,6 +133,16 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         input.blocks.first { $0.washCursor.containsWash }?.id
     }
 
+    private func scrubSlotID(for blockID: Int) -> ReaderSlotID? {
+        if layout?.slot(for: .block(blockID)) != nil { return .block(blockID) }
+        if layout?.slot(for: .note(blockID)) != nil { return .note(blockID) }
+        return nil
+    }
+
+    private var washScrubSlotID: ReaderSlotID? {
+        washBlockID.flatMap { scrubSlotID(for: $0) }
+    }
+
     /// Open around a saved word deep in the article, but leave the first word
     /// at the top so a fresh open shows the header as before. A saved word at
     /// the first position of a later block still anchors to that block.
@@ -171,14 +188,14 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             handleReturnTokenChange()
         }
         .onChange(of: washBlockID) {
-            ensureWashBlockPreparedIfFollowing()
+            handleWashBlockChange()
         }
         .onChange(of: autoScroll) {
             reconcileMounts()
             ensureWashBlockPreparedIfFollowing()
         }
         .onChange(of: isScrubbing) {
-            reconcileMounts()
+            handleScrubbingChange()
         }
         .onChange(of: playback.status) {
             reconcileMounts()
@@ -233,24 +250,32 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                 .frame(width: layout.viewportWidth, height: layout.contentHeight)
             ForEach(layout.slots, id: \.id) { slot in
                 if mounted.contains(slot.id) {
-                    slotContent(for: slot)
-                        .frame(width: layout.columnWidth, alignment: .leading)
-                        // The ZStack proposes the whole canvas height to each
-                        // child. Fix vertical size to the slot's own ideal
-                        // height so flexible content cannot stretch.
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background {
-                            GeometryReader { geo in
-                                Color.clear.preference(
-                                    key: ReaderSlotHeightKey.self,
-                                    value: [slot.id: ReaderSlotMeasurement(
-                                        height: geo.size.height,
-                                        width: layout.columnWidth
-                                    )]
-                                )
+                    if scrubPlaceholderIDs.contains(slot.id) {
+                        Color.clear
+                            .frame(width: layout.columnWidth, height: slot.height)
+                            .offset(x: layout.columnOriginX, y: slot.minY)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    } else {
+                        slotContent(for: slot)
+                            .frame(width: layout.columnWidth, alignment: .leading)
+                            // The ZStack proposes the whole canvas height to each
+                            // child. Fix vertical size to the slot's own ideal
+                            // height so flexible content cannot stretch.
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background {
+                                GeometryReader { geo in
+                                    Color.clear.preference(
+                                        key: ReaderSlotHeightKey.self,
+                                        value: [slot.id: ReaderSlotMeasurement(
+                                            height: geo.size.height,
+                                            width: layout.columnWidth
+                                        )]
+                                    )
+                                }
                             }
-                        }
-                        .offset(x: layout.columnOriginX, y: slot.minY)
+                            .offset(x: layout.columnOriginX, y: slot.minY)
+                    }
                 } else {
                     Color.clear
                         .frame(width: layout.columnWidth, height: slot.height)
@@ -469,6 +494,119 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         }
     }
 
+    private func handleWashBlockChange() {
+        if isScrubbing {
+            beginScrubbingIfNeeded()
+            if let target = washScrubSlotID {
+                submitScrubTarget(target)
+            }
+        } else {
+            ensureWashBlockPreparedIfFollowing()
+        }
+    }
+
+    private func handleScrubbingChange() {
+        if isScrubbing {
+            beginScrubbingIfNeeded()
+        } else {
+            finishScrubbing()
+        }
+    }
+
+    private func beginScrubbingIfNeeded() {
+        guard !scrubCoalescer.isActive else { return }
+        var coalescer = scrubCoalescer
+        coalescer.begin()
+        scrubCoalescer = coalescer
+        scrubDwellToken += 1
+        scrubActiveTarget = nil
+        scrubDwelledTarget = nil
+        scrubPlaceholderIDs.removeAll()
+        guard var next = layout else { return }
+        next.beginScrubbing()
+        layout = next
+    }
+
+    private func submitScrubTarget(_ target: ReaderSlotID) {
+        if target == scrubActiveTarget, scrubCoalescer.latestTarget == nil { return }
+        var coalescer = scrubCoalescer
+        let shouldSchedule = coalescer.submit(target)
+        scrubCoalescer = coalescer
+        // A new destination invalidates pending mount chunks for the old one.
+        mountTurn += 1
+        guard shouldSchedule else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) {
+            runScrubFrame()
+        }
+    }
+
+    private func runScrubFrame() {
+        guard isScrubbing else { return }
+        var coalescer = scrubCoalescer
+        let frame = coalescer.takeFrame()
+        let current = frame.map { coalescer.isCurrent($0) } ?? false
+        scrubCoalescer = coalescer
+        guard let frame, current else { return }
+        applyScrubFrame(frame)
+    }
+
+    private func applyScrubFrame(_ frame: ReaderScrubFrame) {
+        guard isScrubbing else { return }
+        beginScrubbingIfNeeded()
+        guard var next = layout, next.previewScrub(to: frame.target) != nil else { return }
+        guard let offset = next.commitScrub() else { return }
+        layout = next
+        scrubActiveTarget = frame.target
+        scrubDwelledTarget = nil
+        requestScroll(to: offset, animated: false)
+        reconcileMounts(with: next, anchor: frame.target)
+        scheduleScrubDwell(target: frame.target, generation: frame.generation)
+    }
+
+    private func scheduleScrubDwell(target: ReaderSlotID, generation: UInt64) {
+        scrubDwellToken += 1
+        let token = scrubDwellToken
+        let frame = ReaderScrubFrame(target: target, generation: generation)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180)) {
+            guard token == scrubDwellToken,
+                  isScrubbing,
+                  scrubCoalescer.isCurrent(frame) else { return }
+            scrubDwelledTarget = target
+            if !scrubPlaceholderIDs.isEmpty {
+                scrubPlaceholderIDs.removeAll()
+            }
+        }
+    }
+
+    private func finishScrubbing() {
+        var coalescer = scrubCoalescer
+        let pendingTarget = coalescer.end()
+        scrubCoalescer = coalescer
+        scrubDwellToken += 1
+        guard var next = layout, next.isScrubbing else {
+            scrubPlaceholderIDs.removeAll()
+            scrubDwelledTarget = nil
+            scrubActiveTarget = nil
+            return
+        }
+        let target = pendingTarget ?? washScrubSlotID ?? scrubActiveTarget
+        var offset: CGFloat?
+        if let target, next.previewScrub(to: target) != nil {
+            offset = next.commitScrub()
+        }
+        next.endScrubbing()
+        layout = next
+        scrubPlaceholderIDs.removeAll()
+        scrubDwelledTarget = nil
+        scrubActiveTarget = nil
+        if let offset {
+            requestScroll(to: offset, animated: false)
+        } else if abs(next.offset - viewport.offset) > 0.01 {
+            requestScroll(to: next.offset, animated: false)
+        }
+        reconcileMounts(with: next, anchor: target)
+    }
+
     private func handleReturnTokenChange() {
         guard returnToken > 0, let id = washBlockID, var next = layout else { return }
         let oldOffset = next.offset
@@ -502,6 +640,13 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         layout = nil
         mountTurn += 1
         mounts = ReaderMountState()
+        var coalescer = scrubCoalescer
+        _ = coalescer.end()
+        scrubCoalescer = coalescer
+        scrubDwellToken += 1
+        scrubPlaceholderIDs.removeAll()
+        scrubDwelledTarget = nil
+        scrubActiveTarget = nil
         scrollDirection = .forward
         guard viewport.width > 0, viewport.height > 0 else { return }
         let next = ReaderLayout(
@@ -529,14 +674,17 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     /// first bounded chunk synchronously (including every visible slot), then
     /// lets later chunks prepare ahead of the visible edge on later main-
     /// actor turns.
-    private func reconcileMounts(with target: ReaderLayout? = nil) {
+    private func reconcileMounts(with target: ReaderLayout? = nil, anchor: ReaderSlotID? = nil) {
         mountTurn += 1
+        let previousMounted = mounts.mountedIDs
+        let effectiveAnchor = anchor ?? (isScrubbing ? scrubActiveTarget : nil)
         var next = mounts
         if let current = target ?? layout {
             _ = next.reconcile(
                 layout: current,
                 following: autoScroll && playback.isPlaying && !isScrubbing,
-                direction: scrollDirection
+                direction: scrollDirection,
+                anchor: effectiveAnchor
             )
             if next.hasPending {
                 _ = next.mountNextChunk()
@@ -547,8 +695,23 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         if next != mounts {
             mounts = next
         }
+        updateScrubPlaceholders(previousMounted: previousMounted, mounted: next.mountedIDs)
         if next.hasPending {
             scheduleMountTurn(mountTurn)
+        }
+    }
+
+    private func updateScrubPlaceholders(
+        previousMounted: Set<ReaderSlotID>,
+        mounted: Set<ReaderSlotID>
+    ) {
+        var placeholders = scrubPlaceholderIDs
+        placeholders.formIntersection(mounted)
+        if isScrubbing, scrubDwelledTarget != scrubActiveTarget {
+            placeholders.formUnion(mounted.subtracting(previousMounted))
+        }
+        if placeholders != scrubPlaceholderIDs {
+            scrubPlaceholderIDs = placeholders
         }
     }
 
@@ -562,8 +725,10 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     private func advanceMountChunk() {
         var next = mounts
         guard next.hasPending else { return }
+        let previousMounted = next.mountedIDs
         _ = next.mountNextChunk()
         mounts = next
+        updateScrubPlaceholders(previousMounted: previousMounted, mounted: next.mountedIDs)
         if next.hasPending {
             scheduleMountTurn(mountTurn)
         }
