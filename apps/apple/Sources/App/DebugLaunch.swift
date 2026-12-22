@@ -37,6 +37,14 @@ enum DebugLaunch {
         }
     }
 
+    /// Points the telemetry log at an isolated directory for debug and test
+    /// runs. The stock Application Support directory is the default.
+    @MainActor
+    static func configureTelemetry(_ telemetry: TelemetryHub) {
+        guard let directory = options.telemetryDirectory else { return }
+        telemetry.configure(directory: URL(fileURLWithPath: directory, isDirectory: true))
+    }
+
     /// The voice the reader runs on. The production default is the system
     /// synthesizer; the scripted voice exists for tests only.
     @MainActor

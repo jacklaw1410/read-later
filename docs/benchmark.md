@@ -6,9 +6,9 @@ interval. Main records travel through R2; CI downloads the recent records,
 and the Rust `benchmark baseline` command owns the comparison.
 No XCTest baseline is rendered, embedded, or loaded in the workflow.
 
-The old telemetry judge is separate: retired from pull-request and main-push
-triggers, diagnostics by manual dispatch only, with its own `benchmarks/v1`
-baseline. See [`benchmark-telemetry.md`](benchmark-telemetry.md).
+The old telemetry judge and its Debug benchmark drivers are retired (#130).
+No second performance judge remains. Old `benchmarks/v1/` records remain
+readable in R2 and are not deleted or rewritten.
 
 ## What runs
 
@@ -167,13 +167,8 @@ are not part of the macOS guarded baseline.
 
 Resolution: the hard tap frames-over-budget gate is removed from the
 enforced path, and the tap and scrub frame counters are diagnostics, not
-gates. The speed and playback counters carry the same diagnostic treatment
-in the legacy judge; this resolution is scoped to tap and scrub. The legacy
-judge already judged the counters reference-only (a row can warn, never
-fail, and never change the exit code); the `tools/telemetrybench` README
-still described the tap counter as gating at
-`max(baseline.over * 1.5, baseline.over + 3)`. That description is corrected
-to match the enforced behavior.
+gates. The speed and playback counters carry the same diagnostic treatment.
+No counter changes a gate verdict.
 
 The counters **are surfaced from the native pinned run**. The
 interaction harness publishes cumulative tap/scrub (plus speed/playback)
@@ -195,14 +190,12 @@ Proven values from runs on the retired harness (tap `7 / 40`, scrub
 established the surfacing; the ported gate-harness counts run under the
 adapted definition above.
 
-The recorded rationale for not gating them is in the judge itself: the
-counter-row comment in `tools/telemetrybench/src/compare.rs` states that
-the window count is too small and the run-to-run spread too wide for a
-relative limit to decide a pass. Spike evidence on `macos-15` is
-consistent with that caution (`frame.tap_window.longestGapMs` p95 ranged
-16.7–27.1 ms across five launches). The counts are recorded on the
-`xcode-27` runner and move run to run there too; no limit is considered
-on that evidence.
+The rationale for not gating them is that the window count is too small
+and the run-to-run spread too wide for a relative limit to decide a pass.
+Spike evidence on `macos-15` is consistent with that caution
+(`frame.tap_window.longestGapMs` p95 ranged 16.7–27.1 ms across five
+launches). The counts are recorded on the `xcode-27` runner and move run
+to run there too; no limit is considered on that evidence.
 
 `XCTHitchMetric` was calibrated twice and is not adopted. The first
 trial (2026-12-10) used a temporary freeze hook around launch and stayed
@@ -400,12 +393,28 @@ A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
 
+## Operations runbook
+
+- **XCTest baseline store:** `benchmarks/native/v2-xcode27-20261123.0387.2-27B52/`
+  in the `read-later-dev` R2 bucket, public base
+  `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev`. Each suite keeps
+  `latest.json`, `history.json` and immutable
+  `records/main/<sha>-<run_id>.json` objects under its own prefix. The
+  workflow reads the window from this store; it does not render or load an
+  XCTest baseline file.
+- **Acceptance path:** comment `/benchmark accept <reason>` on the pull
+  request. `benchmark-accept.yml` writes
+  `<suite>/records/accepted/<sha>.json` under the same prefix and reruns
+  `apple.yml`. A new commit needs a new acceptance.
+- **Legacy history:** old `benchmarks/v1/` and `benchmarks/native/v2/`
+  records remain readable and are not deleted or rewritten.
+
 ## Enforcement (#129)
 
 The gate is enforced by default: a `regression` verdict or a `variance`
 after its retry fails the gate job. Report-only mode is removed as a
 default and survives only as the rollback opt-out below. The old telemetry
-judge (`benchmark-telemetry.yml`) stays off; nothing here re-enables it.
+judge and its workflows are removed (#130); no second judge exists.
 
 ### The switch
 
@@ -483,24 +492,16 @@ suites.
 
 A recorded acceptance unblocks exactly one head SHA; a new commit is
 judged on its own numbers. Comment `/benchmark accept <reason>` on the
-pull request (OWNER/MEMBER/COLLABORATOR only). Two recording paths feed
-the gate, which checks both before failing a regressed SHA, fail-closed
-on a missing or head-mismatched record:
+pull request (OWNER/MEMBER/COLLABORATOR only). `benchmark-accept.yml`
+reads the newest `apple.yml` run's per-suite final classifications and
+writes `$PREFIX/<suite>/records/accepted/<sha>.json` for each regressed
+suite (including `accepted_at`), then reruns the apple workflow. The gate
+checks that per-suite record before failing a regressed SHA, fail-closed on
+a missing or head-mismatched record.
 
-- Legacy (#128): `benchmark-accept.yml` re-judges the newest telemetry
-  run for the head and writes `benchmarks/v1/records/accepted/<sha>.json`.
-- Native (#187, this change): when the telemetry judge has no regression
-  to accept, the same workflow reads the newest `apple.yml` run's
-  per-suite final classifications and writes
-  `$PREFIX/<suite>/records/accepted/<sha>.json` for each regressed suite
-  (including `accepted_at`), then reruns the apple workflow.
-
-Note: `issue_comment` workflows run from `main`, so the native recording
-fallback exists only once merged. The gate-side missing or mismatched
-record → blocked direction is proven live pre-merge; the record-present →
-unblocked direction is stub-tested here and completes in the post-merge
-#187 live loop. A failed accepted-record write fails the acceptance
-without posting an Accepted comment.
+A failed accepted-record write fails the acceptance without posting an
+Accepted comment. Note: `issue_comment` workflows run from `main`, so
+workflow changes take effect once merged.
 
 ## Main
 
@@ -709,7 +710,6 @@ Swift file. `--check` fails when the manifest and generated file drift.
 - `apps/apple/InteractionPerformanceTests/InteractionPerformanceTests.swift`
 - `apps/apple/Sources/App/LaunchOptions.swift`
 - `apps/apple/Sources/App/DebugLaunch.swift`
-- `apps/apple/Sources/App/DebugBenchmark.swift`
 - `benchmarks/native/stage-rows.json`, `benchmarks/native/launch-rows.json`,
   `benchmarks/native/interaction-rows.json`
 - `tools/benchmark/src/model.rs`, `render.rs`, `report.rs`, `xcresult.rs`
