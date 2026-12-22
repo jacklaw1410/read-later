@@ -226,8 +226,7 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
@@ -431,8 +430,7 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
@@ -714,18 +712,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
-      - name: report runner OS and Xcode build
+      - name: report runner image, OS and Xcode build
         run: |
+          RUNNER_IMAGE="${ImageVersion:-unknown}"
           OS_VERSION="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
           XCODE_VERSION="$(xcodebuild -version | paste -sd ' ' -)"
+          echo "Runner image: $RUNNER_IMAGE"
           echo "Runner OS: macOS $OS_VERSION"
           echo "Xcode: $XCODE_VERSION"
           {
             echo "### visual (macOS) environment"
             echo
-            echo "| Runner OS | Xcode |"
-            echo "|---|---|"
-            echo "| macOS $OS_VERSION | $XCODE_VERSION |"
+            echo "| Runner image | Runner OS | Xcode |"
+            echo "|---|---|---|"
+            echo "| $RUNNER_IMAGE | macOS $OS_VERSION | $XCODE_VERSION |"
           } >> "$GITHUB_STEP_SUMMARY"
       # Slim consumer: no xcodegen install, no package resolution, no
       # build caches. The producer ships the generated project in the
@@ -814,6 +814,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
+      - name: report runner image, OS and Xcode build
+        run: |
+          RUNNER_IMAGE="${ImageVersion:-unknown}"
+          OS_VERSION="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          XCODE_VERSION="$(xcodebuild -version | paste -sd ' ' -)"
+          echo "Runner image: $RUNNER_IMAGE"
+          echo "Runner OS: macOS $OS_VERSION"
+          echo "Xcode: $XCODE_VERSION"
+          {
+            echo "### visual (iOS simulator) environment"
+            echo
+            echo "| Runner image | Runner OS | Xcode |"
+            echo "|---|---|---|"
+            echo "| $RUNNER_IMAGE | macOS $OS_VERSION | $XCODE_VERSION |"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
@@ -2079,8 +2094,7 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: xcode version
         id: xcode
         run: |
@@ -2209,7 +2223,7 @@ jobs:
             exit 1
           fi
           echo "app minimum OS version: $MIN (binary minos $BIN_MIN)"
-      - name: developer tokens are absent from both Release binaries
+      - name: Release binaries hold no developer tokens (positive and negative proof)
         working-directory: apps/apple
         run: |
           check_binary() {
@@ -2236,16 +2250,17 @@ jobs:
             done <<< "$RELEASE_GUARD_TOKENS"
             echo "$label Release binary ($slices) holds no developer token."
           }
-          check_binary "build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater" "iOS device"
-          check_binary "build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater" "macOS"
-      - name: negative proof - the guard rejects injected tokens
-        working-directory: apps/apple
-        run: |
+          IOS_BIN="build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater"
+          MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
+          check_binary "$IOS_BIN" "iOS device"
+          check_binary "$MAC_BIN" "macOS"
+          echo "positive proof passed: clean iOS device and macOS Release binaries accepted."
           # Throwaway proof only: nothing is injected into any product or
           # shipped binary. A compiled fixture carrying every token, and
           # copies of the macOS binary with one token written over an
           # existing string each, must all be rejected by the same
-          # strings/grep check the guard runs.
+          # check_binary function the guard runs above. The copies are
+          # never executed, so overwriting neighbouring bytes is harmless.
           INJECT_DIR="$RUNNER_TEMP/release-guard-injection"
           rm -rf "$INJECT_DIR"
           mkdir -p "$INJECT_DIR"
@@ -2270,14 +2285,12 @@ jobs:
               exit 1
             fi
           done <<< "$RELEASE_GUARD_TOKENS"
-          MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
           # Write each token over an existing string inside a copy.
           # Appending past the last Mach-O segment does not work: Apple
           # strings stops at the segment bounds, so an appended token is
           # invisible to the very check being proven. The needle is a line
           # strings itself printed from this binary, so its offset is in a
-          # region the check scans by construction. The copy is never
-          # executed, so overwriting neighbouring bytes is harmless.
+          # region the check scans by construction.
           needle=$(strings -a "$MAC_BIN" | awk 'length($0) >= 32 {print; exit}')
           if [ -z "$needle" ]; then
             echo "::error::no 32+ char string found in the macOS binary to overwrite"
@@ -2286,16 +2299,20 @@ jobs:
           while IFS= read -r token; do
             [ -n "$token" ] || continue
             python3 -c 'import sys; src, dst, token, needle = sys.argv[1], sys.argv[2], sys.argv[3].encode(), sys.argv[4].encode(); data = bytearray(open(src, "rb").read()); at = data.find(needle); assert at >= 0, "needle string not found in binary"; data[at:at + len(token)] = token; open(dst, "wb").write(data)' "$MAC_BIN" "$INJECT_DIR/ReadLater.injected" "$token" "$needle"
-            if strings -a "$INJECT_DIR/ReadLater.injected" | grep -F -e "$token" >/dev/null; then
-              echo "injected copy of the macOS binary: token detected: $token"
-              detections=$((detections + 1))
-            else
-              echo "::error::guard missed injected token in a copy of the macOS binary: $token"
+            if check_binary "$INJECT_DIR/ReadLater.injected" "macOS injected copy" >"$INJECT_DIR/guard.log" 2>&1; then
+              echo "::error::guard accepted injected token in a copy of the macOS binary: $token"
               exit 1
             fi
+            if ! grep -F "contains forbidden developer token: $token" "$INJECT_DIR/guard.log" >/dev/null; then
+              echo "::error::guard failed for an unexpected reason on the injected macOS copy: $token"
+              cat "$INJECT_DIR/guard.log"
+              exit 1
+            fi
+            echo "injected copy of the macOS binary: token rejected by guard: $token"
+            detections=$((detections + 1))
             rm -f "$INJECT_DIR/ReadLater.injected"
           done <<< "$RELEASE_GUARD_TOKENS"
-          echo "negative proof passed: $detections token detections (fixture plus injected copies)."
+          echo "negative proof passed: $detections token detections (fixture plus injected macOS copies rejected)."
       - name: Production launch with developer flags (observed subset asserted)
         working-directory: apps/apple
         run: |
