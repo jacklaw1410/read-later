@@ -85,21 +85,46 @@ Change a value:
 1. Edit `design/tokens.json`.
 2. Run `cargo run --release --manifest-path tools/tokens/Cargo.toml`.
 3. Run the same command with `-- --check`. It must pass.
-4. Build the app. Take snapshots. Compare them.
+4. Build and capture with the snapshot harness, then compare with the visual
+   suite. Record only when the change is intentional.
 
-Compare snapshots with `apps/apple/Sources/App/SnapshotHarness.swift`. Build the
-Developer app and open the bundle; the canonical command is in root README §7:
+Capture with `apps/apple/Sources/App/SnapshotHarness.swift`. Build the Developer
+app and open the bundle; the canonical command is in root README §7:
 
 ```bash
 open -n ReadLater.app --args --debug.preset=e2e --debug.snapshot=<dir>
 ```
 
-On macOS the harness pins the window to 430 × 760; on the iPhone simulator it
-captures the window at the native screen bounds and scale. It uses the launch
-appearance (`--debug.appearance=light|dark`, light when unset) and pins the `en`
-locale and disabled animations, so two runs of the same mode produce the same
-pixels. Add `--debug.appearance=dark` to capture the dark appearance. A token
-change that only moves values shows as identical captures.
+Compare with the `ReadLater-Visual` scheme (full commands and record flags are
+in root README §7 and `apps/apple/README.md`):
+
+```bash
+cd apps/apple
+xcodegen generate
+xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+  -configuration Developer -destination 'platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+The real modes are `macos-430x760-light`, `macos-430x760-dark`,
+`iphone17-light`, and `iphone17-dark`. Visual baselines live under
+`apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`; behaviour checkpoint
+baselines live under
+`apps/apple/E2ETests/__Snapshots__/<venue>/<checkpoint>.png`.
+
+Verify is the default and uses the shared `VisualTolerance` constant (`0.99`:
+at least 99% of pixels within Delta-E 1), so the suite enforces tolerance, not
+identical pixels. Record only with
+`TEST_RUNNER_READ_LATER_UPDATE_SNAPSHOTS=1` (optionally filtered by case or
+mode). On macOS the harness pins the window to 430 × 760; on the iPhone
+simulator it captures the window at the native screen bounds and scale. It uses
+the launch appearance (`--debug.appearance=light|dark`, light when unset) and
+pins the `en` locale and disabled animations. Add `--debug.appearance=dark` to
+capture the dark appearance.
+
+Before recording a baseline: investigate the root cause first, confirm the
+visual change is intentional, review the diff, then record. A runner image,
+Xcode, or XcodeGen change is a reviewable baseline re-record event.
 
 Add a semantic role:
 

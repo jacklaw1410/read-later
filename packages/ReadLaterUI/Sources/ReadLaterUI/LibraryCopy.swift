@@ -1,11 +1,16 @@
 import Foundation
 
+/// Copy shared by every sheet chrome.
+public enum SheetCopy {
+    public static let close = "Close"
+}
+
 /// Every reader-facing string and rule on the library screen, in one type.
 /// The view reads these values, and the tests read the same values, so the
 /// place line and the first-run rule cannot drift apart.
 public enum LibraryCopy {
     public static let title = "Library"
-    public static let close = "Close"
+    public static let close = SheetCopy.close
     public static let empty = "Nothing read yet — open a link or paste text."
     public static let save = "Save"
     public static let unsave = "Unsave"
@@ -16,6 +21,7 @@ public enum LibraryCopy {
     public static let cancel = "Cancel"
     public static let finished = "Finished"
     public static let saved = "Saved"
+    public static let opening = "Opening"
     public static let actions = "Article actions"
 
     /// Library failures and refusals, in one line each. The view shows one at a

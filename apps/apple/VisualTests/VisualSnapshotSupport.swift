@@ -45,53 +45,36 @@ struct VisualMode: Sendable, Equatable {
     ]
 }
 
-/// Suite-wide visual tolerance. A per-case override belongs in
-/// `VisualTolerance.perCaseOverrides` and MUST carry a trailing comment that
-/// explains why the case cannot be deterministic at the suite precision.
-enum VisualTolerance {
-    /// Passed as both `precision` and `perceptualPrecision` to
-    /// swift-snapshot-testing. `0.99` requires at least 99% of pixels to stay
-    /// within a Delta-E threshold of 1, so layout and colour regressions fail
-    /// while sub-pixel anti-aliasing noise does not.
-    static let suiteWide: Float = 0.99
-
-    static let perCaseOverrides: [String: Float] = [:]
-
-    static func precision(for caseName: String) -> Float {
-        perCaseOverrides[caseName] ?? suiteWide
-    }
-}
-
-/// Record mode selectors. Verify mode ignores filters and never writes.
+/// Snapshot-update selectors. Verify mode ignores filters and never writes.
 struct VisualSelection: Sendable {
-    static let recordKey = "READ_LATER_VISUAL_RECORD"
+    static let updateKey = "READ_LATER_UPDATE_SNAPSHOTS"
     static let caseKey = "READ_LATER_VISUAL_CASE"
     static let modeKey = "READ_LATER_VISUAL_MODE"
 
-    let isRecording: Bool
+    let isUpdating: Bool
     let caseFilter: Set<String>?
     let modeFilter: Set<String>?
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        isRecording = Self.value(for: Self.recordKey, in: environment) == "1"
+        isUpdating = Self.value(for: Self.updateKey, in: environment) == "1"
         caseFilter = Self.parseList(Self.value(for: Self.caseKey, in: environment))
         modeFilter = Self.parseList(Self.value(for: Self.modeKey, in: environment))
     }
 
-    init(isRecording: Bool, caseFilter: Set<String>? = nil, modeFilter: Set<String>? = nil) {
-        self.isRecording = isRecording
+    init(isUpdating: Bool, caseFilter: Set<String>? = nil, modeFilter: Set<String>? = nil) {
+        self.isUpdating = isUpdating
         self.caseFilter = caseFilter
         self.modeFilter = modeFilter
     }
 
     func includes(modeID: String) -> Bool {
-        guard isRecording else { return true }
+        guard isUpdating else { return true }
         guard let modeFilter else { return true }
         return modeFilter.contains(modeID)
     }
 
     func records(caseName: String, modeID: String) -> Bool {
-        guard isRecording else { return false }
+        guard isUpdating else { return false }
         if let modeFilter, !modeFilter.contains(modeID) { return false }
         if let caseFilter, !caseFilter.contains(caseName) { return false }
         return true
@@ -158,7 +141,7 @@ struct VisualReferenceStore {
         caseName: String,
         selection: VisualSelection
     ) throws -> VisualUpdate {
-        if selection.isRecording {
+        if selection.isUpdating {
             guard selection.records(caseName: caseName, modeID: mode.id) else {
                 return .skipped
             }

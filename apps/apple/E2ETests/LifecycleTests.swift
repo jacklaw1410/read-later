@@ -26,7 +26,9 @@ import XCTest
 final class LifecycleTests: XCTestCase {
     func test_backgroundPausesAndReturns() throws {
 #if os(iOS)
-        let app = AppLauncher.launch()
+        // The slow scripted voice keeps the paused place and capture stable
+        // across Home and activate latency.
+        let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=60000"])
 
         let open = app.buttons[AccessibilityID.entryOpen]
         XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
@@ -55,8 +57,9 @@ final class LifecycleTests: XCTestCase {
 
     func test_realVoiceStateOnly() {
         // Keeps the e2e preset (scripted voice, determinism). Asserts only
-        // Play/Pause label transitions, never timing or pace.
-        let app = AppLauncher.launch()
+        // Play/Pause label transitions, never timing or pace. A slow pace
+        // keeps the captured paused place stable across tap latency.
+        let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=60000"])
         JourneySteps.openSample(app)
 
         let play = app.buttons[AccessibilityID.readerPlayPause]

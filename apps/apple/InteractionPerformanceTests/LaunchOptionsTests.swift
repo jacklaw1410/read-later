@@ -12,6 +12,17 @@ final class LaunchOptionsTests: XCTestCase {
         XCTAssertTrue(options.warnings.isEmpty, "unexpected warnings: \(options.warnings)")
     }
 
+    func test_parserAcceptsSlowPaceForDeterministicPause() {
+        let options = LaunchOptions(arguments: [
+            "ReadLater",
+            "--debug.voice=scripted",
+            "--debug.voice-pace=60000",
+        ])
+
+        XCTAssertEqual(options.voice, .scripted(millisecondsPerWord: 60000))
+        XCTAssertTrue(options.warnings.isEmpty, "unexpected warnings: \(options.warnings)")
+    }
+
     func test_parserReadsSnapshotDirectory() {
         let options = LaunchOptions(arguments: [
             "ReadLater",

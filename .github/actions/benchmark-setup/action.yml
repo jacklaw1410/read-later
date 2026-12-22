@@ -16,9 +16,7 @@ runs:
         if [ ! -f Config/Developer.xcconfig ]; then
           cp Config/Developer.xcconfig.example Config/Developer.xcconfig
         fi
-    - name: install xcodegen
-      shell: bash
-      run: brew install xcodegen
+    - uses: ./.github/actions/install-xcodegen
     - name: select Xcode 27.2
       shell: bash
       run: |
