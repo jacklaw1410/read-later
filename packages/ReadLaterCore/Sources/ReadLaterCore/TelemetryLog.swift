@@ -106,10 +106,9 @@ public enum TelemetryName {
     /// Reader open time is report-only, not gated.
     public static let readerFirstFrame = "reader.first_frame"
     // The in-app interaction driver that wrote `benchmark.interaction`
-    // and `benchmark.done` rows is retired (#160); historical logs keep
-    // those event strings, and parsers match them as literals. Only
-    // `benchmark.failed` (the launch-exit timeout) is still emitted.
-    public static let benchmarkFailed = "benchmark.failed"
+    // and `benchmark.done` rows is retired (#160), and the launch-exit
+    // `benchmark.failed` row is retired (#130). Historical logs keep those
+    // event strings; no production code emits them.
 }
 
 /// Append-only JSONL measurement log. The app writes it; the analyst takes it

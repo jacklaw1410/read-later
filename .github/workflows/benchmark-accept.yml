@@ -3,16 +3,11 @@ name: benchmark-accept
 # Accepts one measured regression for one pull-request head SHA.
 #
 # Triggered by a comment on a pull request. The job checks out `main`, never the
-# pull request. It verifies the newest completed benchmark artefact for the
-# current head SHA, then writes `records/accepted/<sha>.json`. A later commit
-# has a different SHA, so it is judged on its own numbers.
-#
-# Native gate (#129): when the legacy telemetry judge has no regression to
-# accept, the job falls back to the newest apple.yml run for the head and
-# writes per-suite records under the native prefix instead; the enforced
-# gate jobs read those (or the legacy v1 record) and do not block the
-# accepted SHA. Note issue_comment workflows run from `main`, so the
-# native fallback exists only once this file is merged.
+# pull request. It reads the newest completed apple.yml run for the current head
+# SHA, finds each suite whose final classification is regression or variance,
+# writes `<suite>/records/accepted/<sha>.json` under the native XCTest baseline
+# prefix, and reruns the apple workflow. A later commit has a different SHA, so
+# it is judged on its own numbers.
 
 on:
   issue_comment:
@@ -31,11 +26,10 @@ concurrency:
 env:
   BUCKET: read-later-dev
   PUBLIC: https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
-  PREFIX: benchmarks/v1
-  # Native gate prefix; keep in sync with PREFIX in apple.yml. The native
-  # acceptance path below writes per-suite records under this prefix,
-  # which the apple.yml gate jobs read before failing a regressed SHA.
-  NATIVE_PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
+  # Native XCTest baseline prefix; keep in sync with PREFIX in apple.yml.
+  # The apple.yml gate jobs read these per-suite accepted records before
+  # failing a regressed SHA.
+  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
   REPO: ${{ github.repository }}
   PR: ${{ github.event.issue.number }}
   LOGIN: ${{ github.event.comment.user.login }}
@@ -86,19 +80,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: main
-      - name: restore Cargo cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-accept-${{ runner.os }}-${{ hashFiles('tools/telemetrybench/Cargo.lock') }}
-          restore-keys: cargo-accept-${{ runner.os }}-
-      - name: build the benchmark tool
-        env:
-          CARGO_INCREMENTAL: "0"
-          CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo build --manifest-path tools/telemetrybench/Cargo.toml
       - name: verify, accept and publish
         id: accept
         continue-on-error: true
@@ -110,112 +91,6 @@ jobs:
         run: |
           set -euo pipefail
           message() { echo "message=$*" >> "$GITHUB_OUTPUT"; }
-          REASON="${COMMENT_BODY#/benchmark accept}"
-
-          # Native gate acceptance (#129): when the legacy telemetry
-          # judge has nothing to accept, look at the latest apple.yml
-          # run for this head instead. Suites whose final classification
-          # is regression or variance-after-retry get a per-suite record
-          # at $NATIVE_PREFIX/<suite>/records/accepted/<sha>.json; the
-          # rerun gate job reads it and does not block this SHA. Returns
-          # 1 (with no message) when no native regression exists, so the
-          # caller keeps its original telemetry message.
-          try_native_accept() {
-            local run_json run_id run_url regressed suite dir cls kind f item key code now now_iso
-            if ! run_json="$(gh run list --repo "$REPO" --workflow apple.yml \
-              --commit "$SHA" --limit 50 \
-              --json databaseId,conclusion,createdAt,event,url |
-              jq -c '[.[]
-                     | select(.event == "pull_request" or .event == "workflow_dispatch")
-                     | select(.conclusion != "" and .conclusion != "cancelled")]
-                    | sort_by(.createdAt) | last')"; then
-              message "Not accepted: could not read the apple workflow runs for head \`$SHA\`."
-              exit 1
-            fi
-            if [ "$run_json" = "null" ] || [ -z "$run_json" ]; then
-              return 1
-            fi
-            run_id="$(jq -r .databaseId <<<"$run_json")"
-            run_url="$(jq -r .url <<<"$run_json")"
-            now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            mkdir -p artifacts
-            regressed=""
-            for suite in stage launch interaction; do
-              dir="artifacts/native-accept/$suite"
-              rm -rf "$dir"
-              gh run download "$run_id" --repo "$REPO" \
-                --name "benchmark-$suite" --dir "$dir" 2>/dev/null || continue
-              cls=""
-              for f in classification.json classification-2.json classification-1.json; do
-                cls="$(find "$dir" -name "$f" -print -quit 2>/dev/null || true)"
-                if [ -n "$cls" ]; then break; fi
-              done
-              if [ -z "$cls" ]; then continue; fi
-              # A retry that produced no final classification cannot be accepted;
-              # the gate would fail the missing retry classification as a hard error.
-              if [ "$f" = "classification-1.json" ] \
-                && jq -e '.retry == true' "$cls" >/dev/null 2>&1; then
-                continue
-              fi
-              kind="$(jq -r '.kind // empty' "$cls")"
-              case "$kind" in
-                regression|variance) regressed="$regressed $suite:$kind" ;;
-              esac
-            done
-            if [ -z "$regressed" ]; then
-              return 1
-            fi
-            now="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
-            if [ "$now" != "$SHA" ]; then
-              message "Not accepted: the head moved from \`$SHA\` to \`$now\` while the acceptance ran. Comment again on the new head."
-              exit 1
-            fi
-            for item in $regressed; do
-              suite="${item%%:*}"
-              kind="${item##*:}"
-              key="$NATIVE_PREFIX/$suite/records/accepted/$SHA.json"
-              code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors -o artifacts/accepted-existing.json -w '%{http_code}' "$PUBLIC/$key" || true)"
-              case "$code" in
-                200)
-                  if jq -e --arg sha "$SHA" '.head_sha == $sha' artifacts/accepted-existing.json >/dev/null 2>&1; then
-                    continue
-                  fi
-                  message "Not accepted: an accepted record for head \`$SHA\` exists at \`$key\` with unexpected content."
-                  exit 1
-                  ;;
-                404) ;;
-                *)
-                  message "Not accepted: cannot check the native accepted record at \`$key\` (HTTP $code)."
-                  exit 1
-                  ;;
-              esac
-              if ! jq -n --arg sha "$SHA" --arg suite "$suite" --arg kind "$kind" \
-                --arg by "$LOGIN" --arg reason "$REASON" --arg run_url "$run_url" \
-                --arg at "$now_iso" \
-                '{head_sha: $sha, suite: $suite, kind: $kind, accepted_by: $by,
-                  accepted_at: $at, reason: $reason, run_url: $run_url,
-                  source: "benchmark-accept native gate path (#129)"}' \
-                > artifacts/accepted.json; then
-                message "Not accepted: could not build the native accepted record for \`$suite\`."
-                exit 1
-              fi
-              if ! npx --yes wrangler@4 r2 object put \
-                "$BUCKET/$key" \
-                --file artifacts/accepted.json \
-                --content-type application/json \
-                --cache-control "public, max-age=31536000, immutable" \
-                --remote >/dev/null; then
-                message "Not accepted: the native accepted record write failed for \`$suite\`; nothing was recorded."
-                exit 1
-              fi
-            done
-            if gh run rerun "$run_id" --repo "$REPO"; then
-              message "Accepted head \`$SHA\` for native gate run #$run_id by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
-            else
-              message "Accepted head \`$SHA\` for native gate run #$run_id by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
-            fi
-            return 0
-          }
 
           STATE="$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)"
           if [ "$STATE" != "OPEN" ]; then
@@ -226,140 +101,112 @@ jobs:
           SHA="${{ needs.resolve-head.outputs.sha }}"
           HEAD_NOW="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
           if [ "$HEAD_NOW" != "$SHA" ]; then
-            message "Not accepted: the head moved from \`$SHA\` to \`$HEAD_NOW\` while the acceptance ran. Comment again on the new head."
+            message "Not accepted: the head moved from '$SHA' to '$HEAD_NOW' while the acceptance ran. Comment again on the new head."
             exit 1
           fi
           REASON="${COMMENT_BODY#/benchmark accept}"
           if [ -z "${REASON//[[:space:]]/}" ]; then
-            message "Not accepted: add a reason after \`/benchmark accept\`."
+            message "Not accepted: add a reason after '/benchmark accept'."
             exit 1
           fi
-          RUN="$(gh run list --repo "$REPO" --workflow benchmark-telemetry.yml \
+
+          RUN="$(gh run list --repo "$REPO" --workflow apple.yml \
             --commit "$SHA" --limit 50 \
             --json databaseId,conclusion,createdAt,event,url |
             jq -c '[.[]
-                   | select(.event == "pull_request")
+                   | select(.event == "pull_request" or .event == "workflow_dispatch")
                    | select(.conclusion != "" and .conclusion != "cancelled")]
                   | sort_by(.createdAt) | last')"
           if [ "$RUN" = "null" ] || [ -z "$RUN" ]; then
-            if try_native_accept; then
-              exit 0
-            fi
-            message "Not accepted: no completed \`benchmark\` run for head \`$SHA\`. Push a commit and let the gate run."
+            message "Not accepted: no completed apple workflow run for head '$SHA'. Push a commit and let the gate run."
             exit 1
           fi
           RUN_ID="$(jq -r .databaseId <<<"$RUN")"
           RUN_URL="$(jq -r .url <<<"$RUN")"
 
-          rm -rf artifacts/bench artifacts/app artifacts/baseline
-          mkdir -p artifacts/bench artifacts/baseline
-          gh run download "$RUN_ID" --repo "$REPO" \
-            --name benchmark-result --dir artifacts/bench
-          gh run download "$RUN_ID" --repo "$REPO" \
-            --name bench-app --dir artifacts/app
-
-          STATUS="$(jq -r .status artifacts/bench/result.json)"
-          case "$STATUS" in
-            regression|rebaseline) ;;
-            *)
-              if try_native_accept; then
-                exit 0
+          now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          rm -rf artifacts/native-accept
+          mkdir -p artifacts/native-accept
+          regressed=""
+          for suite in stage launch interaction; do
+            dir="artifacts/native-accept/$suite"
+            gh run download "$RUN_ID" --repo "$REPO" \
+              --name "benchmark-$suite" --dir "$dir" 2>/dev/null || continue
+            cls=""
+            matched=""
+            for f in classification.json classification-2.json classification-1.json; do
+              cls="$(find "$dir" -name "$f" -print -quit 2>/dev/null || true)"
+              if [ -n "$cls" ]; then
+                matched="$f"
+                break
               fi
-              message "Nothing to accept: run #$RUN_ID for head \`$SHA\` has status \`$STATUS\`."
-              exit 1
-              ;;
-          esac
-
-          code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors \
-            -o artifacts/baseline/latest.json -w '%{http_code}' \
-            "$PUBLIC/$PREFIX/latest.json" || true)"
-          case "$code" in
-            200) LATEST=(--latest artifacts/baseline/latest.json) ;;
-            404)
-              rm -f artifacts/baseline/latest.json
-              message "Nothing to accept: there is no baseline pointer yet."
-              exit 1
-              ;;
-            *)
-              message "Not accepted: cannot read the baseline pointer (HTTP $code)."
-              exit 1
-              ;;
-          esac
-
-          # Re-judge with the tool from main against the pointer that exists
-          # now. The artefact's own verdict may be stale or produced by a
-          # different judge.
-          set +e
-          tools/telemetrybench/target/debug/telemetrybench compare \
-            --current artifacts/bench/current.json \
-            --baseline artifacts/baseline/latest.json \
-            --mode gate \
-            --markdown artifacts/baseline/regraded.md \
-            --result-out artifacts/baseline/regraded.json
-          CODE=$?
-          set -e
-          if [ ! -f artifacts/baseline/regraded.json ]; then
-            message "Not accepted: the verifier could not re-judge the run."
-            exit 1
-          fi
-          STATUS="$(jq -r .status artifacts/baseline/regraded.json)"
-          case "$STATUS" in
-            regression|rebaseline) ;;
-            *)
-              if try_native_accept; then
-                exit 0
-              fi
-              message "Nothing to accept: against the current pointer the run is \`$STATUS\`."
-              exit 1
-              ;;
-          esac
-          if [ "$CODE" -eq 0 ]; then
-            message "Nothing to accept: the run passes against the current pointer."
+            done
+            if [ -z "$cls" ]; then continue; fi
+            # A retry that produced no final classification cannot be accepted;
+            # the gate would fail the missing retry classification as a hard error.
+            if [ "$matched" = "classification-1.json" ] \
+              && jq -e '.retry == true' "$cls" >/dev/null 2>&1; then
+              continue
+            fi
+            kind="$(jq -r '.kind // empty' "$cls")"
+            case "$kind" in
+              regression|variance) regressed="$regressed $suite:$kind" ;;
+            esac
+          done
+          if [ -z "$regressed" ]; then
+            message "Nothing to accept: run #$RUN_ID for head '$SHA' has no native regression or variance verdict."
             exit 1
           fi
 
-          VERIFY=(
-            verify
-            --result artifacts/baseline/regraded.json
-            "${LATEST[@]}"
-            --head-sha "$SHA"
-            --allow-accept
-          )
-          if [ -d artifacts/app/interactions ]; then
-            VERIFY+=(--interactions "$PWD/artifacts/app/interactions")
+          now="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+          if [ "$now" != "$SHA" ]; then
+            message "Not accepted: the head moved from '$SHA' to '$now' while the acceptance ran. Comment again on the new head."
+            exit 1
           fi
-          tools/telemetrybench/target/debug/telemetrybench "${VERIFY[@]}"
 
-          tools/telemetrybench/target/debug/telemetrybench accept \
-            --result artifacts/baseline/regraded.json \
-            --accepted-by "$LOGIN" \
-            --reason "$REASON" \
-            --run "$RUN_URL" \
-            --out artifacts/baseline/accepted.json
-
-          remote="$PUBLIC/$PREFIX/records/accepted/$SHA.json"
-          code="$(curl -sSL -o /dev/null -w '%{http_code}' "$remote" || true)"
-          case "$code" in
-            200)
-              message "Accepted already: \`records/accepted/$SHA.json\` exists; the first reason stands."
-              exit 0
-              ;;
-            404) ;;
-            *)
-              message "Not accepted: cannot check the accepted record (HTTP $code)."
+          for item in $regressed; do
+            suite="${item%%:*}"
+            kind="${item##*:}"
+            key="$PREFIX/$suite/records/accepted/$SHA.json"
+            code="$(curl -sSL --retry 3 --retry-delay 2 --retry-all-errors -o artifacts/native-accept/accepted-existing.json -w '%{http_code}' "$PUBLIC/$key" || true)"
+            case "$code" in
+              200)
+                if jq -e --arg sha "$SHA" '.head_sha == $sha' artifacts/native-accept/accepted-existing.json >/dev/null 2>&1; then
+                  continue
+                fi
+                message "Not accepted: an accepted record for head '$SHA' exists at '$key' with unexpected content."
+                exit 1
+                ;;
+              404) ;;
+              *)
+                message "Not accepted: cannot check the native accepted record at '$key' (HTTP $code)."
+                exit 1
+                ;;
+            esac
+            if ! jq -n --arg sha "$SHA" --arg suite "$suite" --arg kind "$kind" \
+              --arg by "$LOGIN" --arg reason "$REASON" --arg run_url "$RUN_URL" \
+              --arg at "$now_iso" \
+              '{head_sha: $sha, suite: $suite, kind: $kind, accepted_by: $by,
+                accepted_at: $at, reason: $reason, run_url: $run_url,
+                source: "benchmark-accept native gate path (#187)"}' \
+              > artifacts/native-accept/accepted.json; then
+              message "Not accepted: could not build the native accepted record for '$suite'."
               exit 1
-              ;;
-          esac
-          npx --yes wrangler@4 r2 object put \
-            "$BUCKET/$PREFIX/records/accepted/$SHA.json" \
-            --file artifacts/baseline/accepted.json \
-            --content-type application/json \
-            --cache-control "public, max-age=31536000, immutable" \
-            --remote
+            fi
+            if ! npx --yes wrangler@4 r2 object put \
+              "$BUCKET/$key" \
+              --file artifacts/native-accept/accepted.json \
+              --content-type application/json \
+              --cache-control "public, max-age=31536000, immutable" \
+              --remote >/dev/null; then
+              message "Not accepted: the native accepted record write failed for '$suite'; nothing was recorded."
+              exit 1
+            fi
+          done
           if gh run rerun "$RUN_ID" --repo "$REPO"; then
-            message "Accepted head \`$SHA\` for run #$RUN_ID by @$LOGIN and reran the gate. The new gate run reads the waiver; a new commit does not."
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
           else
-            message "Accepted head \`$SHA\` for run #$RUN_ID by @$LOGIN. The rerun failed; push a commit to run the gate again."
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
           fi
       - name: comment the outcome
         if: always()

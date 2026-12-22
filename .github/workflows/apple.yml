@@ -1720,22 +1720,12 @@ jobs:
               if [ "${ENFORCE_GATE:-true}" = "true" ]; then
                 # #128 acceptance: a recorded acceptance for this exact
                 # head SHA unblocks it. The native per-suite record is
-                # written by benchmark-accept.yml's native path; the v1
-                # record is the legacy telemetry-judge path. Fail
-                # closed: a missing, unreachable, or mismatched record
-                # never unblocks.
-                accepted_key=""
-                for key in \
-                  "$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json" \
-                  "benchmarks/v1/records/accepted/$HEAD_SHA.json"; do
-                  code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$key" || true)"
-                  if [ "$code" = "200" ] \
-                    && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' artifacts/benchmark/accepted-check.json >/dev/null 2>&1; then
-                    accepted_key="$key"
-                    break
-                  fi
-                done
-                if [ -n "$accepted_key" ]; then
+                # written by benchmark-accept.yml. Fail closed: a missing,
+                # unreachable, or mismatched record never unblocks.
+                accepted_key="$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json"
+                code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$accepted_key" || true)"
+                if [ "$code" = "200" ] \
+                  && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' artifacts/benchmark/accepted-check.json >/dev/null 2>&1; then
                   echo "::notice::the native $SUITE benchmark gate failed ($kind) for $HEAD_SHA but an acceptance is recorded ($accepted_key); the accepted SHA is not blocked; delta=$delta threshold=$threshold moved=$moved"
                 else
                   echo "::error::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
@@ -2052,9 +2042,9 @@ jobs:
       # binaries (iOS device arm64 and macOS arm64). `--debug.snapshot` is
       # listed explicitly even though `--debug.` already covers it, and the
       # bare words `benchmark` and `firstFrame` are deliberately absent:
-      # `benchmark.failed` and `launch.first_frame` are legitimate
-      # Production telemetry names in ReadLaterCore. SnapshotHarness is a
-      # macOS-only harness; checking for it in the iOS binary is harmless.
+      # `launch.first_frame` is a legitimate Production telemetry name in
+      # ReadLaterCore. SnapshotHarness is a macOS-only harness; checking for
+      # it in the iOS binary is harmless.
       # The type names after LaunchOptions are defence in depth: each names
       # a whole-file `#if DEBUG || DEVELOPER` type in the app target, so a
       # build that flips one probe branch on its own is still caught.
@@ -2068,8 +2058,6 @@ jobs:
         --debug.
         --debug.snapshot
         SnapshotHarness
-        DebugBenchmark
-        benchmarkExit
         DebugLaunch
         LaunchOptions
         DebugFrameMonitor
@@ -2329,7 +2317,7 @@ jobs:
           # inert by runtime observation in this step:
           #   reset, preset (reset facet only), seedPasteboard,
           #   seedTextB64, article, telemetryDir, storeDir, snapshot,
-          #   benchmarkExit, marker (telemetry marker.request absence after
+          #   marker (telemetry marker.request absence after
           #   the 2s click delay plus 1s flush; see per-key block below).
           # Launched for aliveness/sentinel sanity only; their effects are
           # NOT observable in a 3s no-playback macOS launch and inertness
@@ -2389,8 +2377,8 @@ jobs:
               echo "::error::app never started for $label"
               exit 1
             fi
-            # A live --debug.benchmarkExit would terminate the app well
-            # inside this window; a normal launch stays up.
+            # A live developer flag that exits or crashes would terminate
+            # the app inside this window; a normal launch stays up.
             sleep 3
             if ! pgrep -x ReadLater >/dev/null 2>&1; then
               echo "::error::app exited within 3s for $label; a developer flag was not inert"
@@ -2482,7 +2470,6 @@ jobs:
               telemetryDir) value="$INERT_TMP/telemetry" ;;
               storeDir) value="$INERT_TMP/store" ;;
               snapshot) value="$INERT_TMP/snapshots" ;;
-              benchmarkExit) value="firstFrame" ;;
               marker) value="3" ;;
               frames) value="" ;;
               *)

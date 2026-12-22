@@ -28,7 +28,6 @@ import ReadLaterUI
 ///     --debug.telemetryDir=/tmp/telemetry
 ///     --debug.storeDir=/tmp/store
 ///     --debug.snapshot=/tmp/snapshots
-///     --debug.benchmarkExit=firstFrame
 ///
 /// Unknown keys and bad values are ignored with a warning, never a crash: a
 /// mistyped flag must not hide the behaviour under test.
@@ -43,11 +42,6 @@ struct LaunchOptions: Equatable, Sendable {
         case store
         case defaults
         case all
-    }
-
-    /// Launch mark after which a benchmark run exits on its own.
-    enum BenchmarkExit: String, Equatable, Sendable {
-        case firstFrame
     }
 
     /// A seeded article a debug run opens instead of a user-saved one.
@@ -90,19 +84,16 @@ struct LaunchOptions: Equatable, Sendable {
     // harness (`InteractionPerformanceTests`), not by launch flags: the
     // counts ride in the runner environment and warm-ups run before
     // `manualStart`. There is no `--debug.interactions` anymore.
-    /// Telemetry output directory for benchmark runs. Nil = the stock
+    /// Telemetry output directory for debug and test runs. Nil = the stock
     /// Application Support directory. Debug and Developer only.
     private(set) var telemetryDirectory: String?
 
     /// Output directory for the snapshot harness. Nil runs no harness.
     private(set) var snapshotDirectory: String?
 
-    /// Store directory for benchmark runs. Nil = the stock Application
-    /// Support directory. Debug and Developer only.
+    /// Store directory for isolated debug and test runs. Nil = the stock
+    /// Application Support directory. Debug and Developer only.
     private(set) var storeDirectory: String?
-    /// Exit as soon as a named launch mark lands, so the harness never has
-    /// to kill the app and lose a buffered line. Nil = stay running.
-    private(set) var benchmarkExit: BenchmarkExit?
     /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false
     /// Human-readable notes for flags that were ignored.
@@ -231,14 +222,6 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
-        if let raw = values["benchmarkExit"] {
-            if let parsed = BenchmarkExit(rawValue: raw) {
-                benchmarkExit = parsed
-            } else {
-                warnings.append("ignored benchmarkExit=\(raw): expected firstFrame")
-            }
-        }
-
         for key in values.keys where !Self.knownKeys.contains(key) {
             warnings.append("ignored unknown flag \(Self.flagPrefix)\(key)")
         }
@@ -260,7 +243,7 @@ struct LaunchOptions: Equatable, Sendable {
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
         "seedTextB64", "seedPasteboard", "article", "autoplay",
-        "telemetryDir", "storeDir", "snapshot", "benchmarkExit",
+        "telemetryDir", "storeDir", "snapshot",
     ]
 
     private static func pace(from raw: String?) -> Int? {

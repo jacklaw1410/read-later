@@ -26,7 +26,7 @@ struct ReadLaterApp: App {
         telemetry.configure()
         #if DEBUG || DEVELOPER
         DebugProbes.start()
-        DebugBenchmark.prepare(telemetry: telemetry)
+        DebugLaunch.configureTelemetry(telemetry)
         #endif
         let registry = PackRegistry()
         let connectivity = Connectivity()
