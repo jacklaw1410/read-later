@@ -255,25 +255,20 @@ Frame fields come from `FrameWindowSummary.fields()`
 `gapsMs` is the ordered adjacent-frame gap list; `framesToState` is added by
 the tap, scrub, speed and playback windows.
 
-### Benchmark probes
+### Retired benchmark probes
 
-The stage probe runs in the test process and writes directly. Its three names
-are string literals in the test target, not `TelemetryName` constants: the
-vocabulary guard requires a production call site, and a probe has none.
-`probe.record` is the payload the `record` arm times; it stays in the ring and
-never reaches a file. The in-app interaction driver that wrote
-`benchmark.interaction` rows is retired (#160): XCUITest drives interactions
-and the signpost intervals above carry the numbers. `benchmark.done` is no
-longer written; `benchmark.failed` survives only for the launch-exit timeout.
-Historical logs still parse through the same names.
+The old telemetrybench judge and its Debug benchmark drivers are retired
+(#130). No production code emits these rows; historical logs keep the event
+strings, and old R2 records remain readable. XCUITest drives interactions and
+the signpost intervals above carry the current numbers.
 
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
-| `probe.start` | test literal | `packages/ReadLaterUI/Tests/ReadLaterUITests/EntryStageBenchmarkTests.swift:51-55` | Stage probe begins, after the output directory is created | `build`, `os`, `arms` |
-| `probe.sample` | test literal | `EntryStageBenchmarkTests.swift:255` | One per fixture and arm, after two untimed and 20 timed calls | `source`, `article`, `arm`, `blocks`, `words`, `sentences`, `bytes`, `wpb`, `ms`, `ms_p50`, `ms_p95`, `ms_min`, `ms_max`, `reps`, `nodes`, `page_sha256`, `checksum`, `check_ok` |
-| `benchmark.interaction` | `TelemetryLog.swift:102` | retired (#160); was `DebugBenchmark` | Historical only: one row per scripted intent under the old in-app driver | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, `frame` |
-| `benchmark.done` | `TelemetryLog.swift:103` | retired (#160) | Historical only: last iteration of the old in-app driver finished | `iterations`, `warmup`, `measured`, `outcome` |
-| `benchmark.failed` | `TelemetryLog.swift:104` | `apps/apple/Sources/App/DebugBenchmark.swift` (launch exit) | The launch-exit mark never landed within the timeout | `reason` |
+| `probe.start` | test literal | retired (#130); was `EntryStageBenchmarkTests` | Historical only: old stage probe began | `build`, `os`, `arms` |
+| `probe.sample` | test literal | retired (#130); was `EntryStageBenchmarkTests` | Historical only: one row per fixture and arm under the old stage probe | `source`, `article`, `arm`, `blocks`, `words`, `sentences`, `bytes`, `wpb`, `ms`, `ms_p50`, `ms_p95`, `ms_min`, `ms_max`, `reps`, `nodes`, `page_sha256`, `checksum`, `check_ok` |
+| `benchmark.interaction` | retired (#160) | retired; was the old in-app driver | Historical only: one row per scripted intent | `kind`, `iteration`, `warmup`, `voice`, `ms`, `outcome`, `frame` |
+| `benchmark.done` | retired (#160) | retired; was the old in-app driver | Historical only: last iteration of the old in-app driver finished | `iterations`, `warmup`, `measured`, `outcome` |
+| `benchmark.failed` | retired (#130) | retired; was `DebugBenchmark` launch exit | Historical only: old launch-exit mark never landed within the timeout | `reason` |
 
 ### Dynamic names (not in `TelemetryName`)
 
