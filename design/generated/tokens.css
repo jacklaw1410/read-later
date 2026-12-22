@@ -87,6 +87,8 @@
 
   --screen-gutter: 20px;
 
+  --sheet-gutter: 24px;
+
   --breathing-room: 32px;
 
   --radius-chip: 4px;
@@ -112,6 +114,8 @@
   --size-stage-marker: 8px;
 
   --size-stage-marker-box: 16px;
+
+  --size-sheet-header: 58px;
 
   --motion-wash: 150ms;
   --motion-wash-ease: linear;

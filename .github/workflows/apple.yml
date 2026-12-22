@@ -33,6 +33,10 @@ on:
         description: "Record a main benchmark run without running the gate jobs (main only)"
         type: boolean
         default: false
+      report_only:
+        description: "Rollback opt-out for this dispatch: gate comparison verdicts warn instead of failing (default: enforced)"
+        type: boolean
+        default: false
 
 # One concurrency group for the merged apple + benchmark workflow, keyed
 # by the head SHA a run measures. A newer push supersedes the older run.
@@ -222,8 +226,7 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
@@ -334,6 +337,50 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           [ "$rc" -eq 0 ] || exit "$rc"
+      - name: build visual bundle for testing, Developer (macOS)
+        working-directory: apps/apple
+        run: |
+          # Same derivedData as the E2E build above, so one artifact feeds
+          # e2e-core, visual-macos and interaction. The app is shared; only
+          # the visual test bundle and its runner are new work here.
+          start=$(date +%s)
+          timing_file="$(mktemp)"
+          write_summary() {
+            end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            {
+              echo "### build-developer (macos)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing visual bundle (Developer, macOS) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing visual bundle (Developer, macOS)"
+                echo
+                echo '```'
+                echo "$timing"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          set +e
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj \
+            -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterVisualTests \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
       # ditto, not a plain zip: it preserves permissions, symlinks and
       # extended attributes, which artifact extraction alone loses on
       # macOS (the test runner then fails to launch). The consumer
@@ -383,8 +430,7 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
@@ -427,6 +473,47 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/e2e \
             -only-testing:ReadLaterE2ETests \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 0 ] || exit "$rc"
+      - name: build visual bundle for testing, Developer (iOS simulator)
+        working-directory: apps/apple
+        run: |
+          start=$(date +%s)
+          timing_file="$(mktemp)"
+          write_summary() {
+            end=$(date +%s)
+            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+            {
+              echo "### build-developer (ios simulator visual)"
+              echo
+              echo "| Phase | Seconds |"
+              echo "|-------|--------:|"
+              echo "| build-for-testing (Developer, iOS simulator, visual) | $((end - start)) |"
+              if [ -n "$timing" ]; then
+                echo
+                echo "#### Build timing summary: build-for-testing (Developer, iOS simulator, visual)"
+                echo
+                echo '```text'
+                printf '%s\n' "$timing"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap write_summary EXIT
+          set +e
+          xcodebuild build-for-testing \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/e2e \
+            -only-testing:ReadLaterVisualTests \
             -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
@@ -590,20 +677,237 @@ jobs:
             exit 1
           fi
       - name: export screenshots and failure context
-        if: failure()
+        if: always()
         working-directory: apps/apple
         run: |
           BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
           [ -d "$BUNDLE" ] || exit 0
           mkdir -p screenshots
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
-      - name: upload failure artefacts
-        if: failure()
+      - name: upload artefacts
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.platform }}
           path: |
             apps/apple/artifacts/e2e-${{ matrix.platform }}.xcresult
+            apps/apple/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Runs the committed visual baselines against the Developer app built once
+  # by build-developer-macos. Both macOS modes run in one pass. Verify is the
+  # default: READ_LATER_UPDATE_SNAPSHOTS is not set, so a missing or changed
+  # capture fails and attaches the actual capture plus a diff image to the
+  # result bundle.
+  visual-macos:
+    name: visual (macos)
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
+    needs: build-developer-macos
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+      - name: report runner image, OS and Xcode build
+        run: |
+          RUNNER_IMAGE="${ImageVersion:-unknown}"
+          OS_VERSION="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          XCODE_VERSION="$(xcodebuild -version | paste -sd ' ' -)"
+          echo "Runner image: $RUNNER_IMAGE"
+          echo "Runner OS: macOS $OS_VERSION"
+          echo "Xcode: $XCODE_VERSION"
+          {
+            echo "### visual (macOS) environment"
+            echo
+            echo "| Runner image | Runner OS | Xcode |"
+            echo "|---|---|---|"
+            echo "| $RUNNER_IMAGE | macOS $OS_VERSION | $XCODE_VERSION |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Slim consumer: no xcodegen install, no package resolution, no
+      # build caches. The producer ships the generated project in the
+      # artifact; this job selects Xcode, unzips, and runs the visual scheme.
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-macos-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/e2e/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/e2e/Build
+          ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+      - name: run visual suite (macOS light and dark)
+        working-directory: apps/apple
+        run: |
+          rm -rf artifacts/visual-macos.xcresult
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/e2e \
+            -resultBundlePath artifacts/visual-macos.xcresult \
+            -only-testing:ReadLaterVisualTests \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: guard visual test count
+        working-directory: apps/apple
+        run: |
+          SUMMARY=$(mktemp)
+          xcrun xcresulttool get test-results summary \
+            --path artifacts/visual-macos.xcresult --format json > "$SUMMARY"
+          TOTAL=$(jq -r '.totalTestCount // 0' "$SUMMARY")
+          FAILED=$(jq -r '.failedTests // 0' "$SUMMARY")
+          SKIPPED=$(jq -r '.skippedTests // 0' "$SUMMARY")
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::error::$FAILED visual tests failed"
+            exit 1
+          fi
+          if [ "$TOTAL" -ne 4 ]; then
+            echo "::error::visual suite ran $TOTAL tests; expected 4"
+            exit 1
+          fi
+          if [ "$SKIPPED" -gt 0 ]; then
+            echo "::error::$SKIPPED visual tests skipped"
+            exit 1
+          fi
+      - name: export visual failure attachments
+        if: failure()
+        working-directory: apps/apple
+        run: |
+          BUNDLE="artifacts/visual-macos.xcresult"
+          [ -d "$BUNDLE" ] || exit 0
+          mkdir -p screenshots
+          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
+      - name: upload visual failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-macos
+          path: |
+            apps/apple/artifacts/visual-macos.xcresult
+            apps/apple/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Visual baselines for the iPhone 17 simulator in light and dark.
+  # Budget decision: separate from e2e-full. e2e-full measured 47m38s against
+  # its 60m timeout, and two simulator visual launches with 19 captures each
+  # do not leave safe headroom there. This job owns a 20-minute timeout so a
+  # visual timeout is never mistaken for a flaky E2E suite.
+  visual-ios:
+    name: visual (ios simulator)
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    needs: build-developer-ios
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/select-xcode272
+      - name: report runner image, OS and Xcode build
+        run: |
+          RUNNER_IMAGE="${ImageVersion:-unknown}"
+          OS_VERSION="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          XCODE_VERSION="$(xcodebuild -version | paste -sd ' ' -)"
+          echo "Runner image: $RUNNER_IMAGE"
+          echo "Runner OS: macOS $OS_VERSION"
+          echo "Xcode: $XCODE_VERSION"
+          {
+            echo "### visual (iOS simulator) environment"
+            echo
+            echo "| Runner image | Runner OS | Xcode |"
+            echo "|---|---|---|"
+            echo "| $RUNNER_IMAGE | macOS $OS_VERSION | $XCODE_VERSION |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: download the Developer products
+        uses: actions/download-artifact@v7
+        with:
+          name: developer-ios-simulator-${{ github.run_id }}
+          path: apps/apple/build/developer-download
+      - name: unzip the Developer products
+        working-directory: apps/apple
+        run: |
+          rm -rf build/developer-unzip build/e2e/Build/Products ReadLater.xcodeproj
+          mkdir -p build/developer-unzip build/e2e/Build
+          ditto -x -k "build/developer-download/developer-ios-simulator-products.zip" "build/developer-unzip"
+          ditto "build/developer-unzip/artifact-staging/Products" "build/e2e/Build/Products"
+          ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+      - name: assert the Developer products landed
+        working-directory: apps/apple
+        run: |
+          test -d "build/e2e/Build/Products/Developer-iphonesimulator/ReadLater.app"
+          ls build/e2e/Build/Products/*.xctestrun
+      - name: preboot iPhone 17 simulator
+        timeout-minutes: 5
+        working-directory: apps/apple
+        run: |
+          # Boot once so test-without-building does not spend a cold boot
+          # while the test timeout is running. A boot failure is non-fatal:
+          # test-without-building waits for the destination itself.
+          xcrun simctl boot "iPhone 17" || true
+          xcrun simctl bootstatus "iPhone 17" -b || true
+      - name: run visual suite (iPhone 17 light and dark)
+        working-directory: apps/apple
+        run: |
+          rm -rf artifacts/visual-ios.xcresult
+          mkdir -p artifacts
+          xcodebuild test-without-building \
+            -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+            -configuration Developer \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/e2e \
+            -resultBundlePath artifacts/visual-ios.xcresult \
+            -only-testing:ReadLaterVisualTests \
+            CODE_SIGNING_ALLOWED=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      - name: guard visual test count
+        working-directory: apps/apple
+        run: |
+          SUMMARY=$(mktemp)
+          xcrun xcresulttool get test-results summary \
+            --path artifacts/visual-ios.xcresult --format json > "$SUMMARY"
+          TOTAL=$(jq -r '.totalTestCount // 0' "$SUMMARY")
+          FAILED=$(jq -r '.failedTests // 0' "$SUMMARY")
+          SKIPPED=$(jq -r '.skippedTests // 0' "$SUMMARY")
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::error::$FAILED visual tests failed"
+            exit 1
+          fi
+          if [ "$TOTAL" -ne 4 ]; then
+            echo "::error::visual suite ran $TOTAL tests; expected 4"
+            exit 1
+          fi
+          if [ "$SKIPPED" -gt 0 ]; then
+            echo "::error::$SKIPPED visual tests skipped"
+            exit 1
+          fi
+      - name: export visual failure attachments
+        if: failure()
+        working-directory: apps/apple
+        run: |
+          BUNDLE="artifacts/visual-ios.xcresult"
+          [ -d "$BUNDLE" ] || exit 0
+          mkdir -p screenshots
+          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
+      - name: upload visual failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-ios
+          path: |
+            apps/apple/artifacts/visual-ios.xcresult
             apps/apple/screenshots
           if-no-files-found: ignore
           retention-days: 14
@@ -623,7 +927,8 @@ jobs:
     runs-on: xcode-27
     # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
     # The nightly now owns iOS Debug coverage, so a cancelled run hides a
-    # compile break; keep an hour of headroom.
+    # compile break; keep an hour of headroom. iPhone visual baselines run
+    # in visual-ios with their own 20-minute timeout, not in this budget.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -634,12 +939,12 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 36 E2E methods minus 4 reviewed skips: the fixture journeys that
+      # 38 E2E methods minus 4 reviewed skips: the fixture journeys that
       # cannot run on a stock simulator, plus the iOS 27 paste journey,
       # currently quarantined on stock simulators. The device latency
       # legs live in the interaction harness as manual device-destination
       # runs, so they no longer skip here.
-      MIN_PASSED: "30"
+      MIN_PASSED: "31"
       EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
@@ -805,10 +1110,13 @@ jobs:
   # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
   # the build still proves the debug surface is compiled out.
   # Native benchmark gate, merged from the former benchmark.yml. The gate
-  # jobs are report-only on pull requests; `record` publishes baselines on
-  # main only, from its benchmark-write environment. A workflow_dispatch
-  # with `record_only` set skips the gate; the record job's own main-only
-  # condition still decides whether anything is recorded.
+  # jobs are enforced by default (#129): a regression or variance-after-
+  # retry verdict fails the job. Report-only survives only as the rollback
+  # opt-out (see ENFORCE_GATE in the gate job env and docs/benchmark.md
+  # "Enforcement"); `record` publishes baselines on main only, from its
+  # benchmark-write environment. A workflow_dispatch with `record_only` set
+  # skips the gate; the record job's own main-only condition still decides
+  # whether anything is recorded.
   gate:
     name: gate (${{ matrix.suite }})
     if: >-
@@ -853,6 +1161,14 @@ jobs:
             configuration: Developer
             bench-iterations: "6"
     env:
+      # Enforcement (#129): on by default everywhere the gate runs. The
+      # switch is now only the rollback opt-out: enforced unless this
+      # dispatch sets report_only or the repo variable
+      # BENCHMARK_GATE_REPORT_ONLY is "true" (the persistent rollback,
+      # which also reaches pull-request runs). Either opt-out renders
+      # "false" and comparison verdicts warn instead of failing; see
+      # docs/benchmark.md "Enforcement".
+      ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
       SCHEME: ${{ matrix.scheme }}
@@ -1340,9 +1656,15 @@ jobs:
             classification=artifacts/benchmark/classification-2.json
           fi
           # Hard failures: no measurement, a missing or malformed
-          # classification, a structural finding, or a real measured-suite
-          # failure. A comparison verdict (regression, variance after its
-          # retry, or inconclusive) is a warning and the job stays green.
+          # classification, a structural finding, a real measured-suite
+          # failure, and — by default, ENFORCE_GATE "true" — a regression
+          # or a variance after its retry. Report-only (ENFORCE_GATE
+          # "false") is the rollback opt-out only: the same verdicts warn
+          # and the job stays green. A recorded acceptance for HEAD_SHA
+          # (#128 mechanism, native or legacy record) unblocks that SHA
+          # under enforcement. An inconclusive verdict warns in both
+          # modes: with too small a window it carries no statistical
+          # basis to block on.
           if [ ! -f "$classification" ]; then
             echo "::error::the performance comparison produced no classification"
             exit 1
@@ -1395,10 +1717,40 @@ jobs:
           fi
           case "$kind" in
             regression|variance)
-              echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; the gate is report-only"
+              if [ "${ENFORCE_GATE:-true}" = "true" ]; then
+                # #128 acceptance: a recorded acceptance for this exact
+                # head SHA unblocks it. The native per-suite record is
+                # written by benchmark-accept.yml's native path; the v1
+                # record is the legacy telemetry-judge path. Fail
+                # closed: a missing, unreachable, or mismatched record
+                # never unblocks.
+                accepted_key=""
+                for key in \
+                  "$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json" \
+                  "benchmarks/v1/records/accepted/$HEAD_SHA.json"; do
+                  code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$key" || true)"
+                  if [ "$code" = "200" ] \
+                    && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' artifacts/benchmark/accepted-check.json >/dev/null 2>&1; then
+                    accepted_key="$key"
+                    break
+                  fi
+                done
+                if [ -n "$accepted_key" ]; then
+                  echo "::notice::the native $SUITE benchmark gate failed ($kind) for $HEAD_SHA but an acceptance is recorded ($accepted_key); the accepted SHA is not blocked; delta=$delta threshold=$threshold moved=$moved"
+                else
+                  echo "::error::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
+                  exit 1
+                fi
+              else
+                echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+              fi
               ;;
             inconclusive)
-              echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; the gate is report-only"
+              if [ "${ENFORCE_GATE:-true}" = "true" ]; then
+                echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; window too small to block"
+              else
+                echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+              fi
               ;;
             pass) ;;
           esac
@@ -1742,8 +2094,7 @@ jobs:
           if [ ! -f Config/Developer.xcconfig ]; then
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
-      - name: install xcodegen
-        run: brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: xcode version
         id: xcode
         run: |
@@ -1872,7 +2223,7 @@ jobs:
             exit 1
           fi
           echo "app minimum OS version: $MIN (binary minos $BIN_MIN)"
-      - name: developer tokens are absent from both Release binaries
+      - name: Release binaries hold no developer tokens (positive and negative proof)
         working-directory: apps/apple
         run: |
           check_binary() {
@@ -1899,16 +2250,17 @@ jobs:
             done <<< "$RELEASE_GUARD_TOKENS"
             echo "$label Release binary ($slices) holds no developer token."
           }
-          check_binary "build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater" "iOS device"
-          check_binary "build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater" "macOS"
-      - name: negative proof - the guard rejects injected tokens
-        working-directory: apps/apple
-        run: |
+          IOS_BIN="build/release/Build/Products/Release-iphoneos/ReadLater.app/ReadLater"
+          MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
+          check_binary "$IOS_BIN" "iOS device"
+          check_binary "$MAC_BIN" "macOS"
+          echo "positive proof passed: clean iOS device and macOS Release binaries accepted."
           # Throwaway proof only: nothing is injected into any product or
           # shipped binary. A compiled fixture carrying every token, and
           # copies of the macOS binary with one token written over an
           # existing string each, must all be rejected by the same
-          # strings/grep check the guard runs.
+          # check_binary function the guard runs above. The copies are
+          # never executed, so overwriting neighbouring bytes is harmless.
           INJECT_DIR="$RUNNER_TEMP/release-guard-injection"
           rm -rf "$INJECT_DIR"
           mkdir -p "$INJECT_DIR"
@@ -1933,14 +2285,12 @@ jobs:
               exit 1
             fi
           done <<< "$RELEASE_GUARD_TOKENS"
-          MAC_BIN="build/release/Build/Products/Release/ReadLater.app/Contents/MacOS/ReadLater"
           # Write each token over an existing string inside a copy.
           # Appending past the last Mach-O segment does not work: Apple
           # strings stops at the segment bounds, so an appended token is
           # invisible to the very check being proven. The needle is a line
           # strings itself printed from this binary, so its offset is in a
-          # region the check scans by construction. The copy is never
-          # executed, so overwriting neighbouring bytes is harmless.
+          # region the check scans by construction.
           needle=$(strings -a "$MAC_BIN" | awk 'length($0) >= 32 {print; exit}')
           if [ -z "$needle" ]; then
             echo "::error::no 32+ char string found in the macOS binary to overwrite"
@@ -1949,16 +2299,20 @@ jobs:
           while IFS= read -r token; do
             [ -n "$token" ] || continue
             python3 -c 'import sys; src, dst, token, needle = sys.argv[1], sys.argv[2], sys.argv[3].encode(), sys.argv[4].encode(); data = bytearray(open(src, "rb").read()); at = data.find(needle); assert at >= 0, "needle string not found in binary"; data[at:at + len(token)] = token; open(dst, "wb").write(data)' "$MAC_BIN" "$INJECT_DIR/ReadLater.injected" "$token" "$needle"
-            if strings -a "$INJECT_DIR/ReadLater.injected" | grep -F -e "$token" >/dev/null; then
-              echo "injected copy of the macOS binary: token detected: $token"
-              detections=$((detections + 1))
-            else
-              echo "::error::guard missed injected token in a copy of the macOS binary: $token"
+            if check_binary "$INJECT_DIR/ReadLater.injected" "macOS injected copy" >"$INJECT_DIR/guard.log" 2>&1; then
+              echo "::error::guard accepted injected token in a copy of the macOS binary: $token"
               exit 1
             fi
+            if ! grep -F "contains forbidden developer token: $token" "$INJECT_DIR/guard.log" >/dev/null; then
+              echo "::error::guard failed for an unexpected reason on the injected macOS copy: $token"
+              cat "$INJECT_DIR/guard.log"
+              exit 1
+            fi
+            echo "injected copy of the macOS binary: token rejected by guard: $token"
+            detections=$((detections + 1))
             rm -f "$INJECT_DIR/ReadLater.injected"
           done <<< "$RELEASE_GUARD_TOKENS"
-          echo "negative proof passed: $detections token detections (fixture plus injected copies)."
+          echo "negative proof passed: $detections token detections (fixture plus injected macOS copies rejected)."
       - name: Production launch with developer flags (observed subset asserted)
         working-directory: apps/apple
         run: |

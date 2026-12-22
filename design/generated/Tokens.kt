@@ -91,6 +91,7 @@ object Space {
     val stackGap = 12.dp
     val paragraphGap = 16.dp
     val screenGutter = 20.dp
+    val sheetGutter = 24.dp
     val breathingRoom = 32.dp
     val chipRadius = 4.dp
     val innerRadius = 8.dp
@@ -105,6 +106,7 @@ object Space {
     val chrome = 44.dp
     val stageMarker = 8.dp
     val stageMarkerBox = 16.dp
+    val sheetHeader = 58.dp
 }
 
 /** Layer 2 type sizes. Compose builds its own TextStyle from these. */

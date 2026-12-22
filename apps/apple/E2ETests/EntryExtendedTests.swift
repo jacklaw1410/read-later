@@ -18,15 +18,17 @@ import XCTest
 ///   Then the pasted article is showing under its derived title
 final class EntryExtendedTests: XCTestCase {
     func test_reopenFromLibraryAfterRelaunch() {
-        var app = AppLauncher.launch()
+        // A very slow scripted pace makes the pause checkpoint the same
+        // starting word on every run, so the reopened frame is stable.
+        var app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=60000"])
         JourneySteps.openSample(app)
         XCTAssertEqual(
             JourneySteps.displayed(JourneySteps.texts(app, id: AccessibilityID.readerTitle)),
             "The Quiet Power of Slow Reading"
         )
 
-        // Play briefly so a place is recorded, then pause. The pause
-        // checkpoints the word; the exit below flushes it to the store.
+        // Play so a place is recorded, then pause. The pause checkpoints
+        // the first word; the exit below flushes it to the store.
         let play = app.buttons[AccessibilityID.readerPlayPause]
         XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
         JourneySteps.tap(app, play)

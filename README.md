@@ -26,7 +26,8 @@ Four Swift packages hold the model, packs, storage and UI tokens.
 | Node | v26.13.1 — only for pack publish via `wrangler` | `node --version` |
 | Rust | 1.99.1 | `cargo --version` |
 
-Install XcodeGen with `brew install xcodegen`.
+Install XcodeGen 2.46.0 (for example from the 2.46.0 release archive); CI
+installs that pinned version and asserts `Version: 2.46.0`.
 The generated `.xcodeproj` is not committed. `project.yml` is the source.
 Run `xcodegen generate` before any `xcodebuild` call, and after any change
 to `project.yml` or to the file list.
@@ -197,13 +198,15 @@ A journey can override one field of the preset:
 |---|---|
 | `--debug.reset` | `store`, `defaults`, `all` |
 | `--debug.voice` | `system`, `scripted` |
-| `--debug.voice-pace` | milliseconds per word, 20 to 1000, default 80 |
+| `--debug.voice-pace` | milliseconds per word, 20 to 60000, default 80 |
 | `--debug.animations` | `on`, `off` |
 | `--debug.appearance` | `system`, `light`, `dark` |
 | `--debug.locale` | a locale identifier, for example `zh_HK` |
 | `--debug.snapshot` | a directory for the snapshot harness (§7) |
 
-`--debug.snapshot` starts the harness; the rows above override a preset field.
+`--debug.snapshot` starts the harness, which pins its snapshot appearance from
+`--debug.appearance=light|dark` (light when unset), the `en` locale and disabled
+animations; the other rows override a preset field for regular Debug launches.
 
 The interaction harness (`InteractionPerformanceTests`) also passes
 `--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
@@ -236,7 +239,8 @@ playing, playing-scrolled, hold, footnote, middle blocks, notes, miss-offer,
 miss-resolved and hit.
 
 A SwiftUI sheet is its own window on macOS, so the library and settings
-captures grab the attached sheet, not the parent behind it. The model owns the
+captures grab the attached sheet, not the parent behind it. On iOS the sheet is
+presented in the same window, so those captures include it. The model owns the
 two presentation flags, so the harness raises the same sheets the buttons
 raise.
 
@@ -248,13 +252,93 @@ cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
   -derivedDataPath build -configuration Developer build
-open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
+open -n ./build/Build/Products/Developer/ReadLater.app --args \
+  --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
 
+The harness uses the launch appearance (`--debug.appearance=light|dark`, light
+when unset), pins `en` locale and disabled animations inside the app, and ignores
+host settings; it also pins the platform appearance to match. It writes
+`snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
+capture or readiness check fails.
+
 PNGs land in the directory you name (`/tmp/rlsnap` above).
-The harness pins the window to 430 × 760, so two runs of the same build write
-the same pixels. Open the app bundle with `open -n`, as in the command above.
-Running `Contents/MacOS/ReadLater` directly writes no captures.
+On macOS the harness pins the window to 430 × 760; it does not guarantee
+byte-identical output across runs or environments. On the iPhone simulator it
+captures the real window at the simulator's native screen bounds and scale and
+records the actual pixel size in the marker. `SnapshotiOSCaptureTests` proves
+that path in the `e2e-full` iOS job. Open the app bundle with `open -n`, as in
+the command above. Running `Contents/MacOS/ReadLater` directly writes no captures.
+
+### Visual baselines
+
+`apps/apple/VisualTests` is the `ReadLaterVisualTests` UI-test bundle (scheme
+`ReadLater-Visual`). It launches the real app once per mode with
+`--debug.snapshot`, `--debug.storeDir`, `--debug.preset=e2e` and the mode's
+`--debug.appearance`, then compares every registry capture with the committed
+PNG under `apps/apple/VisualTests/__Snapshots__/<mode>/<case>.png`. The real
+modes are `macos-430x760-light`, `macos-430x760-dark`, `iphone17-light`, and
+`iphone17-dark`. Pull requests and dispatch run the two macOS modes; the nightly
+run and dispatch run the two iPhone 17 simulator modes in the `visual-ios` job.
+The UI-test bundle compiles for macOS and iOS, and each platform runs only its
+own modes.
+
+Capture a throwaway set with the Developer harness above. Compare and record
+with the UI-test scheme:
+
+```bash
+cd apps/apple
+xcodegen generate
+xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+  -configuration Developer -destination 'platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+On the iOS simulator, run the same scheme with:
+
+```bash
+xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+  -configuration Developer \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+Verify is the default and never writes a reference. Comparison uses the shared
+`VisualTolerance` constant (`0.99` passed as both precision and perceptual
+precision, so at least 99% of pixels must stay within Delta-E 1): the suite
+enforces tolerance, not identical pixels. To update baselines, opt in with
+`TEST_RUNNER_READ_LATER_UPDATE_SNAPSHOTS=1` (the code also accepts bare
+`READ_LATER_UPDATE_SNAPSHOTS=1`); add
+`TEST_RUNNER_READ_LATER_VISUAL_CASE=<case>` and/or
+`TEST_RUNNER_READ_LATER_VISUAL_MODE=<mode>` to update only those visual-suite
+files. Failed comparisons attach the actual capture, reference, and diff image
+to the result bundle. The pull-request `visual (macos)` job runs both modes,
+exports those attachments to `screenshots`, uploads them with the result bundle,
+and reports the runner image version, runner OS version and Xcode build in the
+job summary; `visual (ios simulator)` reports the same environment.
+
+Behaviour E2E journeys compare their critical-frame checkpoints in place with the
+same tolerance constant and snapshot-update flag. References live under
+`apps/apple/E2ETests/__Snapshots__/<venue>/<checkpoint>.png`, where `<venue>` is
+`macos` for the core journeys and `ios` for the nightly journeys. Baselines have
+no appearance suffix because each venue runs one deterministic appearance. Select
+E2E tests with XCTest `-only-testing:` to update baselines; selecting a test
+updates every checkpoint it captures (some tests capture two). Journeys without a
+checkpoint take no screenshots, and CI uploads checkpoint captures and diffs on
+green and failing runs.
+
+Record and review checklist:
+
+1. Investigate the root cause of the mismatch before changing a reference.
+2. Confirm the visual change is intentional.
+3. Review the diff for every changed baseline, case by case.
+4. Record only after the first three steps pass, using the narrowest case/mode
+   selection, and commit the updated PNGs with the code that caused them.
+
+A runner image version, Xcode, or XcodeGen toolchain change is a reviewable
+baseline re-record event: treat the re-record as an intentional visual change,
+review every diff, and record on the pinned toolchain. CI runs verify only and
+never records.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances

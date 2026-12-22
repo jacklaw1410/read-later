@@ -9,6 +9,7 @@ public struct LibraryView: View {
     private let onClose: () -> Void
 
     @State private var pendingRemoval: LibraryRow?
+    @State private var openState = LibraryOpenState()
 
     public init(provider: any LibraryProvider, onClose: @escaping () -> Void) {
         self.provider = provider
@@ -16,24 +17,24 @@ public struct LibraryView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            header
-            if let message = provider.message {
-                Text(message)
-                    .font(Theme.caption())
-                    .foregroundStyle(Theme.inkSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.screenGutter)
-                    .padding(.vertical, 8)
-            }
-            if provider.rows.isEmpty {
-                emptyState
-            } else {
-                list
+        SheetChrome(title: LibraryCopy.title, onClose: onClose) {
+            VStack(spacing: 0) {
+                if let message = provider.message {
+                    Text(message)
+                        .font(Theme.caption())
+                        .foregroundStyle(Theme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.sheetGutter)
+                        .padding(.vertical, 8)
+                }
+                if provider.rows.isEmpty {
+                    emptyState
+                } else {
+                    list
+                }
             }
         }
         .frame(minWidth: 340, minHeight: 420)
-        .background(Theme.paper)
         .alert(
             LibraryCopy.removeTitle,
             isPresented: Binding(
@@ -52,27 +53,6 @@ public struct LibraryView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: Theme.controlGap) {
-            Text(LibraryCopy.title)
-                .font(Theme.eyebrow())
-                .tracking(Theme.eyebrowTracking)
-                .textCase(.uppercase)
-                .foregroundStyle(Theme.inkSecondary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
-            Button(LibraryCopy.close, action: onClose)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.inkSecondary)
-                .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
-        }
-        .padding(.horizontal, Theme.screenGutter)
-        .frame(height: Theme.chrome)
-        .background(Theme.surface)
-        .overlay(Divider(), alignment: .bottom)
-    }
-
     private var emptyState: some View {
         VStack(spacing: Theme.stackGap) {
             Spacer(minLength: 0)
@@ -80,7 +60,7 @@ public struct LibraryView: View {
                 .font(Theme.caption())
                 .foregroundStyle(Theme.inkSecondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, Theme.screenGutter)
+                .padding(.horizontal, Theme.sheetGutter)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -99,14 +79,22 @@ public struct LibraryView: View {
     private func rowView(_ row: LibraryRow) -> some View {
         HStack(spacing: Theme.controlGap) {
             Button {
-                Task {
+                Task { @MainActor in
                     // A failed open keeps the sheet up so the provider's message stays visible.
-                    if await provider.open(row) { onClose() }
+                    switch await openState.open(row, perform: {
+                        await provider.open(row)
+                    }) {
+                    case .opened:
+                        onClose()
+                    case .failed, .busy:
+                        break
+                    }
                 }
             } label: {
                 rowText(row)
             }
             .buttonStyle(.plain)
+            .disabled(openState.isOpening)
 
             Menu {
                 Button(row.saved ? LibraryCopy.unsave : LibraryCopy.save) {
@@ -124,13 +112,15 @@ public struct LibraryView: View {
                 .accessibilityIdentifier(AccessibilityID.libraryRemove)
             } label: {
                 IconGlyph(systemName: "ellipsis")
+                    .equatable()
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .accessibilityLabel(LibraryCopy.actions)
             .accessibilityIdentifier(AccessibilityID.libraryActions)
+            .disabled(openState.isOpening)
         }
-        .padding(.vertical, 4)
+        .sheetRowChrome()
     }
 
     private func rowText(_ row: LibraryRow) -> some View {
@@ -161,6 +151,12 @@ public struct LibraryView: View {
                 }
             }
             Spacer(minLength: 4)
+            if openState.indicatorVisible(for: row) {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(LibraryCopy.opening)
+                    .accessibilityIdentifier(AccessibilityID.libraryOpening)
+            }
             if row.saved {
                 Image(systemName: "bookmark.fill")
                     .font(.system(size: 12))

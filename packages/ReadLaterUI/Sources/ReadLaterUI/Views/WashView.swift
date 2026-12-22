@@ -339,6 +339,12 @@ final class _WashedTextView: NSTextView {
               let document = scrollView.documentView
         else { return }
 
+        // The enclosing scroll view can still carry the previous frame size
+        // until AppKit runs the pending SwiftUI layout pass. Settle it here so
+        // the anchor fraction and dead band measure the viewport that is
+        // actually on screen.
+        scrollView.window?.contentView?.layoutSubtreeIfNeeded()
+
         let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
         // First fragment, not the union box: a wrapping mark's union midY
         // sits between lines. Revealing its first row is enough.
@@ -579,9 +585,15 @@ struct _WashableTextView: NSViewRepresentable {
             (textView as? _WashedTextView)?.updateMarkerButton()
         }
         context.coordinator.applyMarks(marks, to: textView)
-        if followsWash, marks != context.coordinator.lastRevealedMarks {
-            context.coordinator.lastRevealedMarks = marks
-            DispatchQueue.main.async { revealWash(in: textView) }
+        if followsWash {
+            if marks != context.coordinator.lastRevealedMarks {
+                context.coordinator.lastRevealedMarks = marks
+                DispatchQueue.main.async { revealWash(in: textView) }
+            }
+        } else {
+            // Losing the wash and later regaining it at the same word must
+            // reveal again; keeping the old marks would skip the scroll.
+            context.coordinator.lastRevealedMarks = []
         }
     }
 

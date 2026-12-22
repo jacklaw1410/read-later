@@ -199,6 +199,9 @@ public extension Theme {
     /// `screenGutter`. Page side margin, card padding.
     static let screenGutter: CGFloat = 20
 
+    /// `sheetGutter`. Sheet side margin.
+    static let sheetGutter: CGFloat = 24
+
     /// `breathingRoom`. Top room above the title.
     static let breathingRoom: CGFloat = 32
 
@@ -231,6 +234,9 @@ public extension Theme {
 
     /// `size.stageMarkerBox`. Marker column in the Entry loadline checklist.
     static let stageMarkerBox: CGFloat = 16
+
+    /// `size.sheetHeader`. Sheet header height, clear of the sheet corner.
+    static let sheetHeader: CGFloat = 58
 
     /// `size.minTarget`. Smallest control, both axes.
     static let minTarget: CGFloat = 44

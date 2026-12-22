@@ -15,8 +15,9 @@ troubleshooting and the repo map.
 | Swift | 6.4.2 (Apple) | `swift --version` |
 
 CI pins the same toolchain: every macOS job runs on the `xcode-27` runner
-image, selects `/Applications/Xcode_27.2.app`, and asserts `Xcode 27.2` /
-`Build version 27B52` before it builds.
+image, selects `/Applications/Xcode_27.2.app`, asserts `Xcode 27.2` /
+`Build version 27B52`, installs XcodeGen 2.46.0 and asserts
+`Version: 2.46.0` before it builds.
 
 Deployment targets: iOS 17.0, macOS 14.0. Hold-by-scroll uses `onScrollGeometryChange` and `onScrollPhaseChange`, which need iOS 18 or macOS 15; on older systems the follow dot still enters Hold.
 Supported destinations: `iOS`, `macOS` (one target, `supportedDestinations`).
@@ -179,12 +180,53 @@ cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
   -derivedDataPath build -configuration Developer build
-open -n ./build/Build/Products/Developer/ReadLater.app --args --debug.snapshot=/tmp/rlsnap
+open -n ./build/Build/Products/Developer/ReadLater.app --args \
+  --debug.preset=e2e --debug.snapshot=/tmp/rlsnap
 ```
+
+The harness uses the launch appearance (`--debug.appearance=light|dark`, light
+when unset), pins `en` locale and disabled animations inside the app, and ignores
+host settings; it also pins the platform appearance to match. It writes
+`snapshot-complete.json` after the final case, or `snapshot-failed.json` when a
+capture or readiness check fails.
 
 PNGs land in `/tmp/rlsnap`. This is the canonical Developer invocation from
 root README §7. Running the binary directly produces no captures. Use `open -n`.
-Known limitation: word-boundary callbacks do not arrive in a `--debug.snapshot`
+The snapshot harness captures pixels; it does not compare or record references.
+
+Committed visual baselines live under
+`VisualTests/__Snapshots__/<mode>/<case>.png`. The real modes are
+`macos-430x760-light`, `macos-430x760-dark`, `iphone17-light`, and
+`iphone17-dark`. Behaviour checkpoint baselines live under
+`E2ETests/__Snapshots__/<venue>/<checkpoint>.png`, where `<venue>` is `macos`
+or `ios`.
+
+Compare and record with the `ReadLater-Visual` scheme (full commands and
+verify/record flags are in root README §7):
+
+```bash
+cd apps/apple
+xcodegen generate
+xcodebuild test -project ReadLater.xcodeproj -scheme ReadLater-Visual \
+  -configuration Developer -destination 'platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+Verification is the default and compares within the shared `VisualTolerance`
+constant (`0.99`, at least 99% of pixels within Delta-E 1), not identical
+pixels. Record only with `TEST_RUNNER_READ_LATER_UPDATE_SNAPSHOTS=1`; optionally
+filter with `TEST_RUNNER_READ_LATER_VISUAL_CASE` and/or
+`TEST_RUNNER_READ_LATER_VISUAL_MODE`. Before recording: investigate the root
+cause first, confirm the change is intentional, review the diff, then record. A
+runner image, Xcode, or XcodeGen change is a reviewable baseline re-record event.
+
+On the iPhone simulator the harness instead
+captures the app window at the native screen bounds and scale;
+`SnapshotiOSCaptureTests` runs that path in `e2e-full`, and the `visual-ios`
+job runs the `iphone17-light` and `iphone17-dark` visual modes on the nightly
+run. Both visual jobs report the runner image version, runner OS and Xcode build
+in the job summary. Known limitation:
+word-boundary callbacks do not arrive in a `--debug.snapshot`
 launch, so the harness advances the wash itself at 429 ms a word (Debug and
 Developer only). See the root README §7.
 

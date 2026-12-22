@@ -67,6 +67,7 @@ public enum AccessibilityID {
     public static let lookupPronounce = "lookup.pronounce"
 
     public static let libraryActions = "library.actions"
+    public static let libraryOpening = "library.opening"
     public static let librarySave = "library.save"
     public static let libraryUnsave = "library.unsave"
     public static let libraryRefresh = "library.refresh"

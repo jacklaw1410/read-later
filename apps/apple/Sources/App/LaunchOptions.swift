@@ -54,11 +54,12 @@ struct LaunchOptions: Equatable, Sendable {
     enum ArticleFixture: String, Equatable, Sendable {
         case readerPresentationFixture = "reader-presentation-fixture"
         case titleRepeatFixture = "title-repeat-fixture"
+        case longArticleFixture = "long-article-fixture"
     }
 
     static let flagPrefix = "--debug."
     static let defaultScriptedPace = 80
-    static let scriptedPaceRange = 20 ... 1_000
+    static let scriptedPaceRange = 20 ... 60_000
 
     /// Delete the reading store, the defaults, or both, before the store opens.
     private(set) var reset: Reset = .none

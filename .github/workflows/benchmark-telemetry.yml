@@ -174,8 +174,7 @@ jobs:
             echo "HW_MODEL=$HW"
             echo "XCODE=$XCODE"
           } >> "$GITHUB_ENV"
-      - name: install xcodegen
-        run: command -v xcodegen >/dev/null || brew install xcodegen
+      - uses: ./.github/actions/install-xcodegen
       - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
