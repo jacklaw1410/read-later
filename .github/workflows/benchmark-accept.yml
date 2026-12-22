@@ -101,12 +101,12 @@ jobs:
           SHA="${{ needs.resolve-head.outputs.sha }}"
           HEAD_NOW="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
           if [ "$HEAD_NOW" != "$SHA" ]; then
-            message "Not accepted: the head moved from `$SHA` to `$HEAD_NOW` while the acceptance ran. Comment again on the new head."
+            message "Not accepted: the head moved from '$SHA' to '$HEAD_NOW' while the acceptance ran. Comment again on the new head."
             exit 1
           fi
           REASON="${COMMENT_BODY#/benchmark accept}"
           if [ -z "${REASON//[[:space:]]/}" ]; then
-            message "Not accepted: add a reason after `/benchmark accept`."
+            message "Not accepted: add a reason after '/benchmark accept'."
             exit 1
           fi
 
@@ -118,7 +118,7 @@ jobs:
                    | select(.conclusion != "" and .conclusion != "cancelled")]
                   | sort_by(.createdAt) | last')"
           if [ "$RUN" = "null" ] || [ -z "$RUN" ]; then
-            message "Not accepted: no completed apple workflow run for head `$SHA`. Push a commit and let the gate run."
+            message "Not accepted: no completed apple workflow run for head '$SHA'. Push a commit and let the gate run."
             exit 1
           fi
           RUN_ID="$(jq -r .databaseId <<<"$RUN")"
@@ -154,13 +154,13 @@ jobs:
             esac
           done
           if [ -z "$regressed" ]; then
-            message "Nothing to accept: run #$RUN_ID for head `$SHA` has no native regression or variance verdict."
+            message "Nothing to accept: run #$RUN_ID for head '$SHA' has no native regression or variance verdict."
             exit 1
           fi
 
           now="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)"
           if [ "$now" != "$SHA" ]; then
-            message "Not accepted: the head moved from `$SHA` to `$now` while the acceptance ran. Comment again on the new head."
+            message "Not accepted: the head moved from '$SHA' to '$now' while the acceptance ran. Comment again on the new head."
             exit 1
           fi
 
@@ -174,12 +174,12 @@ jobs:
                 if jq -e --arg sha "$SHA" '.head_sha == $sha' artifacts/native-accept/accepted-existing.json >/dev/null 2>&1; then
                   continue
                 fi
-                message "Not accepted: an accepted record for head `$SHA` exists at `$key` with unexpected content."
+                message "Not accepted: an accepted record for head '$SHA' exists at '$key' with unexpected content."
                 exit 1
                 ;;
               404) ;;
               *)
-                message "Not accepted: cannot check the native accepted record at `$key` (HTTP $code)."
+                message "Not accepted: cannot check the native accepted record at '$key' (HTTP $code)."
                 exit 1
                 ;;
             esac
@@ -190,7 +190,7 @@ jobs:
                 accepted_at: $at, reason: $reason, run_url: $run_url,
                 source: "benchmark-accept native gate path (#187)"}' \
               > artifacts/native-accept/accepted.json; then
-              message "Not accepted: could not build the native accepted record for `$suite`."
+              message "Not accepted: could not build the native accepted record for '$suite'."
               exit 1
             fi
             if ! npx --yes wrangler@4 r2 object put \
@@ -199,14 +199,14 @@ jobs:
               --content-type application/json \
               --cache-control "public, max-age=31536000, immutable" \
               --remote >/dev/null; then
-              message "Not accepted: the native accepted record write failed for `$suite`; nothing was recorded."
+              message "Not accepted: the native accepted record write failed for '$suite'; nothing was recorded."
               exit 1
             fi
           done
           if gh run rerun "$RUN_ID" --repo "$REPO"; then
-            message "Accepted head `$SHA` for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
           else
-            message "Accepted head `$SHA` for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
           fi
       - name: comment the outcome
         if: always()
