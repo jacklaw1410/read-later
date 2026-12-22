@@ -373,6 +373,35 @@ struct ReaderLayout: Equatable, Sendable {
         return target
     }
 
+    /// Prepares a slot targeted by accessibility focus or navigation. An
+    /// unmounted target jumps directly to the centred, clamped destination and
+    /// becomes the scroll anchor while its height settles. The prepared window
+    /// always includes the target and its immediate neighbours so the next
+    /// accessibility target is mounted before focus reaches it. Returns the new
+    /// offset when the viewport moved.
+    @discardableResult
+    mutating func accessibilityTarget(_ id: ReaderSlotID, margin: Int = 1) -> CGFloat? {
+        guard let index = slotIndexByID[id] else { return nil }
+        var movedOffset: CGFloat?
+        if !isPrepared(id), let targetOffset = scrollTarget(for: id) {
+            scrollAnchor = id
+            offset = targetOffset
+            refreshRanges(force: true, preserveMounted: false)
+            movedOffset = targetOffset
+        }
+        let padding = max(0, margin)
+        let lower = max(0, index - padding)
+        let upper = min(slots.count, index + padding + 1)
+        guard lower < upper else { return movedOffset }
+        let current = preparedRange ?? (lower..<upper)
+        var expanded = min(current.lowerBound, lower)..<max(current.upperBound, upper)
+        if let visibleRange {
+            expanded = min(expanded.lowerBound, visibleRange.lowerBound)..<max(expanded.upperBound, visibleRange.upperBound)
+        }
+        preparedRange = expanded
+        return movedOffset
+    }
+
     /// Clears geometry, measurements, window, and Scrub state for a new
     /// document while keeping the current viewport size.
     mutating func reset(items newItems: [ReaderLayoutItem], anchor: ReaderSlotID? = nil) {

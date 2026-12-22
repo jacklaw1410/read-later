@@ -368,6 +368,29 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertFalse(coalescer.isCurrent(next))
     }
 
+    // MARK: - Accessibility window mounting
+
+    func testAccessibilityTargetMountsBeforeVisibleNeighboursWithinBudget() {
+        var layout = layout(
+            blockCount: 40,
+            blockText: { "Block \($0) one line." }
+        )
+        let target = ReaderSlotID.block(20)
+        XCTAssertNotNil(layout.accessibilityTarget(target))
+        XCTAssertGreaterThan(layout.visibleIDs.count, 1)
+
+        var mounts = ReaderMountState()
+        XCTAssertTrue(mounts.reconcile(
+            layout: layout,
+            following: false,
+            direction: .forward,
+            anchor: target
+        ))
+        XCTAssertTrue(mounts.mountNextChunk())
+        XCTAssertTrue(mounts.mountedIDs.contains(target))
+        XCTAssertTrue(mounts.hasPending, "visible neighbours fill after the focused target")
+    }
+
     // MARK: - Viewport coalescing
 
     func testWidthAndLiveResizeReportsCoalesceToLatestSize() {
