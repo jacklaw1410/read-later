@@ -104,6 +104,8 @@ object Space {
     val maxLineWidth = 640.dp
     val playerBar = 58.dp
     val chrome = 44.dp
+    val stageMarker = 8.dp
+    val stageMarkerBox = 16.dp
     val sheetHeader = 58.dp
 }
 
@@ -140,4 +142,6 @@ object Motion {
     val screenEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
     const val entryProgress = 300L
     val entryProgressEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+    const val entryBreathe = 1800L
+    val entryBreatheEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 }

@@ -21,8 +21,9 @@ public struct EntryView: View {
 
     @State private var inputText: String
     @State private var state: EntryState = .idle
-    @State private var pulseOn = false
-    @State private var shimmerX: CGFloat = -80
+    @State private var loadTask: Task<Void, Never>?
+    @State private var loadStartedAt: Date?
+    @State private var loadGeneration = 0
     @State private var pasteHover = false
     /// Set when the clipboard button puts text in the field. Consumed by the
     /// next Open, so a typed link is not reported as a clipboard link.
@@ -32,7 +33,6 @@ public struct EntryView: View {
     @State private var pasting = false
     #endif
     @FocusState private var fieldFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         telemetry: TelemetryHub,
@@ -159,7 +159,6 @@ public struct EntryView: View {
                     // Feedback expands below Open. Open never moves.
                     if state.showsLoadline {
                         loadline
-                            .padding(.top, 12)
                     }
                     if case .refused(let message) = state {
                         Text(message)
@@ -388,142 +387,35 @@ public struct EntryView: View {
             + EntryCopy.stripSubtitle(for: kind, value: trimmedInput)
     }
 
-    // The loadline renders only while loading (state.showsLoadline), so
-    // the helpers below read the stage out of the loading case.
-    private var shownProgress: Double {
-        if case .loading(let stage, _) = state { return stage.progress }
-        return 0
-    }
-
-    /// The loadline step the bar has reached.
-    private var currentStep: Int? {
-        if case .loading(let stage, _) = state { return stepIndex(for: stage) }
-        return nil
-    }
-
-    private func stepIndex(for stage: EntryStage) -> Int {
-        switch stage {
-        case .fetching: return 0
-        case .stripping: return 1
-        case .ready: return 2
-        }
-    }
-
-    private var loadStatus: String {
-        if case .loading(let stage, _) = state { return stage.label }
-        return ""
-    }
-
-    /// The loadline: progress bar, Fetch / Clean / Ready ticks, status line.
-    /// Rendered only while loading; steps stay out of the AT tree.
+    /// The Progressive Dock loadline renders only while loading.
     @ViewBuilder
     private var loadline: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Theme.line)
-                    Capsule()
-                        .fill(Theme.brand)
-                        .frame(width: shownProgress * geo.size.width)
-                    if isLoading && !reduceMotion {
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [.clear, .white.opacity(0.65), .clear],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: 80)
-                            .offset(x: shimmerX)
-                            .onAppear {
-                                shimmerX = -80
-                                withAnimation(
-                                    .linear(duration: 1.2).repeatForever(autoreverses: false)
-                                ) {
-                                    shimmerX = geo.size.width + 80
-                                }
-                            }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            }
-            .frame(height: 3)
-            .animation(reduceMotion ? nil : ThemeMotion.entryProgress, value: shownProgress)
-            HStack(spacing: 10) {
-                stepTick(
-                    title: "Fetch",
-                    id: AccessibilityID.entryStepFetch,
-                    index: 0
-                )
-                stepTick(
-                    title: "Clean",
-                    id: AccessibilityID.entryStepClean,
-                    index: 1
-                )
-                stepTick(
-                    title: "Ready",
-                    id: AccessibilityID.entryStepReady,
-                    index: 2,
-                    showsCheck: true
-                )
-            }
-            .accessibilityHidden(true)
-            Text(loadStatus)
-                .font(Theme.caption())
-                .foregroundStyle(Theme.inkSecondary)
-                .accessibilityAddTraits(.updatesFrequently)
-        }
-        .accessibilityIdentifier(AccessibilityID.entryLoadline)
-        .onAppear {
-            if !reduceMotion {
-                withAnimation(
-                    .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
-                ) {
-                    pulseOn = true
-                }
-            }
+        if case .loading(let stage) = state, let loadStartedAt {
+            EntryLoadline(
+                stage: stage,
+                startedAt: loadStartedAt,
+                onCancel: cancelLoad
+            )
         }
     }
 
-    @ViewBuilder
-    private func stepTick(
-        title: String,
-        id: String,
-        index: Int,
-        showsCheck: Bool = false
-    ) -> some View {
-        let step = currentStep
-        let done = step.map { $0 > index } ?? false
-        let now = step == index
-        let readyDone = showsCheck && done
-        HStack(spacing: 5) {
-            if readyDone {
-                Text("✓")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(Theme.brand)
-                    .scaleEffect(step == 2 ? 1.0 : 0.4)
-                    .animation(
-                        reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.5),
-                        value: step
-                    )
-            } else {
-                Circle()
-                    .fill(done || now ? Theme.brand : Theme.line)
-                    .frame(width: 8, height: 8)
-                    .opacity(now && !reduceMotion ? (pulseOn ? 0.35 : 1.0) : 1.0)
-            }
-            Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .textCase(.uppercase)
-                .foregroundStyle(done || now ? (now && !done ? Theme.brand : Theme.ink) : Theme.inkSecondary)
-        }
-        .accessibilityIdentifier(id)
-    }
-
+    @MainActor
     private func setLoading(_ stage: EntryStage) {
-        state = .loading(stage: stage, progress: stage.progress)
+        state = .loading(stage: stage)
+    }
+
+    /// Cancels the in-flight task, keeps the input, and returns focus to the
+    /// editable field. A detached extraction may finish later; its generation
+    /// guard discards the result.
+    @MainActor
+    private func cancelLoad() {
+        guard isLoading else { return }
+        loadGeneration &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        loadStartedAt = nil
+        state = .idle
+        fieldFocused = true
     }
 
     /// The system can focus the editor without updating the SwiftUI focus
@@ -563,26 +455,44 @@ public struct EntryView: View {
             )
         }
         inputFromClipboard = false
-        Task { await load(request) }
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let startedAt = Date()
+        loadStartedAt = startedAt
+        let task = Task { @MainActor in
+            await load(request, generation: generation, startedAt: startedAt)
+            if loadGeneration == generation {
+                loadTask = nil
+                if !isLoading {
+                    loadStartedAt = nil
+                }
+            }
+        }
+        loadTask = task
     }
 
     /// The entry path follows the field kind. The bundled sample is
     /// recognised here so the demo opens with no network, and a real link is
     /// fetched, extracted, then opened.
     @MainActor
-    private func load(_ request: EntryRequest) async {
+    private func load(_ request: EntryRequest, generation: Int, startedAt: Date) async {
+        guard isCurrentLoad(generation) else { return }
         switch request.mode {
         case .text:
             setLoading(.stripping)
             let pasted = await ArticleIngress.pasted(request.raw, telemetry: telemetry)
-            guard !Task.isCancelled else { return }
+            guard isCurrentLoad(generation) else { return }
             switch pasted {
             case .success(let document):
                 // Ready only after the work lands. The old path revealed it
                 // before the paste ran and left it up after a refusal.
-                reveal(.ready)
-                telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])
-                onOpen(document, request.source, nil)
+                await openWhenReady(
+                    document,
+                    source: request.source,
+                    page: nil,
+                    generation: generation,
+                    startedAt: startedAt
+                )
             case .failure(let error):
                 state = .refused(error.message)
             }
@@ -599,14 +509,19 @@ public struct EntryView: View {
                 "source": EntrySource.sample.rawValue,
                 "words": String(ArticleLibrary.demo.plan.spokenWords),
             ])
-            telemetry.record(TelemetryName.readerOpen, fields: ["source": EntrySource.sample.rawValue])
-            onOpen(ArticleLibrary.demo, .sample, nil)
+            await openWhenReady(
+                ArticleLibrary.demo,
+                source: .sample,
+                page: nil,
+                generation: generation,
+                startedAt: startedAt
+            )
             return
         }
 
         setLoading(.fetching)
         let fetched = await ArticleIngress.fetch(request.link, telemetry: telemetry)
-        guard !Task.isCancelled else { return }
+        guard isCurrentLoad(generation) else { return }
         guard case .success(let page) = fetched else {
             if case .failure(let error) = fetched {
                 state = .refused(error.message)
@@ -621,15 +536,49 @@ public struct EntryView: View {
             original: URL(string: request.link),
             telemetry: telemetry
         )
-        guard !Task.isCancelled else { return }
+        guard isCurrentLoad(generation) else { return }
         switch read {
         case .success(let document):
-            reveal(.ready)
-            telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])
-            onOpen(document, request.source, page)
+            await openWhenReady(
+                document,
+                source: request.source,
+                page: page,
+                generation: generation,
+                startedAt: startedAt
+            )
         case .failure(let error):
             state = .refused(error.message)
         }
+    }
+
+    /// Reveals Ready, holds it when the dock was already visible, then records
+    /// and performs the handoff. Cancellation or a newer open drops the hold.
+    @MainActor
+    private func openWhenReady(
+        _ document: ReadLaterCore.Document,
+        source: EntrySource,
+        page: FetchedPage?,
+        generation: Int,
+        startedAt: Date
+    ) async {
+        guard isCurrentLoad(generation) else { return }
+        reveal(.ready)
+        let hold = EntryLoadlineTiming.readyHoldDelay(
+            elapsed: Date().timeIntervalSince(startedAt)
+        )
+        if hold > 0 {
+            try? await Task.sleep(for: .seconds(hold))
+            guard isCurrentLoad(generation) else { return }
+        }
+        telemetry.record(TelemetryName.readerOpen, fields: ["source": source.rawValue])
+        onOpen(document, source, page)
+    }
+
+    /// A cancelled or superseded task must not mutate Entry after Cancel or a
+    /// newer open. Generation covers a detached extraction finishing late.
+    @MainActor
+    private func isCurrentLoad(_ generation: Int) -> Bool {
+        !Task.isCancelled && loadGeneration == generation
     }
 
     /// Sets a loadline stage without holding the open path. The stage is
