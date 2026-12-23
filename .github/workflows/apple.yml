@@ -37,6 +37,10 @@ on:
         description: "Rollback opt-out for this dispatch: gate comparison verdicts warn instead of failing (default: enforced)"
         type: boolean
         default: false
+      retry_variance:
+        description: "Diagnostic opt-in: retry a variance failure once (default: no automatic retry)"
+        type: boolean
+        default: false
 
 # One concurrency group for the merged apple + benchmark workflow, keyed
 # by the head SHA a run measures. A newer push supersedes the older run.
@@ -1493,7 +1497,12 @@ jobs:
             --out-classification artifacts/benchmark/classification-1.json
           kind="$(jq -r '.kind' artifacts/benchmark/classification-1.json)"
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          if [ "${{ steps.gate.outcome }}" = "success" ] && [ "$kind" = "variance" ] && [ "$(jq -r '.retry // false' artifacts/benchmark/classification-1.json)" = "true" ]; then
+          # A variance retry is a diagnostic, never the default: a red
+          # required check must reflect the measurement that ran.
+          if [ "${{ steps.gate.outcome }}" = "success" ] \
+            && [ "${{ inputs.retry_variance }}" = "true" ] \
+            && [ "$kind" = "variance" ] \
+            && [ "$(jq -r '.retry // false' artifacts/benchmark/classification-1.json)" = "true" ]; then
             echo "retry=true" >> "$GITHUB_OUTPUT"
           fi
       - name: retry the measured suite

@@ -372,13 +372,14 @@ status and the rollback opt-out are under [Enforcement](#enforcement-129).
 4. Run `benchmark baseline` over the downloaded records and the current
    record. It regime-filters the window (at most 20 runs), computes the
    median-of-medians baseline, and classifies the measurement.
-5. On a `variance` verdict that allows retry, rerun the suite once and
-   reclassify against the same window.
+5. On a `variance` verdict, do not retry automatically. Only a manual
+   `workflow_dispatch` with `retry_variance=true` reruns the suite once and
+   reclassifies against the same window.
 6. Report the table, the window count and regime, the classification, and
    the retry result.
 
 The native benchmark gate is enforced by default (#129): a `regression` or
-`variance` (after its retry) classification fails the gate job unless a
+`variance` classification fails the gate job unless a
 recorded acceptance covers the head SHA or the rollback opt-out is set; an
 `inconclusive` classification is a warning annotation and a successful job.
 The job also fails on: no measurement, a missing or malformed
@@ -389,6 +390,9 @@ classification finding (any finding kind other than `median-regression`,
 in branch protection is the post-merge owner flip; do it only after the
 current-regime clean-run prerequisites under
 [Enforcement](#enforcement-129) hold.
+A `workflow_dispatch` can set `retry_variance=true` to retry a variance
+failure once for diagnosis; pull-request runs never retry automatically.
+
 A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
@@ -412,7 +416,7 @@ without opening a PR.
 ## Enforcement (#129)
 
 The gate is enforced by default: a `regression` verdict or a `variance`
-after its retry fails the gate job. Report-only mode is removed as a
+verdict fails the gate job. Report-only mode is removed as a
 default and survives only as the rollback opt-out below. The old telemetry
 judge and its workflows are removed (#130); no second judge exists.
 
@@ -445,7 +449,7 @@ not done by the code change or claimed by it. Do not flip it until:
    image change starts a new regime and excludes older records; re-seed or
    accumulate the current regime first.
 2. Two consecutive `main` gate runs under that regime have a final `pass`
-   classification, after any variance retry, for every suite. Record their
+   classification, after any opt-in variance retry, for every suite. Record their
    run IDs and classifications on #129.
 
 After those hold, add these exact required status checks (job names from
@@ -618,7 +622,7 @@ Verdicts:
 
 - **inconclusive** — fewer than 10 regime-matching runs in the window, or no
   baseline for the gated series.
-- **variance** (one retry) — the current run's within-run scale exceeds
+- **variance** (no automatic retry) — the current run's within-run scale exceeds
   1.5x the baseline within-run scale, or a move above the threshold is
   driven by one fixture (the report names it).
 - **regression** — a broad move above the threshold.
