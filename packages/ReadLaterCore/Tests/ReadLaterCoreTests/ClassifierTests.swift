@@ -1,8 +1,6 @@
 import Testing
 import ReadLaterCore
 
-// MARK: - Classifier
-
 @Test func elementIdentityDecidesKind() {
     #expect(Classifier.classify(tag: "h1", text: "Title").kind == .heading)
     #expect(Classifier.classify(tag: "p", text: "Some plain words here.").kind == .prose)
@@ -68,8 +66,6 @@ import ReadLaterCore
         tag: "p", text: "But remember to always use Array and Map for this simple task at hand today.")
     #expect(verdict.kind == .prose)
 }
-
-// MARK: - Extractor
 
 private let extractor = SwiftSoupExtractor()
 

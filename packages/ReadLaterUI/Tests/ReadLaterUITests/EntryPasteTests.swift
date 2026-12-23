@@ -8,8 +8,6 @@ import AppKit
 import UIKit
 #endif
 
-/// The paste rule is pure: a pasted string either names a web link the app can
-/// open, or it does not. The view only moves the result into the field.
 final class EntryPasteTests: XCTestCase {
     func testHTTPSLinkIsOpenable() {
         XCTAssertEqual(
@@ -35,7 +33,6 @@ final class EntryPasteTests: XCTestCase {
     }
 
     func testBareHostIsNotOpenable() {
-        // No scheme means no fetch target, so the text goes to the field.
         XCTAssertNil(EntryPaste.openableLink(from: "example.com/article"))
     }
 
@@ -57,8 +54,6 @@ final class EntryPasteTests: XCTestCase {
     }
 
     func testXComLinkIsOpenableAtPasteLayer() {
-        // Every link fetches for real now: the paste rule accepts the link
-        // and a genuine wall surfaces from extraction, not a name check.
         XCTAssertEqual(
             EntryPaste.openableLink(from: "https://x.com/someone/status/123"),
             "https://x.com/someone/status/123"
@@ -66,16 +61,12 @@ final class EntryPasteTests: XCTestCase {
     }
 
     func testBareHostNeedsSchemeEvenWhenShort() {
-        // The <3-word domain rule lives in classify; the paste rule needs a
-        // scheme, so a bare host never opens from paste.
         XCTAssertNil(EntryPaste.openableLink(from: "example.com/article"))
         XCTAssertNil(EntryPaste.openableLink(from: "example.com/a b"))
     }
 }
 
-/// One clipboard item decodes to text. Pure, so no pasteboard is needed.
 final class EntryPasteItemTests: XCTestCase {
-    /// Minimal RTF bytes: font table, one sized run, no markup in the text.
     private static let rtfBytes = Data(
         #"{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}\f0\fs28 https://example.com/article}"#.utf8
     )
@@ -121,7 +112,6 @@ final class EntryPasteItemTests: XCTestCase {
             attributes: [.foregroundColor: UIColor.red]
         )
         #else
-        // Linux Foundation has no colour attribute; the string is enough.
         let attributed = NSAttributedString(string: "A paragraph.")
         #endif
         XCTAssertEqual(EntryPaste.text(fromItem: attributed), "A paragraph.")
@@ -132,7 +122,6 @@ final class EntryPasteItemTests: XCTestCase {
     }
 
     func testMalformedRTFYieldsNothing() {
-        // A truncated header carries no content: nil, never the markup.
         XCTAssertNil(EntryPaste.text(fromItem: Data("{\\rtf".utf8)))
     }
 }

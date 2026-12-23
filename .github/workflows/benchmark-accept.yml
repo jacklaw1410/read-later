@@ -1,14 +1,5 @@
 name: benchmark-accept
 
-# Accepts one measured regression for one pull-request head SHA.
-#
-# Triggered by a comment on a pull request. The job checks out `main`, never the
-# pull request. It reads the newest completed apple.yml run for the current head
-# SHA, finds each suite whose final classification is regression or variance,
-# writes `<suite>/records/accepted/<sha>.json` under the native XCTest baseline
-# prefix, and reruns the apple workflow. A later commit has a different SHA, so
-# it is judged on its own numbers.
-
 on:
   issue_comment:
     types: [created]
@@ -37,7 +28,6 @@ env:
 jobs:
   resolve-head:
     name: resolve-head
-    # Read-only, no environment: pin the head SHA before the write.
     if: >-
       github.event.issue.pull_request != null &&
       startsWith(github.event.comment.body, '/benchmark accept') &&
@@ -71,10 +61,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
-      # The environment is the secret boundary: the R2 token exists only here
-      # and in benchmark-write, so no pull_request job can read it. It has no
-      # required reviewers. Authorization is the comment author's association
-      # (OWNER, MEMBER or COLLABORATOR) plus the protected-branch review policy.
       name: benchmark-accept
     steps:
       - uses: actions/checkout@v7
@@ -142,8 +128,6 @@ jobs:
               fi
             done
             if [ -z "$cls" ]; then continue; fi
-            # A retry that produced no final classification cannot be accepted;
-            # the gate would fail the missing retry classification as a hard error.
             if [ "$matched" = "classification-1.json" ] \
               && jq -e '.retry == true' "$cls" >/dev/null 2>&1; then
               continue

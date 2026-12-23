@@ -1,8 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Shared chrome for the Library and Settings sheets: a fixed-height eyebrow
-/// header with Close, the sheet gutter, and a paper body for plain list rows.
 public struct SheetChrome<Content: View>: View {
     private let title: String
     private let onClose: (() -> Void)?
@@ -46,7 +44,6 @@ public struct SheetChrome<Content: View>: View {
     }
 }
 
-/// The small tracked uppercase label shared by sheet headers and sections.
 struct SheetEyebrow: View {
     let title: String
 
@@ -59,7 +56,6 @@ struct SheetEyebrow: View {
     }
 }
 
-/// Plain list row chrome shared by both sheets.
 public extension View {
     func sheetRowChrome() -> some View {
         self

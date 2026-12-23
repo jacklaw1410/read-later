@@ -1,15 +1,3 @@
-//! Repeatable lookup benchmark for the installed dictionary pack.
-//!
-//! One lookup folds the headword with [`normalize::normalize`] and runs the
-//! app's query (`SELECT word, phonetic, pos, gloss FROM words WHERE key =
-//! ? LIMIT 1`) on a prepared statement. Sampling happens before timing
-//! starts, so the report measures lookups only.
-//!
-//! ```text
-//! readlater-packbench <index.sqlite> [--lookups N] [--json]
-//! readlater-packbench --help
-//! ```
-
 mod normalize;
 mod sample;
 
@@ -107,7 +95,6 @@ fn open_index(path: &std::path::Path) -> Result<Connection, String> {
             conn.query_row("SELECT COUNT(*) FROM words", [], |_| Ok(()))?;
             Ok(conn)
         })
-        // One line, names the path: scripts match on it.
         .map_err(|_| format!("cannot open index at {}", path.display()))
 }
 
@@ -157,7 +144,6 @@ fn resident_bytes() -> Option<u64> {
 }
 
 fn percentile(sorted: &[u64], pct: f64) -> u64 {
-    // Nearest rank: the smallest value at or above the pct share.
     let rank = (pct / 100.0 * sorted.len() as f64).ceil() as usize;
     sorted[rank.saturating_sub(1).min(sorted.len().saturating_sub(1))]
 }
@@ -186,7 +172,6 @@ fn mib(bytes: Option<u64>) -> String {
 
 fn run(args: &Args) -> Result<(), String> {
     let conn = open_index(&args.index)?;
-    // Sampling stays outside the timed region.
     let sample = sample::select_keys(&conn, args.lookups)?;
     let mut stmt = conn
         .prepare("SELECT word, phonetic, pos, gloss FROM words WHERE key = ? LIMIT 1")

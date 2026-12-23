@@ -1,23 +1,15 @@
 import GRDB
 
-/// Table and column names for the local-first store.
-///
-/// The schema holds saved documents, saved phrases, where each phrase was
-/// seen, and an operation log. Sync replays the log; it never mirrors a store.
-/// One file on disk, WAL mode, foreign keys on (see `Store`).
 enum Schema {
     static let document = "document"
     static let phrase = "phrase"
     static let phraseOccurrence = "phrase_occurrence"
     static let syncOplog = "syncoplog"
-    /// Pre-v6 table name. Only the v1 creation and the v6 rename use it.
     static let legacyChangelog = "changelog"
     static let phraseFTS = "phrase_ft"
     static let libraryEntry = "library_entry"
     static let libraryVersion = "library_version"
 
-    /// Creates the v1 tables. The block plan is stored as JSON (`plan_json`)
-    /// because it is a versioned contract, not a set of columns.
     static func createBaseTables(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE document(
@@ -58,8 +50,6 @@ enum Schema {
             """)
     }
 
-    /// Creates the FTS5 index over `phrase.word` and `phrase.gloss`,
-    /// content-linked to `phrase` and kept in sync by triggers.
     static func createPhraseFTS(_ db: Database) throws {
         try db.execute(sql: """
             CREATE VIRTUAL TABLE phrase_ft USING fts5(
@@ -90,9 +80,6 @@ enum Schema {
             """)
     }
 
-    /// Creates the v3 flat position table. Migrations v3–v9 use it: v8
-    /// backfills the identity tables from it, v9 moves the pasted link, and
-    /// v10 drops it. No current code writes it.
     static func createReadingPositionTable(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE reading_position(
@@ -110,11 +97,6 @@ enum Schema {
             """)
     }
 
-    /// Creates the Entry/Version tables (research `spec/library-identity.md`
-    /// §6). The entry owns identity and human signals; the version owns one
-    /// extraction's place. `deleted_at` is the tombstone slot: an entry
-    /// tombstone covers every version under it. No foreign key to `document`:
-    /// a release drops the plan bytes but keeps the version's place.
     static func createLibraryTables(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE \(libraryEntry)(

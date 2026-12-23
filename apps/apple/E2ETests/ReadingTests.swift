@@ -1,25 +1,11 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Reading
-/// Ticket: [e2e] Read and control the voice
-///
-/// Scenario: Pause holds the place
-///   Given the sample article is open
-///   And the reader is paused at the first word
-///   When I tap play
-///   Then the play button offers pause
-///   And the reading progress advances
-///   When I tap pause
-///   Then the play button offers play
-///   And the reading progress stays where it stopped for two seconds
 final class ReadingTests: XCTestCase {
     func test_playAdvancesAndPauseHoldsThePlace() throws {
 #if os(macOS)
         throw XCTSkip("reading progress value does not update under XCUI on macOS; tracked separately")
 #endif
-        // One word every 10 seconds gives the progress wait and pause tap
-        // a wide window before the next word, so the frame is reproducible.
         let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=10000"])
 
         let open = app.buttons[AccessibilityID.entryOpen]
@@ -66,7 +52,6 @@ final class ReadingTests: XCTestCase {
         Artefacts.capture(app, name: "ios-paused", in: self)
     }
 
-    /// Waits for the element label to read `expected`.
     private func waitForLabel(
         _ expected: String,
         on element: XCUIElement,
@@ -81,7 +66,6 @@ final class ReadingTests: XCTestCase {
         )
     }
 
-    /// Waits for the predicate to hold against the element.
     private func waitForPredicate(
         _ predicate: NSPredicate,
         on element: XCUIElement,

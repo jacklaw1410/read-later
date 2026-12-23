@@ -3,9 +3,6 @@ import AppKit
 @testable import ReadLaterUI
 import XCTest
 
-/// #102: the macOS reader draws each block in an AppKit text view. A word tap
-/// must report the word the layout manager draws under that point, so this
-/// preflight compares the drawn glyph rect with the hit test the view runs.
 @MainActor
 final class WordTapPreflightTests: XCTestCase {
     func test_clickAtDrawnWordRectReportsThatWord() {
@@ -17,8 +14,6 @@ final class WordTapPreflightTests: XCTestCase {
             XCTAssertNotNil(drawn, "\(word) has no drawn rect")
             guard let drawn else { continue }
 
-            // The hit test resolves a point to a character index, so the point
-            // the pointer uses must resolve inside the drawn word.
             let index = characterIndex(at: center(of: drawn), in: textView)
             let range = (textView.string as NSString).range(of: word)
             XCTAssertTrue(
@@ -50,7 +45,6 @@ final class WordTapPreflightTests: XCTestCase {
         return coordinator
     }
 
-    /// The rect the layout manager draws for `word`, in view coordinates.
     private func drawnRect(of word: String, in textView: _WashedTextView) -> NSRect? {
         guard let layoutManager = textView.layoutManager,
               let container = textView.textContainer
@@ -75,7 +69,6 @@ final class WordTapPreflightTests: XCTestCase {
         )
     }
 
-    /// `handleClick` and the layout manager both work in container space.
     private func containerPoint(_ point: NSPoint, in textView: _WashedTextView) -> NSPoint {
         NSPoint(
             x: point.x - textView.textContainerOrigin.x,

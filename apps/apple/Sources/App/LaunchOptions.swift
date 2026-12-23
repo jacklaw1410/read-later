@@ -2,35 +2,8 @@
 import Foundation
 import ReadLaterUI
 
-/// Launch configuration for debug runs.
-///
 /// This parser lives in the app target because a custom Xcode configuration's
-/// compilation condition does not reach SwiftPM package targets. Parser
-/// coverage is integration-only; Debug and Developer launches exercise it.
-///
-/// The default is production behaviour: no `--debug.` flag changes nothing.
-/// A preset fills a group of fields, and an explicit flag overrides one field
-/// of that preset. The e2e suites use the `e2e` preset; other debug runs can
-/// start from it and change one value, for example a faster scripted voice.
-///
-/// Flags are namespaced so they cannot collide with a real launch argument:
-///
-///     --debug.preset=e2e
-///     --debug.voice=scripted
-///     --debug.voice-pace=120
-///     --debug.animations=off
-///     --debug.appearance=dark
-///     --debug.locale=zh_HK
-///     --debug.reset=all
-///     --debug.seedPasteboard=https://example.com/article
-///     --debug.article=reader-presentation-fixture
-///     --debug.autoplay=3000
-///     --debug.telemetryDir=/tmp/telemetry
-///     --debug.storeDir=/tmp/store
-///     --debug.snapshot=/tmp/snapshots
-///
-/// Unknown keys and bad values are ignored with a warning, never a crash: a
-/// mistyped flag must not hide the behaviour under test.
+/// compilation condition does not reach SwiftPM package targets.
 struct LaunchOptions: Equatable, Sendable {
     enum Voice: Equatable, Sendable {
         case system
@@ -44,7 +17,6 @@ struct LaunchOptions: Equatable, Sendable {
         case all
     }
 
-    /// A seeded article a debug run opens instead of a user-saved one.
     enum ArticleFixture: String, Equatable, Sendable {
         case readerPresentationFixture = "reader-presentation-fixture"
         case titleRepeatFixture = "title-repeat-fixture"
@@ -55,48 +27,21 @@ struct LaunchOptions: Equatable, Sendable {
     static let defaultScriptedPace = 80
     static let scriptedPaceRange = 20 ... 60_000
 
-    /// Delete the reading store, the defaults, or both, before the store opens.
     private(set) var reset: Reset = .none
-    /// Which voice drives the wash.
     private(set) var voice: Voice = .system
-    /// SwiftUI motion. Off also sets the reduce-motion environment.
     private(set) var animations = true
-    /// Pins the colour scheme. Nil follows the stored choice.
     private(set) var appearance: Appearance?
-    /// Pins the locale. Nil follows the system.
     private(set) var locale: String?
-    /// Debug seed for device latency runs (M2/M4 treatment): base64 article
-    /// text. The app saves it to the store with its place at word zero, so
-    /// the test opens the resume offer instead of typing the raw text.
     private(set) var seedTextB64: String?
-    /// Debug article fixture, saved to the store before the library reads.
-    /// Nil = no fixture.
     private(set) var articleFixture: ArticleFixture?
-    /// Debug seed for the pasteboard (paste journeys): plain text, no `=`.
-    /// Set at launch inside the app process, because a UI test runner
-    /// cannot reach the simulator's board from the host.
     private(set) var seedPasteboard: String?
-    /// Milliseconds after launch to resume the offered article and start
-    /// playback. Nil = off. Exists for CLI SwiftUI traces, which interpose
-    /// only at launch and cannot host a test runner's taps (M7).
     private(set) var autoPlayAfterMs: Int?
-    // Interaction measurement is driven and counted by the XCUITest
-    // harness (`InteractionPerformanceTests`), not by launch flags: the
-    // counts ride in the runner environment and warm-ups run before
-    // `manualStart`. There is no `--debug.interactions` anymore.
-    /// Telemetry output directory for debug and test runs. Nil = the stock
-    /// Application Support directory. Debug and Developer only.
     private(set) var telemetryDirectory: String?
 
-    /// Output directory for the snapshot harness. Nil runs no harness.
     private(set) var snapshotDirectory: String?
 
-    /// Store directory for isolated debug and test runs. Nil = the stock
-    /// Application Support directory. Debug and Developer only.
     private(set) var storeDirectory: String?
-    /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false
-    /// Human-readable notes for flags that were ignored.
     private(set) var warnings: [String] = []
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {

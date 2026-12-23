@@ -3,10 +3,6 @@ import ReadLaterCore
 import ReadLaterUI
 import XCTest
 
-/// Reader-open gate. The app emits one `reader.open` signpost interval from
-/// the open operation through the first painted Reader frame; this UI test
-/// drives the real library-to-Reader path over the long-article fixture and
-/// measures that interval alone.
 final class ReaderOpenPerformanceTests: XCTestCase {
     private static let fixtureTitle = "Long Article Performance Fixture"
 

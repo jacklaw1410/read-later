@@ -7,16 +7,11 @@ import UIKit
 import AppKit
 #endif
 
-/// The first screen: one field, a status strip, one Open button, and a
-/// loadline that appears below the button only while loading.
 public struct EntryView: View {
     private let telemetry: TelemetryHub
     private let onOpen: (ReadLaterCore.Document, EntrySource, FetchedPage?) -> Void
     private let onSettings: (() -> Void)?
     private let onLibrary: (() -> Void)?
-    /// True for the clipboard-empty variant: no paste button, and the empty
-    /// refusal names copying first. Never read live: the host picks the
-    /// variant, so iOS shows no permission prompt.
     private let clipboardEmpty: Bool
 
     @State private var inputText: String
@@ -24,8 +19,6 @@ public struct EntryView: View {
     @State private var pulseOn = false
     @State private var shimmerX: CGFloat = -80
     @State private var pasteHover = false
-    /// Set when the clipboard button puts text in the field. Consumed by the
-    /// next Open, so a typed link is not reported as a clipboard link.
     @State private var inputFromClipboard = false
     #if !os(macOS)
     @State private var pasteBlocked = false
@@ -63,8 +56,6 @@ public struct EntryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.paper)
         .toolbar {
-            // Return inserts a newline in the editor, so it needs its own
-            // dismiss path.
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") { dismissKeyboard() }
@@ -72,18 +63,11 @@ public struct EntryView: View {
             }
         }
         .onAppear {
-            // A restored first responder can raise the keyboard before the
-            // user taps anything and cover the controls below the field.
             dismissKeyboard()
             telemetry.markEntryReady()
         }
     }
 
-    /// The form in a scroll view on iOS only: the scroll view owns
-    /// keyboard avoidance, shrinking and scrolling to the focused field
-    /// so the chrome above it stays pinned below the status bar (#193
-    /// E1), while minHeight keeps the tap-to-dismiss spacer filling tall
-    /// screens. macOS keeps the plain form (and its text editor).
     @ViewBuilder
     private var scrollableForm: some View {
 #if os(iOS)
@@ -132,11 +116,6 @@ public struct EntryView: View {
                                 .font(.system(size: 15))
                                 .foregroundStyle(Theme.inkSecondary)
                                 .padding(.horizontal, 12)
-                                // The editor draws its text below its padding by the
-                                // platform text-container inset. iOS is 6 + 8 by
-                                // UITextView default. macOS measured: placeholder
-                                // glyph top 183 pt vs real-text 179.5 pt at padding
-                                // 9, so 6 meets the text.
                                 #if os(macOS)
                                 .padding(.vertical, 6)
                                 #else
@@ -156,7 +135,6 @@ public struct EntryView: View {
                     .disabled(isLoading)
                     .accessibilityLabel(isLoading ? EntryCopy.opening : EntryCopy.open)
                     .accessibilityIdentifier(AccessibilityID.entryOpen)
-                    // Feedback expands below Open. Open never moves.
                     if state.showsLoadline {
                         loadline
                             .padding(.top, 12)
@@ -192,16 +170,8 @@ public struct EntryView: View {
         return false
     }
 
-    /// The top bar: library left, settings right, one shared look. The
-    /// system has no icon-plus-label bar variant (§7 is icon-only, the
-    /// library header close is text-only), so the chrome button is its own
-    /// thing: 13 semibold ink, 14 pt glyph, one control-gap between glyph
-    /// and label, 44 pt target, plain style.
     @ViewBuilder
     private var chrome: some View {
-        // Settings live here, not in the reading menu: reading controls
-        // change while reading, Settings never does. The library is a
-        // place, not a reading control, so it sits opposite the gear.
         HStack(spacing: Theme.controlGap) {
             if let onLibrary {
                 chromeButton(
@@ -238,8 +208,6 @@ public struct EntryView: View {
         .accessibilityIdentifier(id)
     }
 
-    /// The B2-S strip: a 4 pt state edge, a status line, and the paste
-    /// control folded inside while the field is empty.
     @ViewBuilder
     private var strip: some View {
         let words = EntryDetector.words(in: trimmedInput)
@@ -266,13 +234,8 @@ public struct EntryView: View {
                     : EntryCopy.stripSubtitle(for: kind, value: trimmedInput))
                     .font(Theme.caption())
                     .foregroundStyle(Theme.inkSecondary)
-                    // One line, tail-clipped: a long paste must not push
-                    // the card open.
                     .lineLimit(1)
                     .truncationMode(.tail)
-                // Paste on tap, from the tap only: the host picks the
-                // variant, so there is no live clipboard read.
-                //
                 // macOS is one visible control: the label IS the button
                 // (styled line, whole 44 pt row, `.plain`, no chrome). A
                 // transparent overlay twin never fires on AppKit — an
@@ -369,9 +332,6 @@ public struct EntryView: View {
                         : StrokeStyle(lineWidth: 1)
                 )
         )
-        // The 4 pt edge is a bare Color, which is vertically flexible and
-        // would drink the VStack leftover, stretching the card. The strip
-        // hugs its content; the Spacer below takes the rest.
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(stripAccessibilityLabel(wordCount: words.count))
@@ -388,14 +348,11 @@ public struct EntryView: View {
             + EntryCopy.stripSubtitle(for: kind, value: trimmedInput)
     }
 
-    // The loadline renders only while loading (state.showsLoadline), so
-    // the helpers below read the stage out of the loading case.
     private var shownProgress: Double {
         if case .loading(let stage, _) = state { return stage.progress }
         return 0
     }
 
-    /// The loadline step the bar has reached.
     private var currentStep: Int? {
         if case .loading(let stage, _) = state { return stepIndex(for: stage) }
         return nil
@@ -414,8 +371,6 @@ public struct EntryView: View {
         return ""
     }
 
-    /// The loadline: progress bar, Fetch / Clean / Ready ticks, status line.
-    /// Rendered only while loading; steps stay out of the AT tree.
     @ViewBuilder
     private var loadline: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -526,8 +481,6 @@ public struct EntryView: View {
         state = .loading(stage: stage, progress: stage.progress)
     }
 
-    /// The system can focus the editor without updating the SwiftUI focus
-    /// binding, so the binding alone does not always hide the keyboard.
     @MainActor
     private func dismissKeyboard() {
         fieldFocused = false
@@ -545,8 +498,6 @@ public struct EntryView: View {
             return
         }
         guard !isLoading else { return }
-        // The keyboard has done its job once the request leaves. Dismiss it
-        // here so the loadline is visible on small screens.
         dismissKeyboard()
         telemetry.record(TelemetryName.entryTap)
         let request: EntryRequest
@@ -566,9 +517,6 @@ public struct EntryView: View {
         Task { await load(request) }
     }
 
-    /// The entry path follows the field kind. The bundled sample is
-    /// recognised here so the demo opens with no network, and a real link is
-    /// fetched, extracted, then opened.
     @MainActor
     private func load(_ request: EntryRequest) async {
         switch request.mode {
@@ -578,8 +526,6 @@ public struct EntryView: View {
             guard !Task.isCancelled else { return }
             switch pasted {
             case .success(let document):
-                // Ready only after the work lands. The old path revealed it
-                // before the paste ran and left it up after a refusal.
                 reveal(.ready)
                 telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])
                 onOpen(document, request.source, nil)
@@ -614,8 +560,6 @@ public struct EntryView: View {
             return
         }
         setLoading(.stripping)
-        // The page read runs off the main actor, so this stage paints while
-        // the extractor works and the Loadline keeps moving.
         let read = await Ingest.document(
             from: page,
             original: URL(string: request.link),
@@ -632,8 +576,6 @@ public struct EntryView: View {
         }
     }
 
-    /// Sets a loadline stage without holding the open path. The stage is
-    /// visible as soon as SwiftUI commits the next frame.
     @MainActor
     private func reveal(_ stage: EntryStage) {
         setLoading(stage)

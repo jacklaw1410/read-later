@@ -3,8 +3,6 @@ import ImageIO
 import XCTest
 
 final class VisualSnapshotTests: XCTestCase {
-    /// Mirrors the SnapshotHarness registry. The marker's `captured` list and
-    /// the PNG directory must match this list exactly.
     private static let expectedCases = [
         "01-entry",
         "01b-library",
@@ -89,8 +87,6 @@ final class VisualSnapshotTests: XCTestCase {
         }
     }
 
-    /// Proves the mode matrix lists both platforms' appearances and pins the
-    /// selected appearance on the harness launch.
     func test_visualModesCoverPlatformsAndAppearances() {
         XCTAssertEqual(
             VisualMode.all.map(\.id),
@@ -112,9 +108,6 @@ final class VisualSnapshotTests: XCTestCase {
         }
     }
 
-    /// Proves two update-mode invariants without launching the app:
-    /// update mode writes only the selected case/mode pair, and verify mode
-    /// never creates a missing reference.
     func test_updateModeUpdatesOnlySelectedCaseAndMode() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(
@@ -229,8 +222,6 @@ final class VisualSnapshotTests: XCTestCase {
         )
     }
 
-    /// Focused mismatch proof: a changed capture fails with actual and diff
-    /// image attachments, and a matching capture passes.
     func test_changedCaptureReportsMismatchWithActualAndDiffAttachments() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(

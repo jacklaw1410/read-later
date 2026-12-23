@@ -1,14 +1,6 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Lookup
-/// Ticket: [e2e] Tap a word and read its lookup card
-///
-/// Scenario: Tap the words in the fixture's linked block
-///   Given the reader presentation fixture is showing
-///   When I tap a word in its two-word linked block
-///   Then a miss card names that word
-///   And a hit card names its word and shows a gloss with a Chinese character
 final class LookupTests: XCTestCase {
     private let fixtureTitle = "Reader Presentation Fixture"
     private let fixtureArgument = "--debug.article=reader-presentation-fixture"
@@ -22,8 +14,6 @@ final class LookupTests: XCTestCase {
             "the reader body did not appear"
         )
 
-        // SwiftUI exposes `.accessibilityElement(children: .contain)` as a
-        // group on macOS and as an other element on iOS.
         #if os(macOS)
         let hitCard = app.groups[AccessibilityID.lookupCard]
         let missCard = app.groups[AccessibilityID.missCard]
@@ -32,8 +22,6 @@ final class LookupTests: XCTestCase {
         let missCard = app.otherElements[AccessibilityID.missCard]
         #endif
 
-        // One wait covers either card, so a card that opens late is never
-        // tapped through.
         let eitherCard = app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "identifier == %@ OR identifier == %@",
@@ -69,8 +57,6 @@ final class LookupTests: XCTestCase {
             return .unexpected
         }
 
-        /// The card's scrim owns the dismiss gesture on both platforms; its
-        /// buttons are not exposed as `Button` on macOS.
         func dismissCard() {
             guard eitherCard.exists else { return }
             JourneySteps.front(app)
@@ -87,9 +73,6 @@ final class LookupTests: XCTestCase {
             )
         }
 
-        // Both lines of the block are words the reader resolves: one hit and
-        // one miss. Tap points move, so neither word needs one fixed grid
-        // position; the assertions accept whichever card each point opens.
         let points = [
             CGVector(dx: 0.05, dy: 0.75),
             CGVector(dx: 0.05, dy: 0.25),
@@ -193,8 +176,6 @@ final class LookupTests: XCTestCase {
         )
     }
 
-    /// Pages the outer wash until the element is hittable. The linked block
-    /// sits below the first fold of the fixture.
     private func scrollIntoView(_ app: XCUIApplication, element: XCUIElement) {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
@@ -204,8 +185,6 @@ final class LookupTests: XCTestCase {
         }
     }
 
-    /// The words a block renders. A card must name one of them, so the test
-    /// proves the tap resolved the text it landed on.
     private func words(in text: String) -> Set<String> {
         Set(
             text.lowercased()

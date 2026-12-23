@@ -1,24 +1,6 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Settings
-/// Ticket: [e2e] Appearance and play-side choices survive a relaunch
-///
-/// Scenario: Appearance survives a relaunch
-///   Given the settings sheet is showing
-///   When I set the appearance to dark
-///   And the app relaunches without a defaults reset
-///   And I open settings again
-///   Then dark is still selected
-///
-/// Scenario: Handedness flips and survives a relaunch
-///   Given the settings sheet is showing
-///   When I flip the play button to the left
-///   Then the left side is selected
-///   When the app relaunches without a defaults reset
-///   And I open settings again
-///   Then the left side is still selected when stored,
-///   else the flip still works
 final class SettingsTests: XCTestCase {
     func test_appearanceSurvivesRelaunch() throws {
 #if os(macOS)
@@ -40,8 +22,6 @@ final class SettingsTests: XCTestCase {
         JourneySteps.tap(app, dark)
         waitForSelected(dark, timeout: Waits.state, message: "the dark option did not select")
 
-        // The e2e preset wipes the defaults on launch. Keep them on the
-        // relaunch so the stored choice can survive, then relaunch.
         app.launchArguments = app.launchArguments + ["--debug.reset=none"]
         AppLauncher.relaunch(app)
 
@@ -86,9 +66,6 @@ final class SettingsTests: XCTestCase {
         JourneySteps.tap(app, left)
         waitForSelected(left, timeout: Waits.state, message: "the left side did not select")
 
-        // Same no-reset relaunch as the appearance journey: the flip is
-        // stored, so it must still be selected. If a future reset wipes it,
-        // the flip itself must still work.
         app.launchArguments = app.launchArguments + ["--debug.reset=none"]
         AppLauncher.relaunch(app)
 
@@ -110,7 +87,6 @@ final class SettingsTests: XCTestCase {
             "the left option is missing after relaunch"
         )
         if leftAgain.isSelected {
-            // Stored: the flip survived.
         } else {
             JourneySteps.tap(app, leftAgain)
             waitForSelected(leftAgain, timeout: Waits.state, message: "the left side did not select")
@@ -118,7 +94,6 @@ final class SettingsTests: XCTestCase {
         Artefacts.capture(app, name: "ios-settings-handedness", in: self)
     }
 
-    /// Waits for the segment to read selected.
     private func waitForSelected(
         _ element: XCUIElement,
         timeout: TimeInterval,

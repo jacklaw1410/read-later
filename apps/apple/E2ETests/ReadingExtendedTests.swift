@@ -1,47 +1,6 @@
 import ReadLaterUI
 import XCTest
 
-/// Feature: Reading extended
-/// Ticket: [e2e] Nightly reading journeys
-///
-/// Scenario: Sentence step moves the wash
-///   Given the sample article is open
-///   And the reader is paused at the first word
-///   When I step forward one sentence
-///   Then the reading progress changes
-///   And the play button still offers play
-///
-/// Scenario: Speed survives a relaunch
-///   Given the sample article is open
-///   When I set the speed to 1.2x
-///   And the app relaunches
-///   And I open the sample article again
-///   Then the speed still reads 1.2x
-///
-/// Scenario: Finish offers a replay
-///   Given the sample article is open at the fast scripted voice
-///   When I scrub near the end and play
-///   Then the play button offers replay
-///
-/// Scenario: Scrub pauses and resumes on release
-///   Given the sample article is playing
-///   When I drag the rail and release
-///   Then the voice plays again from the released word
-///
-/// Scenario: Rail controls are present
-///   Given the sample article is open
-///   Then the rail, follow dot and clock are visible
-///
-/// Scenario: Clock cycles its format
-///   Given the sample article is open
-///   When I tap the clock
-///   Then the clock shows count, then percent, then time again
-///
-/// Scenario: Follow dot holds and resumes
-///   Given the sample article is open
-///   When I tap the follow dot
-///   Then the dot reports held
-///   And tapping again reports following
 final class ReadingExtendedTests: XCTestCase {
     func test_sentenceStepMovesTheWash() throws {
 #if os(macOS)
@@ -79,15 +38,10 @@ final class ReadingExtendedTests: XCTestCase {
 #if os(macOS)
         throw XCTSkip("reading progress/wash updates are unreliable under XCUI on macOS; tracked separately")
 #endif
-        // Slow pace makes the pause land on the starting word for a stable
-        // checkpoint, while still recording the place for the relaunch.
         let app = AppLauncher.launch(extraArguments: ["--debug.voice-pace=60000"])
         JourneySteps.openSample(app)
         setSpeed(app, to: "1.2×", label: "Speed 1.2 times")
 
-        // Pause records the place. The relaunch then lists it in the
-        // library, which is the way back in: the link field is empty
-        // after the first demo open, so tapping Open would open nothing.
         let play = app.buttons[AccessibilityID.readerPlayPause]
         XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
         JourneySteps.tap(app, play)
@@ -95,12 +49,9 @@ final class ReadingExtendedTests: XCTestCase {
         JourneySteps.tap(app, play)
         waitForLabel("Play", on: play, timeout: Waits.state, "pause did not land")
 
-        // The e2e preset wipes defaults on every launch. Keep them for the
-        // relaunch, or nothing can persist.
         app.launchArguments += ["--debug.reset=none"]
         AppLauncher.relaunch(app)
 
-        // The resume offer is gone; the library row is the way back in.
         JourneySteps.openLibraryRow(app, title: "The Quiet Power of Slow Reading")
         XCTAssertTrue(
             JourneySteps.texts(app, id: AccessibilityID.readerTitle).waitForExistence(timeout: Waits.screen),
@@ -130,11 +81,6 @@ final class ReadingExtendedTests: XCTestCase {
         )
         let start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
 
-        // Scrub to the last words: one commit, then play finishes in a
-        // fraction of a second at the fast scripted voice. Visit each stretch
-        // of the document first so windowed layout has measured the slots
-        // around the finish position, then leave the end so the final scrub
-        // computes its scroll target against measured heights.
         JourneySteps.front(app)
         var current = start
         for stop in [0.2, 0.4, 0.55, 0.72, 0.96, 0.5, 0.98] {
@@ -171,9 +117,6 @@ final class ReadingExtendedTests: XCTestCase {
         )
         let start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
 
-        // The drag pauses the voice at its start and plays again at release.
-        // XCUI cannot read the paused state mid-hold, so only the release
-        // side is asserted here.
         JourneySteps.front(app)
         progress
             .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
@@ -215,7 +158,6 @@ final class ReadingExtendedTests: XCTestCase {
         let app = AppLauncher.launch()
         JourneySteps.openSample(app)
 
-        // The label names the control; the clock text lives in `value`.
         let clock = app.buttons[AccessibilityID.clock]
         XCTAssertTrue(clock.waitForExistence(timeout: Waits.screen), "the clock is missing")
         let start = JourneySteps.displayedValue(clock)
@@ -262,10 +204,6 @@ final class ReadingExtendedTests: XCTestCase {
         waitForLabel("Following wash, tap to hold", on: dot, timeout: Waits.state, "the dot did not resume")
     }
 
-    // MARK: - Journey steps
-
-    /// Rail speed: tap steps 0.1 per tap (1.0 -> 1.2 is two taps); the
-    /// 4-value ladder (0.5, 1.0, 1.2, 1.5) is the long-press/context menu.
     private func setSpeed(_ app: XCUIApplication, to option: String, label: String) {
         let speed = app.buttons[AccessibilityID.railSpeed]
         XCTAssertTrue(speed.waitForExistence(timeout: Waits.screen), "the speed control is missing")
@@ -274,7 +212,6 @@ final class ReadingExtendedTests: XCTestCase {
         waitForLabel(label, on: speed, timeout: Waits.state, "the speed did not change")
     }
 
-    /// Runs one rail scrub commit and returns the new progress value.
     private func scrub(
         _ progress: XCUIElement,
         to offset: CGVector,
@@ -295,13 +232,10 @@ final class ReadingExtendedTests: XCTestCase {
         return try XCTUnwrap(progress.value as? String, "the progress element has no value")
     }
 
-    /// Lets async block-height measurement and finish scrolling settle so
-    /// the recorded and verified frames show the same final layout.
     private func waitForSettledScroll() {
         Thread.sleep(forTimeInterval: 2)
     }
 
-    /// Waits for the element label to read `expected`.
     private func waitForLabel(
         _ expected: String,
         on element: XCUIElement,
@@ -316,7 +250,6 @@ final class ReadingExtendedTests: XCTestCase {
         )
     }
 
-    /// Waits for the predicate to hold against the element.
     private func waitForPredicate(
         _ predicate: NSPredicate,
         on element: XCUIElement,

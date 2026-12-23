@@ -3,9 +3,6 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// The switch step: the library lists entries, and Save, Refresh, Remove and
-/// the place all read and write the Entry/Version tables (research
-/// `spec/library-identity.md` §§3, 6, 8).
 @Suite("Library entries are the read path")
 struct LibraryEntryReadsTests {
     @Test("The list shows one row per entry, resolving the newest version")
@@ -18,8 +15,6 @@ struct LibraryEntryReadsTests {
         try store.save(document: first)
         try store.recordPosition(of: first, wordIndex: 2, at: Date(timeIntervalSinceReferenceDate: 100))
 
-        // Same canonical article, changed bytes: a second version under one
-        // entry, not a second library row.
         var edited = makeSamplePlan()
         edited.sourceSHA256 = "edited-bytes"
         var second = Document(url: first.url, title: "Edited", plan: edited,
@@ -55,9 +50,7 @@ struct LibraryEntryReadsTests {
 
         let row = try #require(try store.recentPositions().first)
         #expect(row.contentHash == Store.resumeKey(for: second))
-        // Same hash as the newest version: the stored word survives.
         #expect(store.resolve(row: row, newPlan: edited).start == 1)
-        // The older bytes still resolve through the anchor, not the list.
         #expect(try storedVersion(store, contentHash: Store.resumeKey(for: first))?.wordIndex == 5)
     }
 
@@ -74,7 +67,6 @@ struct LibraryEntryReadsTests {
         try store.setSaved(entryKey: key, saved: true)
         #expect(try store.savedPositions().map(\.entryKey) == [key])
 
-        // Refresh drops every copy under the entry and keeps the place.
         try store.releaseCopy(entryKey: key)
         #expect(try store.document(id: document.id) == nil)
         let kept = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
@@ -82,14 +74,11 @@ struct LibraryEntryReadsTests {
         #expect(kept.wordIndex == 3)
         #expect(kept.saved == true)
 
-        // Remove tombstones the entry: no place, no list row, no saved queue.
         try store.forget(entryKey: key)
         #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document)) == nil)
         #expect(try store.recentPositions().isEmpty)
         #expect(try store.savedPositions().isEmpty)
 
-        // A later save resurrects the same entry with a fresh version at the
-        // top; the forgotten place never comes back.
         try store.save(document: document)
         #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document))?.wordIndex == 0)
         try store.recordPosition(of: document, wordIndex: 1)
@@ -101,7 +90,6 @@ struct LibraryEntryReadsTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Old extraction: document already gone, place kept.
         var oldPlan = makeSamplePlan()
         oldPlan.sourceSHA256 = "old-bytes"
         let old = Document(url: URL(string: "https://example.com/article"),
@@ -119,7 +107,6 @@ struct LibraryEntryReadsTests {
                 fetchedAt: 100, updatedAt: 100)
         }
 
-        // New extraction under the same identity, live and newest.
         var newPlan = makeSamplePlan()
         newPlan.sourceSHA256 = "new-bytes"
         var live = Document(url: old.url, title: "Live", plan: newPlan,
@@ -133,7 +120,6 @@ struct LibraryEntryReadsTests {
             url: "https://example.com/article", excluding: Store.resumeKey(for: live))
         #expect(siblings.map(\.contentHash) == ["old-bytes"])
 
-        // The open absorbs it: one version remains under the entry.
         try store.supersedeOnRefetch(
             oldRow: try #require(siblings.first), newDocument: live, startWord: 1)
         #expect(try storedVersion(store, contentHash: "old-bytes") == nil)
@@ -151,8 +137,6 @@ struct LibraryEntryReadsTests {
         try store.recordPosition(of: document, wordIndex: 5)
         let oldRow = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
 
-        // Edit: changed bytes resolve through the anchor, then retire the old
-        // version and seed the new one.
         var editedPlan = makeSamplePlan()
         editedPlan.sourceSHA256 = "edited-bytes"
         var edited = Document(url: document.url, originalURL: document.originalURL,
@@ -168,8 +152,6 @@ struct LibraryEntryReadsTests {
         #expect(afterEdit.entryKey == oldRow.entryKey)
         #expect(afterEdit.contentHash == Store.resumeKey(for: edited))
 
-        // Release: the copy goes, the entry and place stay; a re-add under the
-        // same identity still finds the place.
         try store.releaseCopy(entryKey: afterEdit.entryKey)
         let released = try #require(try store.recentPositions().first)
         #expect(released.contentHash == Store.resumeKey(for: edited))
@@ -202,7 +184,6 @@ struct LibraryEntryReadsTests {
         let pasteKey = LibraryIdentity.entryKey(for: paste)
         #expect(rows.contains { $0.entryKey == pasteKey && $0.wordIndex == 6 })
 
-        // Human flags are entry-scoped even when the bytes are identical.
         try store.setSaved(entryKey: pasteKey, saved: true)
         #expect(try store.savedPositions().map(\.entryKey) == [pasteKey])
         let linkKey = try #require(rows.first { $0.entryKey != pasteKey }?.entryKey)
@@ -225,15 +206,12 @@ struct LibraryEntryReadsTests {
         #expect(before.entryKey == key)
         #expect(before.originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
 
-        // A tick that carries no link keeps the entry's provenance.
         var noLink = document
         noLink.originalURL = nil
         try store.recordPosition(of: noLink, wordIndex: 2)
         #expect(try storedVersion(store, contentHash: Store.resumeKey(for: document))?
             .originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
 
-        // A release keeps the entry key, so refetch still prefers the pasted
-        // link and the canonical URL stays available as a fallback.
         try store.releaseCopy(entryKey: key)
         let released = try #require(try store.recentPositions().first)
         #expect(released.entryKey == key)

@@ -1,8 +1,6 @@
 import Testing
 import ReadLaterCore
 
-/// Pages in the shape that broke the first walker: a table frame, a `<font>`
-/// around the whole article, and paragraphs made with `<br><br>`.
 private func page(_ body: String) -> String {
     """
     <html><head><title>Test</title></head><body>\(body)</body></html>
@@ -33,9 +31,6 @@ private func longSentence(_ subject: String) -> String {
 }
 
 @Test func listKeepsOneBlockPerItem() throws {
-    // F19 §1.13 shape: an ol of four items and a ul of five. The old
-    // walker joined each list into one block with spaces; now every
-    // item is its own block so the wash marks one item at a time.
     let html = page(
         """
         <p>\(longSentence("The opening paragraph of the article"))</p>
@@ -71,8 +66,6 @@ private func longSentence(_ subject: String) -> String {
 }
 
 @Test func figureKeepsImageReferenceAndCaption() throws {
-    // F19 §1.14 shape: a figure wrapping an img plus a caption. The block
-    // keeps src/alt; the caption text stays the caption well.
     let html = page(
         """
         <p>\(longSentence("The opening paragraph of the article"))</p>
@@ -104,8 +97,6 @@ private func longSentence(_ subject: String) -> String {
 }
 
 @Test func dataTableKeepsRowsAsUnits() throws {
-    // F19 §1.15: a results table degrades to rows, never to prose. Each
-    // row is a unit, cells joined with a voice-readable separator.
     let html = page(
         """
         <p>\(longSentence("The opening paragraph of the article"))</p>
@@ -143,8 +134,6 @@ private func longSentence(_ subject: String) -> String {
     #expect(!result.blocks.contains { $0.kind == .table })
 }
 
-// MARK: - Fidelity rebuild
-
 @Test func orderedItemsCarryOrdinalsUnorderedDoNot() throws {
     let html = page(
         """
@@ -164,11 +153,9 @@ private func longSentence(_ subject: String) -> String {
     let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
     let ordered = result.blocks.filter { $0.ordinal != nil }
     #expect(ordered.map(\.ordinal) == [1, 2, 3])
-    // The ordinal is voice-only: never baked into the stored text.
     #expect(!ordered.contains { $0.text.hasPrefix("1.") || $0.text.hasPrefix("1 ") })
     let unordered = result.blocks.filter { $0.kind == .list && $0.ordinal == nil }
     #expect(unordered.count == 2)
-    // Spoken sentences stay exact slices; the prefix applies at utterance time.
     let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
     #expect(plan.validationFailures == 0)
     let first = try #require(ordered.first)
@@ -206,8 +193,6 @@ private func longSentence(_ subject: String) -> String {
         "Deep first",
         "Deep second",
     ])
-    // Nested ordered runs number from one inside their own list; the
-    // parent's third item keeps the parent's count across the child list.
     #expect(items.map(\.ordinal) == [1, 2, nil, nil, 3, 1, 2])
 }
 
@@ -225,7 +210,6 @@ private func longSentence(_ subject: String) -> String {
     #expect(linked[0].text.contains("read more"))
     let linkMark = try #require(linked[0].marks?.first { $0.kind == .link })
     #expect(linkMark.href == "https://example.com/some/path?q=1")
-    // Bare URL: full target stored, short domain shown and spoken.
     let bare = linked[1]
     #expect(bare.urls == ["https://example.com/x"])
     #expect(bare.text.contains("example.com"))
@@ -250,13 +234,11 @@ private func longSentence(_ subject: String) -> String {
     }
     let abbr = try #require(marked.marks?.first { $0.kind == .abbr })
     #expect(abbr.title == "False Negative Rate")
-    // Every mark lands inside the text it annotates.
     for mark in marked.marks ?? [] {
         let start = marked.text.index(marked.text.startIndex, offsetBy: mark.offset)
         let end = marked.text.index(start, offsetBy: mark.length)
         #expect(!String(marked.text[start..<end]).isEmpty)
     }
-    // Voice reads plain words: marks change nothing spoken.
     let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
     #expect(plan.validationFailures == 0)
     #expect(plan.blocks.first { $0.id == marked.id }?.spoken.count == 2)
@@ -279,7 +261,6 @@ private func longSentence(_ subject: String) -> String {
     #expect(table.children[0].children.map(\.text) == ["Year", "Sales"])
     let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
     let planned = try #require(plan.blocks.first { $0.id == table.id })
-    // Caption read once; every row and cell silent.
     #expect(planned.spoken.map(\.text) == ["Quarterly sales"])
     #expect(planned.children.allSatisfy { $0.spoken.isEmpty })
     #expect(plan.blocks.flatMap(\.children).flatMap(\.children).allSatisfy { $0.spoken.isEmpty })
@@ -298,7 +279,6 @@ private func longSentence(_ subject: String) -> String {
         """
     )
     let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
-    // Referenced body reads as a footnote; the unreferenced one stays prose.
     let bodies = result.blocks.filter { $0.anchorID == "fn1" || $0.anchorID == "fn2" }
     #expect(bodies.count == 2)
     #expect(bodies.first { $0.anchorID == "fn1" }?.kind == .footnoteBody)
@@ -306,7 +286,6 @@ private func longSentence(_ subject: String) -> String {
     #expect(result.footnoteCounts.orphanMarkers == 0)
     #expect(result.footnoteCounts.orphanBodies == 1)
     #expect(result.footnoteCounts.ambiguous == 0)
-    // Marker sentence context survives in place.
     #expect(result.blocks.contains { $0.text.contains("[1]") })
 }
 
@@ -346,8 +325,6 @@ private func longSentence(_ subject: String) -> String {
 }
 
 @Test func inlineTextIsNotEmittedTwice() throws {
-    // A run of text, an inline link inside it, and a list after it. The old
-    // walker put the text nodes in one block and the link text in a second.
     let html = page(
         """
         <div>
@@ -381,8 +358,6 @@ private func longSentence(_ subject: String) -> String {
     #expect(all.contains("The article's first paragraph"))
     #expect(!all.contains("Three"))
 }
-
-// MARK: - Title repeat
 
 private func titledPage(_ title: String, _ body: String) -> String {
     """
@@ -424,7 +399,6 @@ private func titledPage(_ title: String, _ body: String) -> String {
         #expect(result.titleRepeatDrops == 1, "suffix \(suffix)")
         #expect(result.blocks.first?.text == real, "suffix \(suffix)")
     }
-    // The title carries the punctuation too: both sides drop it.
     let html = titledPage("\(title).", "<p>\(title)</p><p>\(real)</p><p>\(longSentence("Another paragraph"))</p>")
     let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
     #expect(result.titleRepeatDrops == 1)
@@ -444,12 +418,10 @@ private func titledPage(_ title: String, _ body: String) -> String {
         #expect(result.blocks.first?.text == first, "first block \(first)")
     }
 
-    // Case and trailing punctuation are presentation, not a different sentence.
     let html = titledPage(title, "<p>The Bench, the Model.</p><p>\(real)</p><p>\(another)</p>")
     let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
     #expect(result.titleRepeatDrops == 1)
 
-    // A repeat anywhere but first stays: only the opening block is considered.
     let repeatLater = titledPage(title, "<p>\(real)</p><p>\(title)</p><p>\(another)</p>")
     let later = try SwiftSoupExtractor().extract(html: repeatLater, source: "test", httpStatus: 200)
     #expect(later.titleRepeatDrops == 0)
@@ -468,9 +440,6 @@ private func titledPage(_ title: String, _ body: String) -> String {
 @Test func thinPageWhoseOnlyBodyRepeatsTheTitle() throws {
     let title = "The bench, the model"
     let html = titledPage(title, "<p>\(title).</p>")
-    // Below the extractor's article floor: the page has no article body to
-    // speak once the repeat is gone, so extraction refuses it instead of
-    // handing the reader an empty plan.
     #expect(throws: ExtractionError.emptyDocument) {
         _ = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
     }

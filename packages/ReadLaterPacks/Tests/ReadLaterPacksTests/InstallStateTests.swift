@@ -123,7 +123,6 @@ struct CardCopyTests {
     }
 }
 
-/// Sendable box for progress pairs reported from the installer actor.
 final class LockedPairs: @unchecked Sendable {
     private var pairs: [(Int, Int)] = []
     private let lock = NSLock()
@@ -171,7 +170,6 @@ struct PackInstallerTests {
         if case .installed = await installer.state {
             Issue.record("failed hash must not be installed")
         }
-        // Retry returns to offered, never straight back to downloading.
         let state = await installer.state
         #expect(state.canTransition(to: .offered))
         #expect(!state.canTransition(to: .downloading))

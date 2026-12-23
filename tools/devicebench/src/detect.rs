@@ -1,6 +1,3 @@
-//! Level detection on a mono recording. Pure functions, no I/O.
-
-/// RMS level per window. `window_ms` is 1 ms by default, so one value is one millisecond.
 pub struct Envelope {
     pub sample_rate: f64,
     pub hop: usize,
@@ -24,12 +21,10 @@ impl Envelope {
         }
     }
 
-    /// Recording time, in seconds, at the start of window `index`.
     pub fn time(&self, index: usize) -> f64 {
         (index * self.hop) as f64 / self.sample_rate
     }
 
-    /// First window at or after `seconds`.
     pub fn index_at(&self, seconds: f64) -> usize {
         ((seconds * self.sample_rate) / self.hop as f64)
             .ceil()
@@ -37,9 +32,6 @@ impl Envelope {
     }
 }
 
-/// Median RMS over the first `seconds` of the recording. The recording must
-/// start in quiet, so this value is the room and device noise. An empty
-/// recording has no floor, so it reads 0.0 instead of panicking.
 pub fn noise_floor(env: &Envelope, seconds: f64) -> f32 {
     if env.rms.is_empty() {
         return 0.0;
@@ -50,29 +42,18 @@ pub fn noise_floor(env: &Envelope, seconds: f64) -> f32 {
     head[head.len() / 2]
 }
 
-/// A level that counts as sound: `factor` times the noise floor, never below `min`.
 pub fn threshold_factor(floor: f32, factor: f32, min: f32) -> f32 {
     (floor * factor).max(min)
 }
 
-/// A level that counts as sound: eight times the noise floor, never below `min`.
 pub fn threshold(floor: f32, min: f32) -> f32 {
     threshold_factor(floor, 8.0, min)
 }
 
-/// The level that counts as silence: four times the noise floor of the same
-/// recording. There is no fixed minimum, so a quiet room sets a low bar and a
-/// loud room a higher one.
 pub fn silence_level(floor: f32) -> f32 {
     (floor * 4.0).max(f32::MIN_POSITIVE)
 }
 
-/// Merges onsets that fall within `gap` seconds of the first onset of the
-/// current cluster. A click rings for a few milliseconds and crosses the
-/// threshold several times, so one click gives a cluster of onsets. The first
-/// onset of each cluster is the click's start. The cluster start, not the
-/// previous raw onset, sets the window: a dense run of crossings (speech)
-/// would otherwise join into one cluster and swallow the clicks inside it.
 pub fn collapse(onsets: &[f64], gap: f64) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
     for &t in onsets {
@@ -83,8 +64,6 @@ pub fn collapse(onsets: &[f64], gap: f64) -> Vec<f64> {
     out
 }
 
-/// Rising edges above `threshold`. Each edge is the start of a window that is
-/// above the threshold and whose predecessor is not. A 10 ms click gives one edge.
 pub fn onsets(env: &Envelope, threshold: f32) -> Vec<f64> {
     let mut out = Vec::new();
     for i in 0..env.rms.len() {
@@ -97,16 +76,12 @@ pub fn onsets(env: &Envelope, threshold: f32) -> Vec<f64> {
     out
 }
 
-/// First sound onset at or after `seconds`.
 pub fn sound_after(env: &Envelope, seconds: f64, threshold: f32) -> Option<f64> {
     (env.index_at(seconds)..env.rms.len())
         .find(|&i| env.rms[i] >= threshold)
         .map(|i| env.time(i))
 }
 
-/// First window in `[start, start + window]` that is at or above `threshold`
-/// and follows at least `min_quiet` seconds below it. A sentence that starts
-/// from silence gives its onset here. Sound that never stops gives None.
 pub fn onset_after_quiet(
     env: &Envelope,
     start: f64,
@@ -122,9 +97,6 @@ pub fn onset_after_quiet(
         .map(|i| env.time(i))
 }
 
-/// Start of the first quiet run at or after `seconds` that lasts `min_quiet`
-/// seconds. A run that reaches the end of the recording is not counted, because
-/// it is too short to prove the sound stopped.
 pub fn silence_after(env: &Envelope, seconds: f64, threshold: f32, min_quiet: f64) -> Option<f64> {
     let need = (min_quiet * env.sample_rate / env.hop as f64).ceil() as usize;
     let start = env.index_at(seconds);
@@ -138,9 +110,6 @@ pub fn silence_after(env: &Envelope, seconds: f64, threshold: f32, min_quiet: f6
     None
 }
 
-/// The `p`-quantile of the RMS over `window` seconds from `start`. After a
-/// pause, a held pause leaves most of the window quiet, so a low quantile gives
-/// the quiet level of that place in the recording.
 pub fn quantile(env: &Envelope, start: f64, window: f64, p: f64) -> f32 {
     let from = env.index_at(start).min(env.rms.len());
     let to = env.index_at(start + window).min(env.rms.len());
@@ -152,10 +121,6 @@ pub fn quantile(env: &Envelope, start: f64, window: f64, p: f64) -> f32 {
     slice[((slice.len() - 1) as f64 * p).round() as usize]
 }
 
-/// Sound that resumes after a restart. A scrub stops the sentence and starts it
-/// again, so the audio goes quiet within `stop_within` seconds of the commit.
-/// Returns the moment sound comes back above `threshold` after that quiet run,
-/// or None when the audio does not go quiet near the commit.
 pub fn resumed_after(
     env: &Envelope,
     commit: f64,
@@ -176,7 +141,6 @@ mod tests {
 
     const RATE: f64 = 48_000.0;
 
-    /// A 1 kHz burst of `ms` milliseconds starting at `at` seconds, in a silent recording.
     fn burst(total_s: f64, at: f64, ms: f64) -> Vec<f32> {
         let n = (total_s * RATE) as usize;
         let mut out = vec![0.0f32; n];
@@ -213,7 +177,6 @@ mod tests {
 
     #[test]
     fn silence_is_found_after_sound_stops() {
-        // Sound from 0.0 to 0.8 s, then quiet.
         let samples = burst(3.0, 0.0, 800.0);
         let env = Envelope::new(&samples, RATE, 1.0);
         let thr = threshold(0.0, 0.01);
@@ -223,8 +186,6 @@ mod tests {
 
     #[test]
     fn a_short_gap_is_skipped_and_the_real_silence_is_found() {
-        // Sound 0 to 0.3 s, a 100 ms gap, sound 0.4 to 0.7 s, then quiet.
-        // The gap is shorter than min_quiet, so the silence starts at 0.7 s.
         let mut samples = burst(2.0, 0.0, 300.0);
         for (s, b) in samples.iter_mut().zip(burst(2.0, 0.4, 300.0)) {
             *s += b;
@@ -237,7 +198,6 @@ mod tests {
 
     #[test]
     fn a_click_cluster_collapses_to_its_first_onset() {
-        // Four crossings within 25 ms, then a separate click 1 s later.
         let found = [8.262, 8.277, 8.279, 8.286, 9.243];
         assert_eq!(collapse(&found, 0.05), vec![8.262, 9.243]);
         assert_eq!(collapse(&[], 0.05), Vec::<f64>::new());
@@ -245,9 +205,6 @@ mod tests {
 
     #[test]
     fn a_dense_run_does_not_swallow_the_clicks_inside_it() {
-        // Crossings 40 ms apart, as speech gives. Each is within 50 ms of the
-        // one before, but the run must not join into one cluster: a cluster
-        // lasts at most `gap` from its first onset.
         let run = [1.0, 1.04, 1.08, 1.12, 1.16, 1.20, 1.6];
         assert_eq!(collapse(&run, 0.05), vec![1.0, 1.08, 1.16, 1.6]);
     }
@@ -263,7 +220,6 @@ mod tests {
 
     #[test]
     fn quantile_reads_the_quiet_part_of_the_window() {
-        // Sound from 0 to 2 s, then silence to 6 s. Four of six seconds are quiet.
         let samples = burst(6.0, 0.0, 2000.0);
         let env = Envelope::new(&samples, RATE, 1.0);
         assert_eq!(quantile(&env, 0.0, 6.0, 0.10), 0.0);
@@ -313,8 +269,6 @@ mod tests {
 
     #[test]
     fn a_quiet_tail_shorter_than_min_quiet_is_not_silence() {
-        // Sound 0 to 0.9 s, then 0.1 s of quiet at the end. The tail run never
-        // reaches min_quiet inside the recording, so no silence is reported.
         let samples = burst(1.0, 0.0, 900.0);
         let env = Envelope::new(&samples, RATE, 1.0);
         assert_eq!(silence_after(&env, 0.0, threshold(0.0, 0.01), 0.3), None);
@@ -330,7 +284,6 @@ mod tests {
 
     #[test]
     fn quantile_endpoints_read_the_ends_of_the_window() {
-        // Sound from 0 to 2 s, then silence to 6 s.
         let samples = burst(6.0, 0.0, 2000.0);
         let env = Envelope::new(&samples, RATE, 1.0);
         assert_eq!(quantile(&env, 0.0, 6.0, 0.0), 0.0);
@@ -339,14 +292,11 @@ mod tests {
 
     #[test]
     fn collapse_merges_onsets_exactly_gap_apart() {
-        // 0.0625 is exact in binary, so this pins the "at most gap" bound
-        // without floating-point doubt.
         assert_eq!(collapse(&[2.0, 2.0625, 3.0], 0.0625), vec![2.0, 3.0]);
     }
 
     #[test]
     fn collapse_gap_boundary_merges_at_exactly_gap() {
-        // 0.25 is exact in binary, so the boundary comparison is deterministic.
         assert_eq!(collapse(&[1.0, 1.25], 0.25), vec![1.0]);
         assert_eq!(collapse(&[1.0, 1.250001], 0.25), vec![1.0, 1.250001]);
         assert_eq!(collapse(&[1.0], 0.25), vec![1.0]);
@@ -384,8 +334,6 @@ mod tests {
 
     #[test]
     fn a_restart_gap_gives_the_return_of_sound() {
-        // Speech through 1.0 s, a restart gap of 80 ms, speech again from 1.08 s.
-        // The commit is at 0.95 s, so the stop starts 50 ms later, inside the window.
         let mut samples = burst(3.0, 0.0, 1000.0);
         for (s, b) in samples.iter_mut().zip(burst(3.0, 1.08, 400.0)) {
             *s += b;
@@ -397,8 +345,6 @@ mod tests {
 
     #[test]
     fn continuous_sound_after_a_commit_is_not_a_restart() {
-        // Speech through 2.0 s, then a long pause. The stop begins 1.5 s after the commit,
-        // which is outside the window, so there is no restart to time.
         let samples = burst(4.0, 0.0, 2000.0);
         let env = Envelope::new(&samples, RATE, 1.0);
         assert_eq!(
@@ -409,8 +355,6 @@ mod tests {
 
     #[test]
     fn a_restart_at_the_edge_of_the_window_counts() {
-        // Quiet starts exactly stop_within after the commit. The bound is
-        // inclusive: only a later start is rejected.
         let mut samples = burst(3.0, 0.0, 1000.0);
         for (s, b) in samples.iter_mut().zip(burst(3.0, 1.5, 400.0)) {
             *s += b;
@@ -422,8 +366,6 @@ mod tests {
 
     #[test]
     fn a_restart_just_outside_the_window_does_not_count() {
-        // Same audio, but the commit is 10 ms earlier, so the quiet start is
-        // outside the window.
         let mut samples = burst(3.0, 0.0, 1000.0);
         for (s, b) in samples.iter_mut().zip(burst(3.0, 1.5, 400.0)) {
             *s += b;
@@ -437,8 +379,6 @@ mod tests {
 
     #[test]
     fn restart_stop_window_boundary_is_inclusive() {
-        // Speech through 1.0 s, an 80 ms gap, speech again from 1.08 s.
-        // The stop starts exactly 0.5 s after the commit, which still counts.
         let mut samples = burst(3.0, 0.0, 1000.0);
         for (s, b) in samples.iter_mut().zip(burst(3.0, 1.08, 400.0)) {
             *s += b;

@@ -4,33 +4,7 @@ import XCTest
 import AppKit
 #endif
 
-/// Feature: Fidelity — reader presentation.
-///
-/// Extends the reading journeys for the revamped inline blocks: table
-/// captions below the scrollable grid, alt-named figure placeholders, the
-/// fixed-height enlarge dialog, calm sentence-case skip shells, and the
-/// tracking pixel that draws nothing. No earlier E2E suite opened a table,
-/// figure or skip shell, so these cases extend the reading coverage rather
-/// than duplicate it.
-///
-/// The pull-quote voice lives here too: the body position and the
-/// pull-quote position each read once, in document order.
-///
-/// The footnote marker journey and the lookup miss-card journey also live
-/// here, on the shipped sample and paste paths rather than the fixture.
-///
-/// Runs against the Debug and Developer only
-/// `--debug.article=reader-presentation-fixture` article: one figure with
-/// alt text, one wide table with a caption, one code block, one formula and
-/// one tracking pixel. The demo article carries no figure alt and no table
-/// caption, so these assertions cannot run against it.
-///
-/// Simulator proxies only: XCUI verifies frames, labels and control state.
-/// True VoiceOver rotor order needs a physical iPhone; that leg is marked
-/// below and stays open in STATUS.
 final class ReaderPresentationJourneyTests: XCTestCase {
-    // Mirrors `ReaderPresentationFixture` in the app target (the UITest bundle cannot see
-    // app-target types). Change both together.
     private let fixtureTitle = "Reader Presentation Fixture"
     private let fixtureArgument = "--debug.article=reader-presentation-fixture"
     private let figureAlt = "Loss curves over three seeds"
@@ -38,8 +12,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
     private let enlargeLabel = "Enlarge image: Loss curves over three seeds"
     private let codeShellLabel = "Code block · skipped by audio"
     private let formulaShellLabel = "Formula · skipped by audio"
-
-    // MARK: - Caption below the grid, outside the scroll view
 
     func test_tableCaptionSitsBelowGridOutsideScrollView() throws {
         #if os(macOS)
@@ -63,8 +35,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         Artefacts.capture(app, name: "ios-reader-presentation-table", in: self)
     }
 
-    // MARK: - VoiceOver/read-order labels
-
     func test_skipShellsAndPlaceholderExposeSentenceCaseLabels() throws {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
@@ -76,8 +46,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         scrollIntoView(app, element: placeholder)
         XCTAssertTrue(placeholder.exists, "the figure placeholder button did not appear")
         XCTAssertEqual(placeholder.label, enlargeLabel, "placeholder does not name the alt text")
-        // Nudge the page enough to show the whole loaded figure and caption
-        // without throwing the figure off the top of the viewport.
         let wash = app.scrollViews[AccessibilityID.readerWash]
         let dragStart = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
         let dragEnd = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
@@ -113,14 +81,9 @@ final class ReaderPresentationJourneyTests: XCTestCase {
 
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
-        // Back to the top: the fixture opens at the top, but a relaunch
-        // restore could leave the offset elsewhere.
         for _ in 0..<5 { wash.swipeDown() }
         Artefacts.capture(app, name: "ios-reader-presentation-document-order", in: self)
 
-        // First-hittable sweep: paging down must surface the blocks in
-        // fixture document order: table grid, caption, figure, code,
-        // formula. Labels pin the two same-identifier shells apart.
         let grid = app.scrollViews[AccessibilityID.tableScroll]
         let caption = any(app, id: AccessibilityID.tableCaption)
         let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
@@ -140,8 +103,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         XCTAssertFalse(firstSeen.contains(-1), "not every block surfaced: \(firstSeen)")
         XCTAssertEqual(firstSeen, firstSeen.sorted(), "blocks surface out of document order: \(firstSeen)")
     }
-
-    // MARK: - Enlarge dialog: zoom controls and dismiss
 
     func test_enlargeDialogZoomAndClose() throws {
         #if os(macOS)
@@ -198,8 +159,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         Artefacts.capture(app, name: "ios-reader-presentation-enlarge-dismissed", in: self)
     }
 
-    // MARK: - Tracking pixel draws nothing
-
     func test_trackingPixelDrawsNothing() throws {
         #if os(macOS)
         throw XCTSkip("reader presentation revamp journeys run on the iOS simulator; macOS tracked separately")
@@ -207,8 +166,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let app = AppLauncher.launch(extraArguments: [fixtureArgument])
         openFixture(app)
 
-        // The 1x1 beacon is not a block: no placeholder, no caption, no
-        // enlarge label, no tap target. Only the real figure offers zoom.
         XCTAssertEqual(
             app.buttons.matching(identifier: AccessibilityID.figurePlaceholder).count,
             1,
@@ -225,8 +182,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let beacon = app.descendants(matching: .any)["Tracking pixel"]
         XCTAssertFalse(beacon.exists, "the tracking pixel left an accessibility element")
     }
-
-    // MARK: - Pull quote reads twice
 
     func test_pullQuoteSpeaksAtItsOwnPosition() throws {
         let doc = ArticleLibrary.demo
@@ -246,9 +201,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let doc = ArticleLibrary.demo
         let index = effectiveSpokenWordNumbering(plan: doc.plan)
         let pullQuoteID = try XCTUnwrap(doc.plan.blocks.first(where: { $0.kind == .pullQuote })?.id)
-        // The wash visits the pull-quote position: it has slots.
         XCTAssertNotNil(index.byBlock[pullQuoteID], "wash never visits the pull-quote block")
-        // Document order: the pull quote sits after the quote (block 13).
         let order = index.words.map(\.blockID)
         let quotePos = try XCTUnwrap(order.firstIndex(of: 13))
         let pullPos = try XCTUnwrap(order.firstIndex(of: pullQuoteID))
@@ -259,8 +212,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
     func test_pullQuoteKeepsHonestCounts() {
         let doc = ArticleLibrary.demo
         XCTAssertGreaterThan(doc.spokenWordCount, 0)
-        // Skipped: nav, code, table, figure, math, embed, aside — never the
-        // pull quote.
         XCTAssertEqual(doc.skippedRegionCount, 7)
     }
 
@@ -274,19 +225,14 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
 
-        // The pull quote renders the quote visual, not the skip shell.
         let shell = JourneySteps.texts(app, id: "PULL QUOTE · SKIPPED BY AUDIO")
         XCTAssertFalse(shell.exists, "pull quote renders the skip shell; it reads where it stands")
 
-        // The quote sits below the fold, so the capture must scroll to the
-        // quote text itself. A top-of-article frame proves nothing.
         let quote = blockText(containing: "refuse the attention economy", in: app)
         scrollIntoView(app, element: quote)
         XCTAssertTrue(quote.exists && quote.isHittable, "the pull quote never surfaced")
         Artefacts.capture(app, name: "ios-pullquote-read", in: self)
     }
-
-    // MARK: - Lookup card for a linked word
 
     func test_linkedWordLookupShowsOpenLinkChip() throws {
         #if os(macOS)
@@ -295,9 +241,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let app = AppLauncher.launch(extraArguments: [fixtureArgument])
         openFixture(app)
 
-        // The fixture's last block is one linked word per line: susurrus on
-        // line one, zxqv on line two. That makes the tap point deterministic:
-        // line one sits at 25% of the block height, line two at 75%.
         let block = blockText(containing: "zxqv", in: app)
         scrollIntoView(app, element: block)
         XCTAssertTrue(block.exists && block.isHittable, "the link paragraph never surfaced")
@@ -329,17 +272,10 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         Artefacts.capture(app, name: "ios-lookup-link-miss", in: self)
     }
 
-    // MARK: - Physical-device leg (open by design)
-
     func test_trueVoiceOverRotorOrderNeedsPhysicalDevice() throws {
         throw XCTSkip("true VoiceOver rotor order needs a physical iPhone; the simulator run covers frame/label proxies only")
     }
 
-    // MARK: - Footnote marker (#94)
-
-    /// The footnote marker must be a real control that a pointer reaches, and
-    /// the note it opens must close with the keyboard. Both checks run on the
-    /// shipped control paths: no debug hook, no accessibility press.
     func test_markerOpensFootnoteAndEscapeClosesIt() {
         let app = AppLauncher.launch()
         JourneySteps.openSample(app)
@@ -377,34 +313,16 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         XCTAssertFalse(close.exists, "the Close control outlived the footnote")
     }
 
-    // MARK: - Lookup miss card and decline (extended)
-
-    /// Given a pasted article whose every word is unknown ("zxqv" repeated)
-    /// When the reader taps a word in the body
-    /// Then the miss card names that word
-    /// And tapping Not now closes the card and the reader remains
-    ///
-    /// Point method: the document is one long paragraph of one repeated token,
-    /// so any tap in the paragraph body resolves to the same word. The test
-    /// probes up to three horizontal offsets at the paragraph mid-height; the
-    /// first tap that lands inside a token (not a space) opens the card.
     func test_missCardAndDecline() throws {
         let app = AppLauncher.launch()
 
         let open = app.buttons[AccessibilityID.entryOpen]
         XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
 
-        // One field takes a link or a paragraph; no mode switch.
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
         JourneySteps.focus(app, field)
-        // "zxqv" is word-shaped but in neither the system dictionary (which
-        // never answers on iOS) nor the demo pack, so every tap is a miss.
 #if os(macOS)
-        // This host does not deliver synthesized keystrokes to the app, so
-        // drive the same edit through the menu bar, which XCUI reaches with
-        // mouse events. Click the field, select all, then paste a paragraph
-        // tall enough that the mid-surface tap lands inside it.
         let tall = String(repeating: "zxqv ", count: 200)
         field.click()
         let edit = app.menuBars.menuBarItems["Edit"]
@@ -425,7 +343,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             "the paste did not fill the entry field, got: \(JourneySteps.displayedValue(field))"
         )
 #else
-        // Eighty repetitions wrap a paragraph tall enough to cover the tap.
         field.typeText(String(repeating: "zxqv ", count: 80))
 #endif
 
@@ -441,7 +358,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
 
-        // macOS exposes the SwiftUI card as a group, iOS as an other element.
         let miss = app.descendants(matching: .any)[AccessibilityID.missCard]
         var opened = false
         for dx in [0.5, 0.35, 0.65] {
@@ -482,9 +398,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         Artefacts.capture(app, name: "ios-miss-declined", in: self)
     }
 
-    // MARK: - Helpers
-
-    /// The fixture is seeded into the store, so it opens from the library row.
     private func openFixture(_ app: XCUIApplication) {
         let library = app.buttons[AccessibilityID.entryLibrary]
         XCTAssertTrue(library.waitForExistence(timeout: Waits.screen), "the entry screen did not appear")
@@ -497,15 +410,10 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         XCTAssertEqual(JourneySteps.displayed(title), fixtureTitle, "the reader presentation fixture is not the open article")
     }
 
-    /// Type-agnostic lookup: captions are platform text views, not static
-    /// texts, so a typed query would miss them.
     private func any(_ app: XCUIApplication, id: String) -> XCUIElement {
         app.descendants(matching: .any)[id]
     }
 
-    /// One body block whose text contains the needle. The body blocks are
-    /// platform text views, so the query targets that type: the scrolling
-    /// wash is a scroll view and can carry the same words in its own label.
     private func blockText(containing needle: String, in app: XCUIApplication) -> XCUIElement {
         app.textViews
             .matching(NSPredicate(
@@ -515,7 +423,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             .firstMatch
     }
 
-    /// One skip shell by its accessibility label.
     private func shell(_ app: XCUIApplication, label: String) -> XCUIElement {
         app.descendants(matching: .any)
             .matching(identifier: AccessibilityID.skipShell)
@@ -523,8 +430,6 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             .firstMatch
     }
 
-    /// Pages the outer wash until the element is hittable. The grid caption
-    /// and the figure sit below the first fold of the fixture.
     private func scrollIntoView(_ app: XCUIApplication, element: XCUIElement) {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")

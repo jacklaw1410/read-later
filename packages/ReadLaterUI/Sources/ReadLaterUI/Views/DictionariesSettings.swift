@@ -2,8 +2,6 @@ import Foundation
 import ReadLaterCore
 import SwiftUI
 
-/// Settings › Dictionaries. Names the pack, its size, its state, and the one
-/// action that matches that state. No control here is decorative.
 public struct DictionariesSettings: View {
     private let packs: any CapabilityPacks
     @Environment(\.dismiss) private var dismiss

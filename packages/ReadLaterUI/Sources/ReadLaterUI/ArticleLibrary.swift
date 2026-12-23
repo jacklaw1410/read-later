@@ -6,16 +6,6 @@ import Crypto
 import Foundation
 import ReadLaterCore
 
-/// The demo document behind the entry flow. One document, every block kind,
-/// spoken filled by the builder so the invariant holds by construction.
-///
-/// Order: nav first as page chrome, then prose, ordered and unordered list
-/// items, heading, code, table, figure, math, quote, pull quote, embed, the
-/// fifth prose block, an aside, and the footnote body. The fifth prose block
-/// carries the footnote marker that the footnote body answers. Lists sit
-/// early because appended blocks at the document end sit beyond what
-/// wash-follow scrolls to. The rare word susurrus and the accented word café exercise the
-/// miss card and the accent path without editing data.
 public enum ArticleLibrary {
     public static let title = "The Quiet Power of Slow Reading"
     public static let source = "theatlantic.com"
@@ -31,7 +21,6 @@ public enum ArticleLibrary {
         return Document(url: Self.sampleURL, title: Self.title, plan: plan)
     }()
 
-    /// A document from pasted text, via the same loader the entry view uses.
     public static func pasted(from text: String) -> Document? {
         PasteLoader.document(from: text, title: nil)
     }
@@ -52,10 +41,6 @@ public enum ArticleLibrary {
                 reason: "element: p",
                 text: "In a world that rewards speed, choosing to read slowly is a radical act of attention. We skim messages, headlines, and sometimes entire books, then wonder why nothing stays with us. The fault is rarely memory. It is pace. Slow reading returns the reader to the sentence itself, one clause at a time, and asks only that we stay a little longer than feels efficient. Attention is the rarest courtesy we pay, and the page is patient enough to receive it. A slow reader is not a slow thinker. The two are different arts, and the second depends on the first more than school ever admitted. What follows is a case for lingering, and a set of small practices that make lingering possible in an ordinary week."
             ),
-            // Ends with the R9 fixture sentences: one unbroken token longer
-            // than a line, then a whitespace-free CJK run kept as one slot.
-            // In this early block so wash-following can reach them; appended
-            // blocks at the document end sit beyond what reveal scrolls to.
             Block(
                 id: 3,
                 kind: .prose,
@@ -63,8 +48,6 @@ public enum ArticleLibrary {
                 reason: "element: p",
                 text: "A fast reader harvests conclusions. A slow reader keeps the whole field. Give a paragraph unhurried time and secondary meanings surface: the hesitation in a reply, the edge under a polite editorial, the faint susurrus of pages turning in a quiet room. None of this is decoration. Comprehension research keeps finding the same pattern, which is that readers who pause to paraphrase remember more a week later than readers who push on. Speed gets you through the text. Slowness lets the text get through to you, and the difference shows the next time someone asks what the piece actually claimed. Teachers see it every term: the student who read twice, slowly, out-argues the student who skimmed five sources. Depth beats coverage when the test is understanding rather than recall of headlines. One unbroken token, supercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocious, carries the wash across the line break, and the chip has to follow it onto the next row instead of landing between the lines. That is the whole point of this paragraph. 慢讀讓注意力回到句子本身一字一句地停留與咀嚼在每一個段落與每一句話之間速度退場而理解留下來這就是慢讀的練習慢讀讓注意力回到句子本身一字一句地停留與咀嚼在每一個段落與每一句話之間速度退場而理解留下來這就是慢讀的練習。"
             ),
-            // Per-item list blocks, so the snapshot harness shows the
-            // ordinals and the unordered bullet in the reader gutter.
             Block(
                 id: 4,
                 kind: .list,

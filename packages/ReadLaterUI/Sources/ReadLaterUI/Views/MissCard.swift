@@ -1,9 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// The three non-clean states. Card copy is owned by
-/// design/miss-state.md and quoted exactly; `MissKind` labels come from
-/// `LookupOutcome` and are never reworded here.
 public struct MissCardView: View {
     private let telemetry: TelemetryHub
     private let word: String
@@ -15,8 +12,6 @@ public struct MissCardView: View {
     private let wasPlayingBeforeLookup: Bool
     private let wordIndex: Int?
     private let onPronounce: () -> Void
-    /// Same link-run slot as `LookupCard`: a miss inside a link run still
-    /// offers the open. Hidden until the `href` seam lands.
     private let linkURL: URL?
     private let onOpenLink: (() -> Void)?
     private let onInstall: () -> Void
@@ -61,14 +56,10 @@ public struct MissCardView: View {
         self.onSearchWeb = onSearchWeb
     }
 
-    /// The offer renders once: pack absent, network up, never declined, and a
-    /// state where a pack could help.
     private var showsOffer: Bool {
         MissCard.showsOffer(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
     }
 
-    /// The web search is a second, deliberate tap. Never offline, never beside
-    /// the offer: one secondary action per card.
     private var showsSearch: Bool {
         MissCard.showsSearch(kind: kind, packInstalled: packInstalled, isOnline: isOnline, offerDeclined: offerDeclined)
     }
@@ -83,7 +74,6 @@ public struct MissCardView: View {
                 IconButton(systemName: "speaker.wave.2", label: "Pronounce \(word)", action: onPronounce)
                     .equatable()
                     .accessibilityIdentifier(AccessibilityID.missPronounce)
-                    // The 44 pt box would grow the word row. These margins match the prototype's `.pronounce`.
                     .padding(.vertical, -10)
                     .padding(.leading, -2)
                     .padding(.trailing, -12)
@@ -136,13 +126,9 @@ public struct MissCardView: View {
         .padding(Theme.screenGutter)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-        // A container, so the card and the word each answer to their own
-        // identifier. Same rule as the hit card: without it SwiftUI copies
-        // the card identifier onto every child.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.missCard)
         .onAppear {
-            // Same post-commit mark as the hit card (see LookupCard).
             DispatchQueue.main.async {
                 guard !didLogShown else { return }
                 didLogShown = true

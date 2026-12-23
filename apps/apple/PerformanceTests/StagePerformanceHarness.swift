@@ -7,23 +7,9 @@ import ReadLaterStore
 import ReadLaterUI
 import XCTest
 
-/// Release stage gate over the committed corpus.
-///
-/// One aggregate test per gated arm carries the gated rows; the Rust
-/// `benchmark baseline` command classifies them against the main-record
-/// window. The per-article tests and the reference-only arms are exported
-/// for the report but never gated.
-/// Shared setup and measurement for the generated matrix in
-/// `StagePerformanceTests.generated.swift`.
 class StagePerformanceHarness: XCTestCase {
     private static let defaultIterations = 20
-    /// Sub-millisecond and store-backed arms need more samples and one untimed
-    /// pass. At 20 samples a scheduler or cache stall dominates the relative
-    /// standard deviation without changing the operation being measured.
     private static let corpus = ["027-hn", "095-sciencedaily", "004-averages", "005-great-work"]
-    /// Uniform measured iterations for every journey test, after one untimed
-    /// warmup journey. The journey total is measured with a clock metric over
-    /// the whole block; segments stay reference rows (reported, never gated).
     private static let journeyIterations = 50
     private static let journeySegments = [
         "extract", "plan", "invariant", "save", "record", "read", "library",
@@ -53,8 +39,6 @@ class StagePerformanceHarness: XCTestCase {
         let directory: URL
     }
 
-    /// A concurrent read arm needs a small box for the synchronous XCTest
-    /// measurement block.
     private final class Box<Value>: @unchecked Sendable {
         private let lock = NSLock()
         private var stored: Value
@@ -75,8 +59,6 @@ class StagePerformanceHarness: XCTestCase {
             return stored
         }
     }
-
-    // MARK: - Measurement
 
     private static func iterations(for arm: Arm) -> Int {
         switch arm {
@@ -128,11 +110,6 @@ class StagePerformanceHarness: XCTestCase {
         }
     }
 
-    /// One measured journey per fixture: extract, plan, invariant, save,
-    /// record, read and library in sequence on one fixture. Each
-    /// segment emits one matched signpost interval per iteration, measured as
-    /// its own `XCTOSSignpostMetric` under the launch signpost subsystem and
-    /// category, and the whole block is measured with a clock metric.
     func measureJourney(fixture label: String) throws {
         let fixtures = try makeFixtures()
         defer {
@@ -174,15 +151,6 @@ class StagePerformanceHarness: XCTestCase {
         }
     }
 
-    /// Runs the full segment sequence once, each segment inside one matched
-    /// signpost interval. The interval ends before any failed segment is
-    /// reported, so a throwing segment still leaves a matched begin/end pair
-    /// per iteration. A failed extract does not stop the iteration:
-    /// the remaining segments run on the fixture inputs prepared ahead of
-    /// measurement, every segment emits its interval, and the failure is
-    /// reported at the end. The page SHA-256 folds into plan, as production
-    /// ingest computes it for `sourceSHA256`; it is no longer its own noisy
-    /// sub-millisecond segment.
     private static func journey(fixture: Fixture) -> [String] {
         var failures: [String] = []
 
@@ -371,6 +339,4 @@ class StagePerformanceHarness: XCTestCase {
     }
 }
 
-/// Base for the generated journey tests, derived by the benchmark generator
-/// from the class name the same way `StagePerformanceHarness` is.
 class JourneyPerformanceHarness: StagePerformanceHarness {}

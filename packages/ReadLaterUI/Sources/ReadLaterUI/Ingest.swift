@@ -1,20 +1,7 @@
 import Foundation
 import ReadLaterCore
 
-/// The ingest boundary: one fetched page in, one `Document` out.
-///
-/// The whole CPU path runs on a background task, never on the caller's
-/// executor: extraction, the spoken-plan build, the plan invariant, the page
-/// hash and the character count. The caller awaits one finished value, so
-/// Entry keeps painting its Loadline while the page is prepared.
-///
-/// No UI state and no store call lives here. Telemetry is the process hub,
-/// not a view model. Its event order is unchanged: extract start, parsed,
-/// plan ready.
 public enum Ingest {
-    /// Reads one fetched page off the caller's executor. `original` is the
-    /// link as pasted, kept beside the canonical URL for a refetch (§2 of
-    /// research `spec/library-identity.md`); nil when the caller never saw it.
     public static func document(
         from page: FetchedPage,
         original: URL? = nil,
@@ -26,15 +13,10 @@ public enum Ingest {
         }
     }
 
-    /// The one place an ingest body leaves the caller's executor. Shared by
-    /// the page seam and the paste path, so priority and detachment cannot
-    /// drift apart.
     static func offCaller<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await Task.detached(priority: .userInitiated, operation: work).value
     }
 
-    /// One page, read on the current executor. Only `document(from:)` calls
-    /// this, so the public seam stays a single entry point.
     static func read(
         _ page: FetchedPage,
         original: URL?,
@@ -94,13 +76,10 @@ public enum Ingest {
         }
     }
 
-    /// The executor each stage ran on. The seam is off-main by construction;
-    /// the field lets a Release telemetry export prove it per stage.
     static var threadTag: String {
         Thread.isMainThread ? "main" : "background"
     }
 
-    /// The page title, or the host when the page has none.
     static func title(for result: ExtractionResult, page: FetchedPage) -> String {
         if !result.title.isEmpty { return result.title }
         let host = page.url.host ?? ""
