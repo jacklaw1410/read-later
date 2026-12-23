@@ -104,38 +104,54 @@ enum SnapshotCapture {
         let bounds = window.bounds
         let scale = window.screen.scale
         let pixels = pixelSize(for: bounds.size, scale: scale)
-        window.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
         format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
-        var drew = false
-        let image = renderer.image { _ in
-            drew = window.drawHierarchy(in: bounds, afterScreenUpdates: true)
-        }
-        guard drew else {
-            throw SnapshotError.captureFailed(name, "window drawHierarchy failed")
-        }
-        guard let cgImage = image.cgImage else {
-            throw SnapshotError.captureFailed(name, "no raster image")
-        }
-        if cgImage.width != pixels.width || cgImage.height != pixels.height {
-            throw SnapshotError.pixelSizeMismatch(
-                name,
-                "\(cgImage.width)x\(cgImage.height)",
-                "\(pixels.width)x\(pixels.height)"
+
+        // Capture only a frame that is stable across two renders. A sheet or
+        // progress transition can otherwise be caught one frame early.
+        var previous: Data?
+        var lastResult: SnapshotCaptureResult?
+        for _ in 0 ..< 10 {
+            window.layoutIfNeeded()
+            var drew = false
+            let image = renderer.image { _ in
+                drew = window.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            guard drew else {
+                throw SnapshotError.captureFailed(name, "window drawHierarchy failed")
+            }
+            guard let cgImage = image.cgImage else {
+                throw SnapshotError.captureFailed(name, "no raster image")
+            }
+            if cgImage.width != pixels.width || cgImage.height != pixels.height {
+                throw SnapshotError.pixelSizeMismatch(
+                    name,
+                    "\(cgImage.width)x\(cgImage.height)",
+                    "\(pixels.width)x\(pixels.height)"
+                )
+            }
+            guard let data = image.pngData() else {
+                throw SnapshotError.captureFailed(name, "PNG encoding failed")
+            }
+            let result = SnapshotCaptureResult(
+                pngData: data,
+                scale: Double(scale),
+                pixelWidth: cgImage.width,
+                pixelHeight: cgImage.height
             )
+            if data == previous { return result }
+            previous = data
+            lastResult = result
+            await SnapshotHarness.pause(0.05)
         }
-        guard let data = image.pngData() else {
-            throw SnapshotError.captureFailed(name, "PNG encoding failed")
+        if let lastResult {
+            print("[snapshot] \(name) did not settle after 10 renders")
+            return lastResult
         }
-        return SnapshotCaptureResult(
-            pngData: data,
-            scale: Double(scale),
-            pixelWidth: cgImage.width,
-            pixelHeight: cgImage.height
-        )
+        throw SnapshotError.captureFailed(name, "no raster image")
     }
 
     static func terminate() {
