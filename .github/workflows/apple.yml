@@ -206,8 +206,7 @@ jobs:
   # path the build used, so the absolute paths in the .xctestrun still
   # resolve on the same runner layout, then run test-without-building.
   # Cache keys carry the `developer` marker: they never restore a
-  # Production (`release`) or Debug entry, and Production jobs never
-  # restore these.
+  # Production (`release`) entry, and Production jobs never restore these.
   build-developer-macos:
     name: build-developer (macos)
     if: >-
@@ -926,7 +925,7 @@ jobs:
     needs: build-developer-ios
     runs-on: xcode-27
     # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
-    # The nightly now owns iOS Debug coverage, so a cancelled run hides a
+    # The nightly now owns iOS full coverage, so a cancelled run hides a
     # compile break; keep an hour of headroom. iPhone visual baselines run
     # in visual-ios with their own 20-minute timeout, not in this budget.
     timeout-minutes: 60
@@ -1094,7 +1093,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The debug surface is Debug and Developer only. A Production Release binary
+  # The debug surface is compiled in only for Developer builds. A Production Release binary
   # that still holds a developer token ships a back door, so every token in
   # the release-guard job's token list must be absent from both shipped
   # binaries (iOS device and macOS). The guard also proves the check bites
@@ -1107,7 +1106,7 @@ jobs:
   # simulator slice that never does. A generic iOS build produces that arm64
   # slice only, so the simulator's x86_64 slice is never compiled.
   # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
-  # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
+  # dSYM and index-store work. Neither changes the `#if DEVELOPER` condition, so
   # the build still proves the debug surface is compiled out.
   # Native benchmark gate, merged from the former benchmark.yml. The gate
   # jobs are enforced by default (#129): a regression or variance-after-
@@ -2046,7 +2045,7 @@ jobs:
       # ReadLaterCore. SnapshotHarness is a macOS-only harness; checking for
       # it in the iOS binary is harmless.
       # The type names after LaunchOptions are defence in depth: each names
-      # a whole-file `#if DEBUG || DEVELOPER` type in the app target, so a
+      # a whole-file `#if DEVELOPER` type in the app target, so a
       # build that flips one probe branch on its own is still caught.
       # (`FrameCounter` is deliberately not a token: ReadLaterCore has a
       # legitimate Production `FrameCounter` type and the bare name

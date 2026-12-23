@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import ReadLaterCore
 import ReadLaterUI
@@ -53,7 +53,7 @@ enum DebugLaunch {
             return ScriptedSpeechController(millisecondsPerWord: millisecondsPerWord)
         }
         let speech = AVSpeechController(telemetry: telemetry)
-        // Stall evidence is a Debug and Developer tool. The controller owns
+        // Stall evidence is a Developer tool. The controller owns
         // the probe, the probe holds the voice weakly, so there is no cycle
         // and no probe in a Production Release build at all.
         let probe = StallProbe(

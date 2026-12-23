@@ -32,6 +32,12 @@ The generated `.xcodeproj` is not committed. `project.yml` is the source.
 Run `xcodegen generate` before any `xcodebuild` call, and after any change
 to `project.yml` or to the file list.
 
+Every Xcode build uses the `Developer` configuration. Copy
+`apps/apple/Config/Developer.xcconfig.example` to
+`apps/apple/Config/Developer.xcconfig` once before generating. The placeholder
+team id is fine for simulator and macOS builds; set your team id for device
+builds.
+
 ## 3. Build and boot on macOS
 
 Work in `apps/apple`.
@@ -41,21 +47,21 @@ cd apps/apple
 xcodegen generate
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
 ```
 
 Success looks like `** BUILD SUCCEEDED **` and this file:
 
 ```
-apps/apple/build/Build/Products/Debug/ReadLater.app
+apps/apple/build/Build/Products/Developer/ReadLater.app
 ```
 
 Open it with `open` (this registers the launch with LaunchServices, which the
 snapshot harness needs):
 
 ```bash
-open -n ./build/Build/Products/Debug/ReadLater.app
+open -n ./build/Build/Products/Developer/ReadLater.app
 ```
 
 ## 4. Build and boot on the iOS simulator
@@ -67,10 +73,10 @@ Run `xcodegen generate` first if you have not done so yet.
 cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGNING_ALLOWED=NO build
 open -a Simulator
-xcrun simctl install booted ./build/Build/Products/Debug-iphonesimulator/ReadLater.app
+xcrun simctl install booted ./build/Build/Products/Developer-iphonesimulator/ReadLater.app
 xcrun simctl launch booted app.readlater.reader
 ```
 
@@ -206,7 +212,7 @@ A journey can override one field of the preset:
 
 `--debug.snapshot` starts the harness, which pins its snapshot appearance from
 `--debug.appearance=light|dark` (light when unset), the `en` locale and disabled
-animations; the other rows override a preset field for regular Debug launches.
+animations; the other rows override a preset field for regular Developer launches.
 
 The interaction harness (`InteractionPerformanceTests`) also passes
 `--debug.telemetryDir` and `--debug.storeDir`; its warm-up and iteration
@@ -217,8 +223,7 @@ points the resume store and the debug reset at the same directory. Reset deletes
 only `store.sqlite`, `store.sqlite-wal`, and `store.sqlite-shm`, never the
 directory itself.
 
-The surface compiles in `Debug` and in the Release-optimized `Developer`
-configuration. No flag means production behaviour. The Production Release
+The surface compiles in the Release-optimized `Developer` configuration. No flag means production behaviour. The Production Release
 binary must not contain the `--debug.` marker. An unknown key or a bad value is
 ignored with a warning, never a crash.
 
@@ -342,7 +347,7 @@ never records.
 
 Known limitation: in a `--debug.snapshot` launch, `AVSpeechSynthesizer` starts the
 utterance and then delivers no word-boundary callbacks. The harness advances
-the wash itself (`simulateWash`, Debug and Developer builds) at the measured reference
+the wash itself (`simulateWash`, Developer builds) at the measured reference
 pace of 429 ms a word. Screenshots show where the voice would be, not live
 speech tracking.
 
@@ -353,7 +358,7 @@ speech tracking.
 | `xcodebuild: error: The project 'ReadLater.xcodeproj' does not exist` | `xcodegen generate` never ran, or the file list changed | Run `xcodegen generate` in `apps/apple`, then retry |
 | `Ad Hoc code signing is not allowed with SDK 'iOS 27.2'` | Ad-hoc signing (`CODE_SIGN_IDENTITY="-"` with signing on) against the iOS SDK | Use `CODE_SIGNING_ALLOWED=NO` for simulator builds. Seen in the past; on Xcode 27.2 ad-hoc signing also builds clean |
 | Simulator list is empty or the build asks for a runtime | iOS simulator runtime is not installed | Run `xcodebuild -downloadPlatform iOS` (about 7 GB), then retry |
-| No PNGs appear after a snapshot run | Binary was run directly instead of through LaunchServices, or the harness is not in a Debug/Developer build | Launch with `open -n … --args --debug.snapshot=<dir>`, not by path to the binary |
+| No PNGs appear after a snapshot run | Binary was run directly instead of through LaunchServices, or the harness is not in a Developer build | Launch with `open -n … --args --debug.snapshot=<dir>`, not by path to the binary |
 | Wash stays on word zero in a `--debug.snapshot` launch | Word-boundary callbacks do not arrive in that launch | Expected. The harness drives the wash itself. See §7 |
 | `error: Could not find Package.swift` in `packages/ReadLaterTestKit` | TestKit is a source library inside the app project, not a package | Do not run `swift test` there. Test it through the packages that use it |
 | `The app identifier "…" cannot be registered to your development team because it is not available` | the bundle id is already registered to another Apple team; ids are unique across all accounts | Change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` to a unique id, then `xcodegen generate` |

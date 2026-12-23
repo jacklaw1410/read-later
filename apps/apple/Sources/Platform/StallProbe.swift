@@ -1,15 +1,15 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import ReadLaterCore
 #if os(iOS)
 import AVFoundation
 #endif
 
-/// Debug and Developer stall probe: the 1 Hz heartbeat and the marks that name a stall.
+/// Developer stall probe: the 1 Hz heartbeat and the marks that name a stall.
 ///
 /// The voice reports events through `AVSpeechController.onProbe`; this type
 /// decides what to log. It owns its timer, its fields, and its `os` imports,
-/// so the controller carries no probe state and no Debug conditional.
+/// so the controller carries no probe state and no Developer conditional.
 ///
 /// Why a heartbeat: a stall reads `state == .speaking` while the synthesizer
 /// has stopped (`isSpeaking` false, `queued` zero, flat output volume). One

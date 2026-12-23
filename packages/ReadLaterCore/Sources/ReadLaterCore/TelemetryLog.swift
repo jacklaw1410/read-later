@@ -88,8 +88,8 @@ public enum TelemetryName {
     public static let speechDidResume = "speech.did_resume"
     public static let speechEnqueue = "speech.enqueue"
     public static let speechDidFinish = "speech.did_finish"
-    /// Stall probes, Debug builds only (`StallProbe`). The device runs that
-    /// chase a stall use Debug; release builds do not write them.
+    /// Stall probes, Developer builds only (`StallProbe`). The device runs that
+    /// chase a stall use Developer; Production Release builds do not write them.
     public static let speechWord = "speech.word"
     public static let speechHeartbeat = "speech.heartbeat"
     public static let speechDidCancel = "speech.did_cancel"

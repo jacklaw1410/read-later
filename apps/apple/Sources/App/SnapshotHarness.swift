@@ -1,4 +1,4 @@
-#if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+#if (os(macOS) || os(iOS)) && DEVELOPER
 import Foundation
 import ReadLaterCore
 import ReadLaterUI
@@ -509,7 +509,7 @@ enum SnapshotHarness {
     }
 
     /// Creeps the wash to `slot` word by word so the case captures once
-    /// following has revealed its block. Debug launches get no word boundaries,
+    /// following has revealed its block. Developer launches get no word boundaries,
     /// so the harness steps the wash like `advance` and lets the reader's own
     /// reveal carry the viewport to the target.
     private static func creep(to slot: WordSlot, session: ReaderSession) async {
@@ -522,7 +522,7 @@ enum SnapshotHarness {
 
     /// Moves the wash forward by `words`.
     ///
-    /// Debug and Developer builds only, and only the wash: the run-loop and the
+    /// Developer builds only, and only the wash: the run-loop and the
     /// transport stay real. The pause after the loop is what the screenshots
     /// need, so the platform text view can scroll the new word into place.
     private static func advance(_ words: Int, session: ReaderSession) async {

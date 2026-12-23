@@ -8,7 +8,6 @@ options:
     macOS: "14.0"
 
 configs:
-  Debug: debug
   Release: release
   # Release-optimized build for the `--debug.` launch surface. E2E, the
   # interaction measurement harness and signed phone builds use it; stage
@@ -73,11 +72,6 @@ targets:
       # app target only. The app owns the launch parser; package targets do not
       # need the condition. See README "Debug launch surface".
       configs:
-        Debug:
-          CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
-          CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
-          CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
-          CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
         Developer:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
           CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
@@ -253,9 +247,9 @@ schemes:
       targets:
         ReadLater: all
     run:
-      config: Debug
+      config: Developer
     test:
-      config: Debug
+      config: Developer
       gatherCoverageData: false
       targets:
         - ReadLaterE2ETests

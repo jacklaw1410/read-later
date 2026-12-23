@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import QuartzCore
 import ReadLaterCore
@@ -6,7 +6,7 @@ import ReadLaterCore
 import AppKit
 #endif
 
-/// Debug- and Developer-only display-frame recorder for M1 (tap pixel side), M5 (scrub), the
+/// Developer-only display-frame recorder for M1 (tap pixel side), M5 (scrub), the
 /// scripted speed change, and sustained playback.
 ///
 /// The whole file compiles out of Production Release, so shipping behavior cannot

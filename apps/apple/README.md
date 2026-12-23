@@ -32,7 +32,12 @@ xcodegen generate
 ```
 
 Run this before any `xcodebuild` call, and after any change to
-`project.yml` or to the file list. Note the resource rule: `resources:`
+`project.yml` or to the file list.
+
+Every Xcode build uses the `Developer` configuration. Copy
+`Config/Developer.xcconfig.example` to `Config/Developer.xcconfig` once before
+generating. The placeholder team id is fine for simulator and macOS builds;
+set your team id for device builds. Note the resource rule: `resources:`
 is not a target key in XcodeGen, so `Resources` is a source entry with
 `buildPhase: resources`.
 
@@ -46,15 +51,15 @@ cd apps/apple
 xcodegen generate
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
-open -n ./build/Build/Products/Debug/ReadLater.app
+open -n ./build/Build/Products/Developer/ReadLater.app
 ```
 
 Success looks like `** BUILD SUCCEEDED **` and this file:
 
 ```
-apps/apple/build/Build/Products/Debug/ReadLater.app
+apps/apple/build/Build/Products/Developer/ReadLater.app
 ```
 
 ## iOS simulator
@@ -63,10 +68,10 @@ apps/apple/build/Build/Products/Debug/ReadLater.app
 cd apps/apple
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGNING_ALLOWED=NO build
 open -a Simulator
-xcrun simctl install booted ./build/Build/Products/Debug-iphonesimulator/ReadLater.app
+xcrun simctl install booted ./build/Build/Products/Developer-iphonesimulator/ReadLater.app
 xcrun simctl launch booted app.readlater.reader
 ```
 
@@ -227,8 +232,8 @@ job runs the `iphone17-light` and `iphone17-dark` visual modes on the nightly
 run. Both visual jobs report the runner image version, runner OS and Xcode build
 in the job summary. Known limitation:
 word-boundary callbacks do not arrive in a `--debug.snapshot`
-launch, so the harness advances the wash itself at 429 ms a word (Debug and
-Developer only). See the root README §7.
+launch, so the harness advances the wash itself at 429 ms a word (Developer
+only). See the root README §7.
 
 ## Diagnostics export
 

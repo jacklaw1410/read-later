@@ -10,7 +10,7 @@ enum StoreBootstrap {
     /// Shared with the debug reset, so a test launch deletes the store files
     /// in the same directory this opens.
     nonisolated static var storeDirectory: URL? {
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         if let directory = DebugLaunch.options.storeDirectory {
             return URL(fileURLWithPath: directory, isDirectory: true)
         }
@@ -32,14 +32,14 @@ enum StoreBootstrap {
         )
     }
 
-    /// Debug and Developer seeding for device latency runs (M2/M4 treatment). The
+    /// Developer seeding for device latency runs (M2/M4 treatment). The
     /// article arrives as base64 in `--debug.seedTextB64` and lands in the
     /// store with its place at word zero, so the test opens the newest
     /// library row instead of typing the raw text. Runs before the library
-    /// refresh, so the row is there on launch. Debug and Developer builds only.
+    /// refresh, so the row is there on launch. Developer builds only.
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         guard let store else { return }
         if let fixture = DebugLaunch.options.articleFixture {
             let document: ReadLaterCore.Document?

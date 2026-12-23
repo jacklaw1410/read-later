@@ -2,8 +2,8 @@
 import AppKit
 import XCTest
 
-/// Proves the Debug binary accepts the shared `--debug.snapshot` flag and
-/// writes the documented PNG set. The e2e-core job builds and launches Debug,
+/// Proves the Developer binary accepts the shared `--debug.snapshot` flag and
+/// writes the documented PNG set. The e2e-core job builds and launches Developer,
 /// so this executes acceptance criterion 5 instead of inferring it.
 final class SnapshotCaptureTests: XCTestCase {
     private let expectedCaptures = [

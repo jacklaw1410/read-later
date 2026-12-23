@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import ReadLaterUI
 
@@ -6,7 +6,7 @@ import ReadLaterUI
 ///
 /// This parser lives in the app target because a custom Xcode configuration's
 /// compilation condition does not reach SwiftPM package targets. Parser
-/// coverage is integration-only; Debug and Developer launches exercise it.
+/// coverage is integration-only; Developer launches exercise it.
 ///
 /// The default is production behaviour: no `--debug.` flag changes nothing.
 /// A preset fills a group of fields, and an explicit flag overrides one field
@@ -85,14 +85,14 @@ struct LaunchOptions: Equatable, Sendable {
     // counts ride in the runner environment and warm-ups run before
     // `manualStart`. There is no `--debug.interactions` anymore.
     /// Telemetry output directory for debug and test runs. Nil = the stock
-    /// Application Support directory. Debug and Developer only.
+    /// Application Support directory. Developer only.
     private(set) var telemetryDirectory: String?
 
     /// Output directory for the snapshot harness. Nil runs no harness.
     private(set) var snapshotDirectory: String?
 
     /// Store directory for isolated debug and test runs. Nil = the stock
-    /// Application Support directory. Debug and Developer only.
+    /// Application Support directory. Developer only.
     private(set) var storeDirectory: String?
     /// True when at least one `--debug.` flag was present.
     private(set) var isActive = false

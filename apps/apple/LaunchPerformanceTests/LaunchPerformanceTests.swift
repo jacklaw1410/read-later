@@ -3,7 +3,7 @@ import XCTest
 
 /// Release launch gate. The app emits one `launch` signpost interval from
 /// process start to first frame; this UI test measures that existing interval
-/// and nothing else. No Debug launch hook is involved.
+/// and nothing else. No debug-only launch hook is involved.
 final class LaunchPerformanceTests: XCTestCase {
     private static let iterations = 10
 

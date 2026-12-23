@@ -19,7 +19,7 @@ import AppKit
 /// The footnote marker journey and the lookup miss-card journey also live
 /// here, on the shipped sample and paste paths rather than the fixture.
 ///
-/// Runs against the Debug and Developer only
+/// Runs against the Developer configuration only, with the
 /// `--debug.article=reader-presentation-fixture` article: one figure with
 /// alt text, one wide table with a caption, one code block, one formula and
 /// one tracking pixel. The demo article carries no figure alt and no table

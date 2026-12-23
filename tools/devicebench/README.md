@@ -42,7 +42,7 @@ session,event,phone_t,rec_t,response_ms,silence_level
 
 ## Clock alignment
 
-The app logs `marker.request` for each click (debug build, `--debug.marker=N`).
+The app logs `marker.request` for each click (Developer build, `--debug.marker=N`).
 Each event carries `t`, the telemetry time. The click reaches the Mac at recording
 time `O_i`, and `outputLatency` is the session output latency, so:
 
@@ -60,7 +60,7 @@ delay is real and appears in every run. Report the error with every batch.
 
 1. Start the recording (`record`) before the app launch. Keep the room quiet
    for the first 0.5 s, because that window sets the noise floor.
-2. Launch the Debug app with `--debug.marker=3`. The marker plays three clicks,
+2. Launch the Developer app with `--debug.marker=3`. The marker plays three clicks,
    starting 2 s after launch.
 3. Run the test (taps, scrubs). Stop the recording after the run.
 4. Copy the telemetry log from the phone (`devicectl device copy from`, section 6 of the plan).

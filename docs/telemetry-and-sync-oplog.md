@@ -154,7 +154,7 @@ no `syncoplog` row (the entry tombstone stays local until sync owns entries).
 
 Every name below is written by `TelemetryHub.record` into the JSONL log
 (`TelemetryHub.swift:242`). Names marked **signpost** also emit an
-`os_signpost` event (`TelemetryHub.swift:137-157`). Events marked **DEBUG**
+`os_signpost` event (`TelemetryHub.swift:137-157`). Events marked **Developer**
 compile out of Release and require launch arguments
 (`apps/apple/Sources/App/DebugProbes.swift:1-29`,
 `apps/apple/Sources/App/DebugFrameMonitor.swift:1-23`).
@@ -166,7 +166,7 @@ compile out of Release and require launch arguments
 | `launch.process_start` | `TelemetryLog.swift:28` | `apps/apple/Sources/App/ReadLaterApp.swift:32` | App `init`, after `configure()` | none |
 | `launch.entry_ready` (signpost) | `TelemetryLog.swift:29` | `TelemetryHub.swift:256`; called `packages/ReadLaterUI/Sources/ReadLaterUI/Views/EntryView.swift:274` | Entry view `.onAppear` | none |
 | `launch.first_frame` (signpost) | `TelemetryLog.swift:30` | `TelemetryHub.swift:258` | One main-loop turn after `entryReady` | none |
-| `entry.tap` (signpost) | `TelemetryLog.swift:31` | `Views/EntryView.swift:514`, `apps/apple/Sources/App/RootView.swift:714` | Entry submit; DEBUG autoplay path | none |
+| `entry.tap` (signpost) | `TelemetryLog.swift:31` | `Views/EntryView.swift:514`, `apps/apple/Sources/App/RootView.swift:714` | Entry submit; Developer autoplay path | none |
 | `fetch.start` (signpost) | `TelemetryLog.swift:32` | `packages/ReadLaterUI/Sources/ReadLaterUI/PageFetching.swift:67` | Just before the page request | `host` |
 | `fetch.headers` (signpost) | `TelemetryLog.swift:33` | `PageFetching.swift:167-170` | URLSession delegate receives response headers | `status`, `host` |
 | `fetch.body_done` (signpost) | `TelemetryLog.swift:34` | `PageFetching.swift:76-79` | Body accumulated; before size/type checks | `status`, `bytes` |
@@ -212,8 +212,8 @@ compile out of Release and require launch arguments
 | `speech.did_pause` | `TelemetryLog.swift:80` | `AVSpeechController.swift:502-505` | Pause delegate callback, including late ones | `tracked`, `state` |
 | `speech.did_resume` | `TelemetryLog.swift:81` | `AVSpeechController.swift:512-515` | Resume delegate callback | `tracked`, `state` |
 | `speech.did_cancel` | `TelemetryLog.swift:88` | `StallProbe.swift:52-55` | Utterance cancel delegate callback, including the hold's own stop | `tracked`, `state` |
-| `speech.word` | `TelemetryLog.swift:86` | `StallProbe.swift:47-50` | Every word boundary; Debug and Developer builds only, so a stall shows its last word | `word`, `utterance` |
-| `speech.heartbeat` | `TelemetryLog.swift:87` | `StallProbe.swift:102` | 1 Hz while the voice runs; Debug and Developer builds only, for stall evidence. The probe stops if the sampled state leaves `.speaking` | `state`, `isSpeaking`, `isPaused`, `inFlight`, `word`, `uptime`, `outputVolume` (iOS) |
+| `speech.word` | `TelemetryLog.swift:86` | `StallProbe.swift:47-50` | Every word boundary; Developer builds only, so a stall shows its last word | `word`, `utterance` |
+| `speech.heartbeat` | `TelemetryLog.swift:87` | `StallProbe.swift:102` | 1 Hz while the voice runs; Developer builds only, for stall evidence. The probe stops if the sampled state leaves `.speaking` | `state`, `isSpeaking`, `isPaused`, `inFlight`, `word`, `uptime`, `outputVolume` (iOS) |
 
 ### Lookup and card
 
@@ -239,7 +239,7 @@ The `write` values seen on `store.write` are asserted in
 `occurrence.record`, `oplog.append`, `position.dismiss`, `position.forget`,
 `document.delete`.
 
-### DEBUG device probes
+### Developer device probes
 
 | Event | Defined | Emitted at | When | Fields |
 |---|---|---|---|---|
@@ -357,7 +357,7 @@ payload: {"phrase_id":"…","document_id":"…","block_id":"0","char_offset":"12
 
 ## Reading the logs
 
-The Diagnostics screen is Debug and Developer only
+The Diagnostics screen is Developer only
 (`apps/apple/Sources/App/DiagnosticsExport.swift:14-24`). It reads the log
 through `DiagnosticsAdapter`: source path, file count, pending count, and the
 last five event names (`apps/apple/Sources/App/DiagnosticsAdapter.swift:19-29`).

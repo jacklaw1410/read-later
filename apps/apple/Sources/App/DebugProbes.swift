@@ -1,10 +1,10 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import AVFoundation
 import Foundation
 import QuartzCore
 import ReadLaterCore
 
-/// Debug- and Developer-only probes for the device latency runs
+/// Developer-only probes for the device latency runs
 /// (`read-later-research/spec/device-verification-latency.md`, section 3 and 5).
 /// Compiled out of Production Release. Launch arguments turn them on:
 ///

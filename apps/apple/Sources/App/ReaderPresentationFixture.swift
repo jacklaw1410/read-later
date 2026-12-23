@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -6,7 +6,7 @@ import ReadLaterCore
 import ReadLaterUI
 import UniformTypeIdentifiers
 
-/// Debug- and Developer-only seeded article for the reader presentation revamp journey tests.
+/// Developer-only seeded article for the reader presentation revamp journey tests.
 ///
 /// The demo article carries no figure alt text and no table caption, so the
 /// presentation assertions (alt-named placeholder, caption below the grid)

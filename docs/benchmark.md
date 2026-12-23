@@ -57,7 +57,7 @@ delta, threshold and status.
 
 The UI benchmark launches a fresh Release app for each iteration, waits for the
 app to reach the foreground and present a window, then terminates it. It does
-not use the Debug launch exit hook. The baseline record states
+not use a debug-only launch exit hook. The baseline record states
 `"configuration": "release"`.
 
 ### Interaction

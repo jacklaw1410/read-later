@@ -177,7 +177,7 @@ final class ReaderSession {
         // The word is the wash at tap time, for M9.
         telemetry.record(speech.state == .speaking ? TelemetryName.tapPause : TelemetryName.tapPlay,
                                    fields: ["word": String(washState.wordIndex ?? -1)])
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteTap()
         #endif
         if speech.state == .speaking {
@@ -238,7 +238,7 @@ final class ReaderSession {
 
     func setSpeed(_ value: Float) {
         telemetry.beginInteraction("speed")
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteSpeedChange()
         #endif
         let from = playbackState.speed
@@ -248,7 +248,7 @@ final class ReaderSession {
         // The synthesizer cannot change tempo mid-utterance, so the controller
         // restarts the current utterance and keeps the word.
         speech.rate = value
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteSpeedApplied()
         #endif
         // The new rate is in effect; the interval covered the handler only.
@@ -312,7 +312,7 @@ final class ReaderSession {
     func beginScrubbing() {
         guard !playbackState.isScrubbing else { return }
         playbackState.isScrubbing = true
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteScrubBegan()
         #endif
         resumeAfterScrub = speech.state == .speaking
@@ -324,7 +324,7 @@ final class ReaderSession {
 
     func finishScrubbing() {
         playbackState.isScrubbing = false
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteScrubEnded()
         #endif
         resumeAfterScrub = false
@@ -494,7 +494,7 @@ final class ReaderSession {
         telemetry.record(TelemetryName.holdEnd, fields: ["outcome": outcome.rawValue])
     }
 
-    #if DEBUG || DEVELOPER
+    #if DEVELOPER
     /// Moves the wash and the progress without the audio engine.
     ///
     /// The snapshot harness runs in a launch where `AVSpeechSynthesizer`
@@ -532,7 +532,7 @@ final class ReaderSession {
     private func speechStateChanged(_ state: SpeechState) {
         // Every delegate change is logged, including late callbacks (F20.4).
         telemetry.record("speech.\(state)")
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteStateChange()
         #endif
         switch state {

@@ -4,8 +4,8 @@ import Foundation
 //
 // The voice reports what happened; a probe decides what to log. Stall
 // evidence is research-only, so the controller carries no timer and no
-// Debug conditional: it exposes one optional callback and one read-only
-// sample. A platform target supplies the probe and turns it on for a Debug
+// Developer conditional: it exposes one optional callback and one read-only
+// sample. A platform target supplies the probe and turns it on for a Developer
 // run. See `docs/telemetry-and-sync-oplog.md`.
 
 /// Engine truth at one instant, for a probe that samples the voice.
