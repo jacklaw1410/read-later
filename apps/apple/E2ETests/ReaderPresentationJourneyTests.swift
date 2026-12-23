@@ -73,7 +73,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         openFixture(app)
 
         let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
-        scrollIntoView(app, element: placeholder)
+        scrollIntoViewSettled(app, element: placeholder)
         XCTAssertTrue(placeholder.exists, "the figure placeholder button did not appear")
         XCTAssertEqual(placeholder.label, enlargeLabel, "placeholder does not name the alt text")
         // Nudge the page enough to show the whole loaded figure and caption
@@ -105,7 +105,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                 "shell is not sentence case: \(label)"
             )
         }
-        scrollIntoView(app, element: shell(app, label: formulaShellLabel))
+        scrollIntoViewSettled(app, element: shell(app, label: formulaShellLabel))
         Artefacts.capture(app, name: "ios-reader-presentation-shells", in: self)
     }
 
@@ -286,7 +286,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         // The quote sits below the fold, so the capture must scroll to the
         // quote text itself. A top-of-article frame proves nothing.
         let quote = blockText(containing: "refuse the attention economy", in: app)
-        scrollIntoView(app, element: quote)
+        scrollIntoViewSettled(app, element: quote)
         XCTAssertTrue(quote.exists && quote.isHittable, "the pull quote never surfaced")
         Artefacts.capture(app, name: "ios-pullquote-read", in: self)
     }
@@ -537,6 +537,29 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             if element.exists, element.isHittable { return }
             wash.swipeUp()
         }
+    }
+
+    private func scrollIntoViewSettled(_ app: XCUIApplication, element: XCUIElement) {
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+        let viewport = wash.frame
+        for _ in 0..<15 {
+            if element.exists, element.isHittable {
+                let frame = element.frame
+                if frame.minY >= viewport.minY + 80, frame.maxY <= viewport.maxY - 80 {
+                    return
+                }
+            }
+            let start = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+            let end = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.58))
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: end,
+                withVelocity: .slow,
+                thenHoldForDuration: 0.4
+            )
+        }
+        XCTFail("could not settle \(element) in the reader viewport")
     }
 
     private func waitForEnabled(_ element: XCUIElement, enabled: Bool, timeout: TimeInterval) -> Bool {
