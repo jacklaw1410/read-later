@@ -36,7 +36,6 @@ struct FrameCounterTests {
         for i in 0 ..< 12 {
             counter.record(at: 2_000 + Double(i) * step)
         }
-        // Skip one vsync, then continue.
         for i in 13 ..< 24 {
             counter.record(at: 2_000 + Double(i) * step)
         }
@@ -46,7 +45,6 @@ struct FrameCounterTests {
         #expect(summary.gaps.count == 22)
         let lateGaps = summary.gaps.filter { $0 > 1.5 * step }
         #expect(lateGaps.count == 1)
-        // Mean rate barely moves: 22 intervals over ~23 frames at 120 Hz.
         #expect(abs(summary.fps - 120 * 22 / 23) < 0.01)
     }
 

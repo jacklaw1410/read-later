@@ -9,9 +9,6 @@ use crate::model::{Destination, Manifest, Record, Threshold};
 /// listed in `Info.plist`. One destination is enough for the pinned CI runner.
 const DESTINATION_UUID: &str = "A4B5B2D1-1A2E-4A62-9F7A-3C6D5E8B9F01";
 
-/// A baseline is usable only when every gated row in the manifest has a
-/// measured row. A partial record would leave the missing tests unbaselined
-/// and let XCTest pass them without a comparison.
 pub fn ensure_gated_rows(record: &Record, manifest: &Manifest) -> Result<(), String> {
     if manifest.suite != record.suite {
         return Err(format!(

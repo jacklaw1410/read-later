@@ -1,11 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Speed stack: minus, read-out, plus. Speed only changes on tap, so the
-/// stack rarely changes while the rail re-evaluates. Data-only `Equatable`:
-/// the tap closures read speed at tap time and speed changes only through
-/// these controls, so a skipped value never goes stale. Call sites apply
-/// `.equatable()`.
 struct SpeedStepper: View, Equatable {
     let speed: Float
     let ladderOpen: Binding<Bool>
@@ -50,27 +45,15 @@ struct SpeedStepper: View, Equatable {
     }
 }
 
-/// Vertical right rail: speed stack and vertical scrub. The play and sentence
-/// chevrons sit in the bottom bar, see `BottomTransport`.
-///
-/// Spec: spec/c1-revised-refined.md in read-later-research.
-/// IDs are the canonical rail IDs; legacy `reader.*` constants alias to
-/// them, so one identifier per view still satisfies old queries.
 public struct RailView: View {
     private let progress: PlayerProgress
     private let onSpeed: (Float) -> Void
     private let onScrub: (Double) -> Void
     private let onPreviewScrub: (Double) -> Void
     private let onScrubbingChanged: (Bool) -> Void
-    /// Arrow-key handler for the scrub track. Passed straight into
-    /// `.onKeyPress` with no wrapping closure, so it never captures the
-    /// tick-live `progress` (M7: a fresh capture per tick rewrites the
-    /// KeyPress environment and re-evaluates the rail buttons).
     private let arrowHandler: (KeyPress) -> KeyPress.Result
 
-    /// Right margin. Keeps the play button off the window border.
     public static let trailingGutter: CGFloat = Theme.stackGap
-    /// Smallest scrub height. The track never collapses to nothing.
     private static let scrubMinHeight: CGFloat = 80
 
     @State private var scrubFraction: Double?
@@ -102,9 +85,6 @@ public struct RailView: View {
         .padding(.vertical, Theme.controlGap)
         .padding(.trailing, Self.trailingGutter)
         .tint(Theme.brand)
-        // A container identifier propagates to every descendant and hides
-        // their own IDs. `children: .contain` keeps the rail as one group
-        // while each control keeps the identifier the tests query.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.readerRail)
         .overlay(alignment: .topLeading) {
@@ -113,8 +93,6 @@ public struct RailView: View {
             }
         }
     }
-
-    // MARK: - Speed
 
     private var speedStack: some View {
         SpeedStepper(
@@ -148,13 +126,9 @@ public struct RailView: View {
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line, lineWidth: 1))
-        // Sit left of the rail, level with the speed stack. The top inset
-        // cancels the rail's vertical padding.
         .offset(x: -64, y: 8)
         .accessibilityIdentifier(AccessibilityID.railSpeedLadder)
     }
-
-    // MARK: - Scrub
 
     private var scrubTrack: some View {
         GeometryReader { geo in
@@ -197,11 +171,8 @@ public struct RailView: View {
         .accessibilityIdentifier(AccessibilityID.railScrub)
     }
 
-    // MARK: - Helpers
-
     private var shownFraction: Double { scrubFraction ?? progress.fraction }
 
-    /// Tooltip while scrubbing: word index plus time left.
     private var previewLabel: String {
         let fraction = shownFraction
         let total = max(progress.totalWords, 1)
@@ -217,7 +188,6 @@ public struct RailView: View {
         onSpeed(Pace.steps[next])
     }
 
-    /// Keyboard and VoiceOver step, in words. Seeks without scrub state.
     private func seekStep(_ delta: Int) {
         guard progress.totalWords > 0 else { return }
         let target = min(progress.totalWords, max(0, progress.wordIndex + delta))

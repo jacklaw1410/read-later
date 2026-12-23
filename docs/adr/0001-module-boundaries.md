@@ -1,6 +1,6 @@
 # ADR-0001 — Module boundaries and the contracts seam
 
-Status: accepted · Date: 2026-11-12 · Amended: 2026-11-27
+Status: superseded by ADR-0006 · Date: 2026-11-12 · Amended: 2026-11-27
 
 ## Decision
 

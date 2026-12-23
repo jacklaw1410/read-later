@@ -3,48 +3,19 @@ import ReadLaterCore
 import ReadLaterUI
 import XCTest
 
-/// The single interaction measurement harness.
-///
-/// XCUITest drives every interaction through the real reader controls;
-/// XCTest signpost metrics measure the intervals the app emits around
-/// product work (`play`, `pause`, `scrub`, `speed`, `lookup.hit`,
-/// `lookup.miss`, `lookup.present`, `lookup.resume`, `card.close` on
-/// `app.readlater` / `interaction`). The test is a driver and collector,
-/// not a judge: each act waits for its observed state change before
-/// returning, and the signpost interval — not the wait — is the sample.
-///
-/// XCTest records one metric set per test method, so each kind is its
-/// own test method — but the app launch is shared: `setUp` launches
-/// once for the whole class and every method reuses that process
-/// (relaunching only if a latency leg terminated it). One
-/// `measure(metrics:)` block per kind, manual start/stop, and warm-ups
-/// plus precondition resets before `startMeasuring()` — setup intervals
-/// never enter the measured kind's sample set. The guarded destination
-/// is macOS; the same class runs on a device destination as a separate,
-/// manual run (see the latency extension in
-/// `LatencyDeviceTests.swift`).
 final class InteractionPerformanceTests: XCTestCase {
     private static let subsystem = "app.readlater"
     private static let category = "interaction"
     private let pace = 2000
 
-    /// The presentation fixture's linked block: one word per line, so the
-    /// tap point for a hit (`susurrus`, line one) and a miss (`zxqv`,
-    /// line two) is deterministic. SetUp calibration proves which
-    /// candidate point lands each word (ground truth: `lookup.start`
-    /// telemetry), and the measured iterations reuse that one point.
     private let hitWord = "susurrus"
     private let missWord = "zxqv"
     private let hitPointY: CGFloat = 0.25
     private let missPointY: CGFloat = 0.75
     private let candidateXs: [CGFloat] = [0.1, 0.05, 0.02, 0.08]
-    /// One interval per adjacent pair in the scrub rail sweep.
     private static let scrubSweep: [CGFloat] = [0.08, 0.24, 0.40, 0.56, 0.72]
     private static let scrubDragsPerIteration = scrubSweep.count - 1
 
-    /// The harness methods that need the setUp launch. The latency
-    /// extension methods launch their own app (or skip before touching
-    /// it), so setUp stays out of their way.
     private static let harnessMethods: Set<String> = [
         "testPlayPerformance", "testPausePerformance", "testScrubPerformance",
         "testSpeedPerformance", "testLookupHitPerformance",
@@ -66,12 +37,8 @@ final class InteractionPerformanceTests: XCTestCase {
     private var missPoint = CGVector(dx: 0.1, dy: 0.75)
     private var speedUpNext = true
     private var scrubForwardNext = true
-    /// Which scrub iteration is running, for failure messages only.
     private var scrubIteration = 0
 
-    /// The one shared launch for the whole class. The latency legs
-    /// terminate the app by bundle id in their own runs, so reuse is
-    /// state-checked on every setUp and relaunched when dead.
     private static var sharedApp: XCUIApplication?
     private static var sharedDirectory: URL?
     private static var sharedStore: URL?
@@ -90,13 +57,6 @@ final class InteractionPerformanceTests: XCTestCase {
             store = Self.sharedStore
             hitPoint = Self.sharedHitPoint
             missPoint = Self.sharedMissPoint
-            // A previous method may have left a card open or playback
-            // running (it asserts its own end state, but a failure can
-            // strand either), and the shared voice has been advancing
-            // through the article the whole suite. Reset to the paused,
-            // card-closed, article-start state every method assumes:
-            // scrubbing to the top while paused latches word zero
-            // without playing.
             closeCardIfOpen(app)
             ensurePaused(app)
             resetPositionToStart(app)
@@ -108,9 +68,6 @@ final class InteractionPerformanceTests: XCTestCase {
             store = directory.appendingPathComponent("store", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-            // A run left over from an earlier suite makes launch() fail
-            // with "Failed to terminate"; clear it first, as the device
-            // latency legs do.
             XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
             app = AppLauncher.launch(extraArguments: [
                 "--debug.article=reader-presentation-fixture",
@@ -125,8 +82,6 @@ final class InteractionPerformanceTests: XCTestCase {
             openFixture(app)
         }
 
-        // Calibration runs before any manualStart: excluded from every
-        // sample set by construction. Once per shared launch.
         if Self.lookupMethods.contains(where: { name.contains($0) }), !Self.calibrated {
             calibrateLookupPoints(app)
             Self.sharedHitPoint = hitPoint
@@ -136,16 +91,9 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        // Frame counters (#174) publish cumulative snapshots after every
-        // harness method, before class tearDown deletes the shared
-        // telemetry directory. Order-independent: the workflow recovers
-        // the latest `frame-counters_` / `interaction-telemetry_`
-        // attachments by manifest timestamp. Diagnostic only, warn-only.
         if Self.harnessMethods.contains(where: { name.contains($0) }), directory != nil {
             publishFrameCounters()
         }
-        // The shared launch outlives instance tearDown by design; class
-        // tearDown terminates it once for the suite.
         app = nil
         directory = nil
         store = nil
@@ -162,8 +110,6 @@ final class InteractionPerformanceTests: XCTestCase {
         Self.calibrated = false
         super.tearDown()
     }
-
-    // MARK: - Measured kinds
 
     func testPlayPerformance() {
         for _ in 0 ..< warmups {
@@ -211,8 +157,6 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     func testLookupPresentPerformance() {
-        // No live voice needed: the tap opens the card from the paused
-        // state, so playback never advances during this method.
         for _ in 0 ..< warmups {
             driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
         }
@@ -246,8 +190,6 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     func testLookupResumePerformance() {
-        // The one lookup kind that needs a live voice at open, so the
-        // close has a resumed speech state to observe.
         for _ in 0 ..< warmups {
             openCardWhilePlaying(app, point: hitPoint)
             resumeAct(app)
@@ -269,11 +211,6 @@ final class InteractionPerformanceTests: XCTestCase {
         assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
     }
 
-    // MARK: - Measure blocks
-
-    /// One block per kind. The precondition reset runs before
-    /// `startMeasuring()`; the act drives the real control and waits for
-    /// the observed state change before `stopMeasuring()`.
     private func measureKind(
         _ name: String,
         extraMetrics: [XCTMetric] = [],
@@ -296,8 +233,6 @@ final class InteractionPerformanceTests: XCTestCase {
         XCTOSSignpostMetric(subsystem: subsystem, category: category, name: name)
     }
 
-    // MARK: - Acts (measured section: drive, then wait for observed state)
-
     private func playAct(_ app: XCUIApplication) {
         tapPlayToggle(app, expect: "Pause", message: "play did not reach the speaking state")
     }
@@ -306,9 +241,6 @@ final class InteractionPerformanceTests: XCTestCase {
         tapPlayToggle(app, expect: "Play", message: "pause did not reach the paused state")
     }
 
-    /// One tap, plus one re-tap only when the label provably never
-    /// flipped (a lost synthesized click emits no handler interval, so
-    /// the measured sample still comes from exactly one handler entry).
     private func tapPlayToggle(_ app: XCUIApplication, expect: String, message: String) {
         let play = playButton(app)
         JourneySteps.tap(app, play)
@@ -327,9 +259,6 @@ final class InteractionPerformanceTests: XCTestCase {
         )
         JourneySteps.tap(app, stepper)
         speedUpNext.toggle()
-        // Observed state: the speed control reads a different value.
-        // Poll the displayed text rather than constructing the stepped
-        // label, whose wording differs by platform.
         let deadline = Date().addingTimeInterval(Waits.state)
         while Date() < deadline && JourneySteps.displayed(speed) == before {
             Thread.sleep(forTimeInterval: 0.1)
@@ -340,19 +269,6 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
-    /// #184 stepwise scrub: repeated vertical drags on `readerProgress`
-    /// sweep across block boundaries, so wash updates fire like a real
-    /// user drag (the M4 latency driver's shape) instead of one tap-to-seek
-    /// commit. Each drag releases into one commit; frame windows and the
-    /// `scrub` signpost sample the commits the act lands.
-    ///
-    /// Delivery is judged on the accessibility value, not telemetry: a
-    /// preview never updates `progress`, a commit does, so the rail's
-    /// value (`"HH:MM left · word/total"`) must reach the word the drag
-    /// endpoint fraction implies (`ReaderSession.wordIndex(for:)`).
-    /// A drag that misses its expected word fails here with the
-    /// iteration, endpoint, and observed value — playback continuing
-    /// past the endpoint must not pass as delivery.
     private func scrubAct(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         XCTAssertTrue(
@@ -394,11 +310,6 @@ final class InteractionPerformanceTests: XCTestCase {
         }
     }
 
-    /// Reads the wash word from whichever accessibility surface XCUI
-    /// answers on this platform: the rail's value, the clock's value
-    /// (same `timeLabel` text), or the rail's label. macOS XCUI is
-    /// known to lag SwiftUI accessibility values (ReadingTests skips
-    /// the progress-value journey there), so all three are tried.
     private func scrubWordState(
         _ app: XCUIApplication, _ progress: XCUIElement
     ) -> (word: Int?, total: Int?, observed: String) {
@@ -417,9 +328,6 @@ final class InteractionPerformanceTests: XCTestCase {
         return (nil, nil, observed)
     }
 
-    /// Polls until either surface reports exactly `expected/total`.
-    /// Playback advancing the word is not acceptance: only equality
-    /// with the endpoint-implied word lands the drag.
     private func waitForScrubWord(
         _ app: XCUIApplication, _ progress: XCUIElement,
         expected: Int, total: Int, timeout: TimeInterval
@@ -433,7 +341,6 @@ final class InteractionPerformanceTests: XCTestCase {
         return false
     }
 
-    /// Parses `"HH:MM left · word/total"` (Finished uses the same tail).
     private static func progressWordTotal(_ value: String) -> (word: Int, total: Int)? {
         guard let tail = value.split(separator: "·").last else { return nil }
         let parts = tail.split(separator: "/")
@@ -470,10 +377,6 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private func resumeAct(_ app: XCUIApplication) {
         dismissCard(app)
-        // A scrim tap can miss under load; re-tapping before the close
-        // lands is safe here because the lookup.resume interval begins
-        // only when closeCard is actually entered, so exactly one
-        // interval per iteration still holds.
         if pollReaderLabel("Pause", on: playButton(app), timeout: 2) { return }
         dismissCard(app)
         waitForReaderLabel("Pause", on: app, "the voice did not resume after the card closed")
@@ -487,8 +390,6 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
-    /// Unmeasured lookup drive used by warm-ups: tap, confirm by
-    /// telemetry ground truth, close, and let playback resume.
     private func driveLookup(
         _ app: XCUIApplication, point: CGVector, word: String, expected: LookupKind
     ) {
@@ -505,8 +406,6 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
-    // MARK: - Preconditions (outside every measured window)
-
     private func ensurePlaying(_ app: XCUIApplication) {
         let play = playButton(app)
         if play.label == "Pause" { return }
@@ -521,9 +420,6 @@ final class InteractionPerformanceTests: XCTestCase {
         tapUntilLabel("Play", on: play, app: app, "playback did not pause during setup")
     }
 
-    /// Setup-only tap with one retry: a first click on an activating
-    /// macOS window can be swallowed, and a precondition is allowed to
-    /// tap twice (its intervals sit outside every measured window).
     private func tapUntilLabel(
         _ expected: String, on play: XCUIElement, app: XCUIApplication, _ message: String
     ) {
@@ -542,9 +438,6 @@ final class InteractionPerformanceTests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    /// A measured lookup act leaves its card open at stopMeasuring; the
-    /// next iteration's precondition closes it (outside the window) so
-    /// the play tap is not swallowed by the open card.
     private func closeCardIfOpen(_ app: XCUIApplication) {
         guard eitherCard(app).exists else { return }
         dismissCard(app)
@@ -554,10 +447,6 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
-    /// Opens the card with a live voice, minimizing playing time before
-    /// the tap: scroll while paused, start playback, tap at once. The
-    /// scripted voice advances a word per pace tick, and burning the
-    /// article before the tap would leave nothing to resume.
     private func openCardWhilePlaying(_ app: XCUIApplication, point: CGVector) {
         ensurePaused(app)
         scrollLinkedBlockIntoView(app)
@@ -569,9 +458,6 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
-    /// Paused scrub to the article top, so the shared session's word
-    /// cursor restarts for each method instead of running dry. Setup
-    /// only: the scrub interval it emits sits outside every window.
     private func resetPositionToStart(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         guard progress.waitForExistence(timeout: Waits.screen) else { return }
@@ -597,16 +483,11 @@ final class InteractionPerformanceTests: XCTestCase {
         )
     }
 
-    // MARK: - Lookup tapping and telemetry ground truth
-
     private enum LookupKind {
         case hit
         case miss
     }
 
-    /// Proves, from `lookup.start` telemetry, which candidate point lands
-    /// the hit word and which lands the miss word. Bounded attempts over
-    /// the deterministic line points; no grid search.
     private func calibrateLookupPoints(_ app: XCUIApplication) {
         hitPoint = calibrate(app, word: hitWord, y: hitPointY, expected: .hit)
         scrollLinkedBlockIntoView(app)
@@ -639,16 +520,6 @@ final class InteractionPerformanceTests: XCTestCase {
         return CGVector(dx: candidateXs[0], dy: y)
     }
 
-    /// Taps the word and returns the telemetry baseline captured before
-    /// the tap that landed. A synthesized click can vanish under load
-    /// (the window was still activating); a tap that never reached the
-    /// reader emits no lookup.start, no card and no interval, so one
-    /// re-tap — gated on neither having landed — cannot double a
-    /// sample. Known residual flake: a tap that reaches the reader but
-    /// lands off-word also emits nothing and is re-tapped once at the
-    /// same point, which cannot fix a wrong point; calibration's
-    /// candidate points and the measured acts' telemetry asserts are
-    /// what catch that case.
     @discardableResult
     private func tapWordUntilLookup(_ app: XCUIApplication, at point: CGVector) -> Int {
         var baseline = telemetryEvents().count
@@ -678,29 +549,19 @@ final class InteractionPerformanceTests: XCTestCase {
         #endif
     }
 
-    /// Waits until telemetry pairs a `lookup.start` for `word` with the
-    /// expected resolution event. This is the ground truth for hit and
-    /// miss; the card element is never the judge.
     @discardableResult
     private func waitForLookupOutcome(
         _ app: XCUIApplication, word: String, expected: LookupKind,
         timeout: TimeInterval = Waits.state, baseline: Int
     ) -> Bool {
         let eventName = expected == .hit ? TelemetryName.lookupHit : TelemetryName.lookupMiss
-        // Only events after the pre-tap baseline count: a stale start
-        // from an earlier tap must never satisfy this tap's wait.
         let landed = pollTelemetry(timeout: timeout) { events in
             let fresh = events.dropFirst(min(baseline, events.count))
-            // Offset within the slice, not its absolute index: dropFirst
-            // counts elements from the slice start.
             guard let start = fresh.enumerated().first(where: { _, event in
                 event.event == TelemetryName.lookupStart && event.fields["word"] == word
             })?.offset else { return false }
             return fresh.dropFirst(start + 1).contains { $0.event == eventName }
         }
-        // Calibration probes wrong points on purpose: a miss here is a
-        // failed probe, not a test failure. Measured acts pass the full
-        // timeout and fail below when the outcome never lands.
         guard landed else { return false }
         if expected == .hit {
             XCTAssertTrue(hitCard(app).waitForExistence(timeout: Waits.state), "the hit card did not appear")
@@ -728,8 +589,6 @@ final class InteractionPerformanceTests: XCTestCase {
             "the run did not use the requested store directory"
         )
     }
-
-    // MARK: - Reader fixture and elements
 
     private func openFixture(_ app: XCUIApplication) {
         let library = app.buttons[AccessibilityID.entryLibrary]
@@ -768,8 +627,6 @@ final class InteractionPerformanceTests: XCTestCase {
         ).firstMatch
     }
 
-    /// Pages the outer wash until the linked block is hittable, as the
-    /// lookup journey does. Bounded; setup only, never measured.
     private func scrollLinkedBlockIntoView(_ app: XCUIApplication) {
         let block = linkedBlock(app)
         let wash = app.scrollViews[AccessibilityID.readerWash]
@@ -785,8 +642,6 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private func hitCard(_ app: XCUIApplication) -> XCUIElement {
-        // SwiftUI exposes `.accessibilityElement(children: .contain)` as a
-        // group on macOS and as an other element on iOS.
         #if os(macOS)
         app.groups[AccessibilityID.lookupCard]
         #else
@@ -811,8 +666,6 @@ final class InteractionPerformanceTests: XCTestCase {
         ).firstMatch
     }
 
-    /// Closes the open card through its real dismiss surface: the scrim
-    /// tap on macOS, the Close button elsewhere.
     private func dismissCard(_ app: XCUIApplication) {
         guard eitherCard(app).exists else { return }
         JourneySteps.front(app)
@@ -826,8 +679,6 @@ final class InteractionPerformanceTests: XCTestCase {
         JourneySteps.tap(app, close)
         #endif
     }
-
-    // MARK: - Waits and telemetry
 
     private func waitForReaderLabel(
         _ expected: String, on app: XCUIApplication, _ message: String
@@ -856,17 +707,6 @@ final class InteractionPerformanceTests: XCTestCase {
         readTelemetryEvents(directory)
     }
 
-    // MARK: - Frame counters (#174, diagnostics)
-
-    /// Tap/scrub (and speed/playback) frames-over-budget counts from the
-    /// shared run's telemetry, published as kept attachments before class
-    /// tearDown deletes the telemetry directory. The new harness emits no
-    /// `benchmark.interaction` rows to pair tap windows against (the old
-    /// driver is gone), so warm-up exclusion is per-type drop-first-N in
-    /// file order: tap drops `2 * warmups` (play + pause warm-up acts),
-    /// the other windows drop `warmups`. Counts cover the whole shared
-    /// run (measured acts plus resets/calibration windows) and are
-    /// diagnostics: warn-only, never a gate, never a failed run.
     private func publishFrameCounters() {
         let report = Self.frameCounterReport(
             telemetryEvents(), warmups: warmups, measured: measured)
@@ -943,12 +783,6 @@ final class InteractionPerformanceTests: XCTestCase {
             counters: counters)
     }
 
-    /// One over-budget frame is one adjacent gap above the 60 Hz budget. The
-    /// ordered list is authoritative; old windows without it fall back to
-    /// their worst gap and contribute at most one. An empty `gapsMs` counts
-    /// zero (matching the Rust judge, which parses the empty string to no
-    /// over-budget gaps rather than falling back); current windows always
-    /// carry at least one gap, so this only matters for foreign telemetry.
     private static func overBudgetFrames(_ window: TelemetryEvent) -> Int {
         if let gaps = window.fields["gapsMs"] {
             return gaps.split(separator: ",")
@@ -960,9 +794,6 @@ final class InteractionPerformanceTests: XCTestCase {
         return longest > frameBudgetMs ? 1 : 0
     }
 
-    /// UI-test runners forward `TEST_RUNNER_`-prefixed variables (stripped)
-    /// into the test process; also accept the older `TESTRUNNER_` spelling
-    /// and the plain name, first present wins.
     private static func environment(_ name: String) -> String? {
         let env = ProcessInfo.processInfo.environment
         for key in ["TEST_RUNNER_\(name)", "TESTRUNNER_\(name)", name] {
@@ -973,9 +804,6 @@ final class InteractionPerformanceTests: XCTestCase {
     }
 
     private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
-        // UI-test runners forward only TEST_RUNNER_-prefixed variables
-        // (stripped) into the test process; check that spelling first so
-        // CI can set counts that actually arrive.
         let env = ProcessInfo.processInfo.environment
         return env["TEST_RUNNER_\(name)"].flatMap(Int.init)
             ?? env[name].flatMap(Int.init)
@@ -994,14 +822,6 @@ func readTelemetryEvents(_ directory: URL) -> [TelemetryEvent] {
     }
 }
 
-/// #184 scrub hitch metric: the worst adjacent-frame gap across the
-/// measured scrub iteration's drag windows, in seconds. The app writes
-/// `frame.scrub_window` telemetry on each drag release; this metric reads
-/// only the events between its own `willBeginMeasuring` and
-/// `didStopMeasuring` timestamps, so warm-up and setup reset clicks never
-/// enter the sample. It exports through the standard interaction manifest
-/// as a reference row; promoting it to gated is a later manifest change
-/// after main records carrying the row accumulate.
 private final class ScrubHitchMetric: NSObject, XCTMetric {
     private static let measurementID = "app.readlater.scrub.hitch"
     private static let isoStyle: Date.ISO8601FormatStyle =
@@ -1044,10 +864,6 @@ private final class ScrubHitchMetric: NSObject, XCTMetric {
         }
         let start = Self.isoStyle.format(started)
         let end = Self.isoStyle.format(stopped)
-        // The app's telemetry log buffers writes for its flush delay. Poll
-        // the shared directory until all drag-release windows for this
-        // iteration have reached disk, with a bounded deadline so a missing
-        // record fails instead of silently measuring a stale sample.
         let deadline = Date().addingTimeInterval(5)
         var windows: [TelemetryEvent] = []
         repeat {

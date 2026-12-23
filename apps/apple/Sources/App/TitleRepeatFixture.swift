@@ -2,13 +2,6 @@
 import Foundation
 import ReadLaterCore
 
-/// Test-only article for the title-repeat journey.
-///
-/// The page opens by repeating its own title as the first paragraph, with the
-/// trailing full stop the rule strips. The blocks come from the real
-/// `SwiftSoupExtractor` and the real `SpokenPlanBuilder`, so the journey proves
-/// the drop where it runs instead of hand-building the result.
-/// `--debug.article=title-repeat-fixture` seeds it into the store.
 enum TitleRepeatFixture {
     static let title = "The bench, the model"
     static let repeated = "The bench, the model."

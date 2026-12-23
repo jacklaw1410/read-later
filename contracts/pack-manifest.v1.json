@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://readlater.app/contracts/pack-manifest.v1.json",
   "title": "Pack manifest v1",
-  "description": "One JSON manifest per dictionary pack, fetched from the pack registry. The installer validates every field before download. Fields mirror evidence/2026-11-10-pack-zh-hk/artifacts/dictionary.en-zh-HK.lexical.manifest.json. Source of truth: read-later-research/spec/dictionary-packs.md section 2.",
+  "description": "One JSON manifest per dictionary pack, fetched from the pack registry. The PackManifest decoder parses the manifest and the installer checks the allowlist, version, size and SHA-256. Source of truth: read-later-research/spec/dictionary-packs.md section 2.",
   "type": "object",
   "required": [
     "id",
@@ -64,7 +64,7 @@
       }
     },
     "licence": {
-      "description": "Rendered in Settings, Acknowledgements.",
+      "description": "Licence metadata for the pack: name, text URL and attribution.",
       "type": "object",
       "required": ["name", "text_url", "attribution"],
       "additionalProperties": false,

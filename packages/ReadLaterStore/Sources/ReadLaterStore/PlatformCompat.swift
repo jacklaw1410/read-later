@@ -1,8 +1,6 @@
 import Foundation
 
 #if canImport(Darwin)
-/// Darwin keeps the current `NSData` compression path, so the stored bytes
-/// stay byte-for-byte what the app wrote before this file existed.
 func zlibCompressed(_ data: Data) throws -> Data {
     try (data as NSData).compressed(using: .zlib) as Data
 }
@@ -13,7 +11,6 @@ func zlibDecompressed(_ data: Data) throws -> Data {
 #else
 import CZlib
 
-/// zlib stream errors, carrying the raw zlib status for a log line.
 enum ZlibError: Error, Equatable {
     case failed(Int32)
 }
@@ -38,8 +35,6 @@ func zlibCompressed(_ data: Data) throws -> Data {
 }
 
 func zlibDecompressed(_ data: Data) throws -> Data {
-    // The stored row has no uncompressed length, so grow until zlib has
-    // room. Doubling from 4 KiB keeps the usual one- or two-pass case cheap.
     var capacity = max(data.count * 4, 4096)
     let limit = max(data.count * 64, 64 * 1024 * 1024)
     while capacity <= limit {
@@ -74,8 +69,6 @@ func CFAbsoluteTimeGetCurrent() -> Double {
     Date.timeIntervalSinceReferenceDate
 }
 
-/// zlib-compressed length, or nil when compression threw. Callers fall back
-/// to the uncompressed length.
 func compressedByteCount(_ data: Data) -> Int? {
     try? zlibCompressed(data).count
 }

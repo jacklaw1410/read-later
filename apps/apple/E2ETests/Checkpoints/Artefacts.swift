@@ -1,9 +1,5 @@
 import XCTest
 
-/// One screenshot helper for every journey. Checkpoints use stable names so
-/// two runs compare by name and against committed references under
-/// `E2ETests/__Snapshots__/<venue>/<checkpoint>.png`. Lifetime is keepAlways so
-/// the result bundle and the CI export keep them.
 enum Artefacts {
     static func capture(
         _ app: XCUIApplication,

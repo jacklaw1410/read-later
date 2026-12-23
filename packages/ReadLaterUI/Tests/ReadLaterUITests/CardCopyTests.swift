@@ -2,8 +2,6 @@ import Testing
 @testable import ReadLaterUI
 import ReadLaterCore
 
-// MARK: - Miss state labels
-
 @Test func missNotInDictionaryLabel() {
     #expect(LookupOutcome.miss(.notInDictionary).label == "Not in dictionary.")
 }
@@ -25,8 +23,6 @@ import ReadLaterCore
     }
 }
 
-// MARK: - Source provenance
-
 @Test func appleSourceRawValue() {
     #expect(LookupSource.apple.rawValue == "Apple 譯典通 (built-in)")
 }
@@ -37,8 +33,6 @@ import ReadLaterCore
     #expect(result.phonetic == nil)
     #expect(CardCopy.hitSourceLine(for: result) == "Source · Apple 譯典通 (built-in)")
 }
-
-// MARK: - Shared card copy
 
 @Test func pauseLinesDoNotSayResume() {
     #expect(CardCopy.pauseLine(wasPlayingBeforeLookup: true, wordIndex: 3) == "Audio paused · continues at #3 on close")

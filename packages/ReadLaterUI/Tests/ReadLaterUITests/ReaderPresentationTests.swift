@@ -3,12 +3,7 @@ import ReadLaterUI
 import XCTest
 import Foundation
 
-/// reader presentation revamp: skip shells, compact tables, figures. Pure contracts only — view
-/// structure (skip-shell badge on the hairline, caption below the table grid,
-/// fixed-height enlarge dialog with zoom controls) is verified by inspection
-/// and by the `swift test` compile; VoiceOver order needs a device pass.
 final class ReaderPresentationTests: XCTestCase {
-    // MARK: - Sentence case: no all-caps skip text anywhere
 
     func testEverySkipLabelIsSentenceCase() {
         for kind in BlockKind.allCases {
@@ -43,8 +38,6 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertEqual(BlockKind.cjk.skipChipLabel, "Skipped by audio")
     }
 
-    // MARK: - Skip-shell structure markers
-
     func testShellAndTableFigureIDsAreDistinct() {
         let ids: Set<String> = [
             AccessibilityID.skipShell,
@@ -60,11 +53,7 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertTrue(ids.allSatisfy { !$0.isEmpty })
     }
 
-    // MARK: - Table: caption below, outside the scroll
-
     func testCaptionStaysOutOfGridRows() {
-        // The renderer places `caption` below the grid and the rows carry
-        // no duplicate, so the caption renders exactly once, after the table.
         let display = tableDisplay(
             caption: "Table 1 — Validation metrics, three seeds.",
             rows: [
@@ -81,11 +70,8 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertTrue(tableContentOverflows(contentWidth: 560, viewportWidth: 390))
         XCTAssertFalse(tableContentOverflows(contentWidth: 390, viewportWidth: 390))
         XCTAssertFalse(tableContentOverflows(contentWidth: 200, viewportWidth: 390))
-        // One point of tolerance for rounding.
         XCTAssertFalse(tableContentOverflows(contentWidth: 390.5, viewportWidth: 390))
     }
-
-    // MARK: - Figure: enlarge dialog
 
     func testEnlargeLabelNamesAlt() {
         XCTAssertEqual(figureEnlargeLabel(alt: "Loss curves"), "Enlarge image: Loss curves")

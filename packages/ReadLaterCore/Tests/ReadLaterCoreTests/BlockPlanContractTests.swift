@@ -2,11 +2,7 @@ import Foundation
 import Testing
 @testable import ReadLaterCore
 
-/// Pins the plan evolution rule (`BlockPlan.init(from:)`). See the rule in
-/// `Model.swift`. A failure here means a shipped plan can no longer open.
 struct BlockPlanContractTests {
-    /// The repo root, from this file's path:
-    /// Tests/ReadLaterCoreTests/X.swift -> packages/ReadLaterCore -> packages -> root.
     private static let repoRoot: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -59,8 +55,6 @@ struct BlockPlanContractTests {
             """)
         } throws: { error in
             guard case DecodingError.dataCorrupted(let context) = error else { return false }
-            // Legacy key blamed, not the new alias: the debugger checking
-            // the raw JSON must find the offending key.
             return context.codingPath.last?.stringValue == "version"
                 && context.debugDescription.contains("newer than supported version 1")
         }
@@ -87,7 +81,6 @@ struct BlockPlanContractTests {
             return context.codingPath.last?.stringValue == "schema_version"
                 && context.debugDescription.contains("older than supported version 1")
         }
-        // Legacy spelling names its own key.
         #expect {
             _ = try decode("""
             {"version": 0, "source": "a.html", "source_sha256": "x", "sentence_count": 0,
@@ -98,8 +91,6 @@ struct BlockPlanContractTests {
             return context.codingPath.last?.stringValue == "version"
                 && context.debugDescription.contains("older than supported version 1")
         }
-        // Present-but-null alias decodes as missing: the legacy value provides
-        // the version and takes the blame.
         #expect {
             _ = try decode("""
             {"schema_version": null, "version": 0, "source": "a.html", "source_sha256": "x",
@@ -113,8 +104,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func confidenceClampsToUnitRange() throws {
-        // Schema pins [0, 1]; the reader clamps like the counts. The
-        // lowConfidence default derives from the clamped value.
         let high = try decode("""
         {"schema_version": 1, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0,
@@ -132,13 +121,10 @@ struct BlockPlanContractTests {
         """)
         #expect(low.blocks.first?.confidence == 0.0)
         #expect(low.blocks.first?.lowConfidence == true)
-        // Memberwise construction clamps identically: no path disagrees.
         let built = Block(id: 0, kind: .prose, confidence: 1.4, reason: "p", text: "Hi.")
         #expect(built.confidence == 1.0)
         let skipped = SkippedBlock(blockID: 0, kind: .figure, confidence: -0.5, reason: "f", words: 3)
         #expect(skipped.confidence == 0.0)
-        // An explicit true with a clamped-high confidence coerces down;
-        // an explicit false stays a reviewed-override.
         let coerced = try decode("""
         {"schema_version": 1, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0,
@@ -151,8 +137,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func skippedWordsAndSentencesClampToZero() throws {
-        // Same leniency as the counts: a lying `words`/`offset`/`length`
-        // must not violate the schema minimum on read.
         let plan = try decode("""
         {"schema_version": 1, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0,
@@ -171,7 +155,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func nullBlocksHealToEmpty() throws {
-        // A single null must not wipe a readable article.
         let plan = try decode("""
         {"schema_version": 1, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0,
@@ -182,8 +165,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func nullCountsHealToZero() throws {
-        // Same leniency as null blocks: a single null must not wipe the
-        // article. Missing keys heal identically (decodeIfPresent).
         let plan = try decode("""
         {"schema_version": 1, "source": "a.html", "source_sha256": "x",
          "sentence_count": null, "spoken_words": null, "validation_failures": null,
@@ -208,8 +189,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func memberwiseCountsClampToZero() throws {
-        // Every construction path agrees: the memberwise init heals like
-        // the decoder, and NaN confidence heals to 0 (min/max pass NaN).
         let plan = BlockPlan(extractorVersion: -1, source: "a", sourceSHA256: "x", sentenceCount: -3,
                              spokenWords: -1, validationFailures: -2,
                              blocks: [], skipped: [])
@@ -221,9 +200,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func schemaVersionAliasPrefersNewKey() throws {
-        // Writer emits both keys equal; a conflict can only be hand-made.
-        // New key wins — the fixture conflicts so a flipped `??` order
-        // actually fails. Legacy-alone still reads (and a 0 still throws).
         let conflict = try decode("""
         {"schema_version": 1, "version": 0, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0, "blocks": [], "skipped": []}
@@ -238,9 +214,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func elementNullsHeal() throws {
-        // Numerics heal, null elements drop, strings stay strict: a null
-        // offset/confidence/words must not wipe the article, but a null
-        // text still throws (content, not a lying number).
         let plan = try decode("""
         {"schema_version": 1, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0,
@@ -271,10 +244,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func negativeCountsClampToZero() throws {
-        // Speech totals are computed from blocks, so a lying stored field
-        // must never make a readable article unreadable: negatives clamp
-        // to 0 on read (lenient disk, strict contract — the schema still
-        // says minimum 0). Each case pins the clamp, not a throw.
         let negSentence = try decode("""
         {"schema_version": 1, "sentence_count": -1, "source": "a.html", "source_sha256": "x",
          "spoken_words": 5, "validation_failures": 0, "blocks": [], "skipped": []}
@@ -294,8 +263,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func negativeExtractorVersionClampsToZero() throws {
-        // Same leniency as the counts: a lying build number forfeits the
-        // fast path at most, never the article.
         let plan = try decode("""
         {"version": 1, "extractor_version": -1, "source": "a.html", "source_sha256": "x",
          "sentence_count": 0, "spoken_words": 0, "validation_failures": 0, "blocks": [], "skipped": []}
@@ -304,11 +271,6 @@ struct BlockPlanContractTests {
     }
 
     @Test func wrongTypedSchemaVersionThrowsTypeMismatch() throws {
-        // Only int-valued keys carry the contracted blame shape above;
-        // a wrong-typed key surfaces as typeMismatch instead. Pinned so a
-        // future refactor cannot silently change the surface. Same for
-        // extractor_version below: the exclusion of other types from the
-        // blame contract is deliberate, the pin covers the shape.
         #expect {
             _ = try decode("""
             {"schema_version": "1", "source": "a.html", "source_sha256": "x",

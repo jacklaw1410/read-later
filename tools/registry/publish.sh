@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Publishes every pack in a directory to the R2 bucket, and checks each one first.
-#
-# The manifest is the contract: its `size_bytes` and `sha256` must describe the
-# archive that this script uploads. A mismatch stops the upload, because a
-# broken registry answer is worse than no upload.
-#
-#   BUCKET=read-later-dev tools/registry/publish.sh <pack-dir>
-#
-# The pack directory holds `*.pack.gz` files and their `*.manifest.json` files.
-# Only the manifest's own `id` selects its archive, so the gloss pack and the
-# lexical pack can sit in the same folder.
 set -euo pipefail
 
 BUCKET="${BUCKET:-read-later-dev}"
@@ -60,9 +49,6 @@ for manifest in "${manifests[@]}"; do
     exit 1
   fi
 
-  # A published version never changes. An existing object under the same
-  # version path is either the same bytes or a mistake, and R2 will not tell
-  # us which. Refuse the second case here by naming it.
   archive_key="packs/$id/$version/$(basename "$archive")"
   manifest_key="packs/$id/manifest.json"
 

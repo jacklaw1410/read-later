@@ -4,9 +4,6 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// Library-identity placeholder schema (research `spec/library-identity.md`
-/// §§5-6, SCOPE §5 2026-11-16, F35 §1): Version holds `furthest` per version,
-/// Entry holds human `markedDone`, `reachedEnd` derives and is never stored.
 @Suite("Library identity placeholder schema")
 struct LibraryIdentityTests {
     @Test("Furthest is monotonic across re-opens")
@@ -20,7 +17,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document, wordIndex: 5)
         #expect(try storedVersion(store, contentHash: key)?.furthest == 5)
 
-        // Re-open earlier: current index moves back, furthest stays.
         try store.recordPosition(of: document, wordIndex: 2)
         let back = try storedVersion(store, contentHash: key)
         #expect(back?.wordIndex == 2)
@@ -43,8 +39,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document, wordIndex: total - 1)
         #expect(try storedVersion(store, contentHash: key)?.reachedEnd == true)
 
-        // After reaching the end, an earlier re-open still reports reached:
-        // furthest, not the current index, decides.
         try store.recordPosition(of: document, wordIndex: 0)
         #expect(try storedVersion(store, contentHash: key)?.reachedEnd == true)
 
@@ -62,9 +56,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document, wordIndex: 2)
         #expect(try storedVersion(store, contentHash: key)?.markedDone == false)
 
-        // The reader keeps reading: re-reads never set the human mark.
-        // (No setter: nothing in the app writes markedDone yet. The column
-        // and migration stay so the placeholder needs no re-migration.)
         try store.recordPosition(of: document, wordIndex: 3)
         #expect(try storedVersion(store, contentHash: key)?.markedDone == false)
     }
@@ -98,11 +89,8 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Same bytes: the stored word survives, clamped.
         #expect(store.resolve(row: row, newPlan: document.plan).start == 5)
 
-        // Same text under a new hash, typo in the other sentence: the anchor
-        // of sentence 0 still hits, so resume lands at its start, 0.
         var edited = makeSamplePlan()
         edited.blocks[1].text = "The mind wandres, and that is normal."
         edited.blocks[1].spoken = [Sentence(offset: 0, length: edited.blocks[1].text.count, text: edited.blocks[1].text)]
@@ -121,12 +109,8 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Same bytes, same parser: fast path keeps the word, no rewrite.
         #expect(store.resolve(row: row, newPlan: document.plan) == (5, false))
 
-        // Same hash but a rebuilt parser with re-split text: the fast path
-        // must not fire — the anchor path sees wholly new text at a much
-        // greater length, so the gate trips and the reader restarts at top.
         var resplit = makeSamplePlan()
         resplit.sourceSHA256 = document.plan.sourceSHA256
         resplit.extractorVersion = document.plan.extractorVersion + 1
@@ -145,14 +129,10 @@ struct LibraryIdentityTests {
 
         let document = makeSampleDocument()
         try store.save(document: document)
-        // Word 5 sits mid-sentence (sentence 0 starts at 0): the anchor
-        // path would return the sentence start, losing precision.
         try store.recordPosition(of: document, wordIndex: 5)
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Same bytes, same splits, newer parser build: totals agree, so the
-        // precise word survives with no rewrite note.
         var rebuilt = document.plan
         rebuilt.extractorVersion = row.extractorVersion + 1
         #expect(store.resolve(row: row, newPlan: rebuilt) == (5, false))
@@ -169,11 +149,6 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Branch pin, not a production shape: the hash covers the bytes, so
-        // reworded text with the same hash cannot occur outside a hand-made
-        // row — and a nondeterministic same-version parser is untestable
-        // without the parser. This locks the arm's behavior (keep, no
-        // proof) so revisiting determinism revisits this test, not silence.
         var resplit = makeSamplePlan()
         let first = "Zebra quilt xenon jigsaw vivid orbit"
         let second = "Attention is a practice not repeatedly retold daily"
@@ -196,15 +171,10 @@ struct LibraryIdentityTests {
 
         let document = makeSampleDocument()
         try store.save(document: document)
-        // Word 10 sits in the second sentence; the truncated plan drops
-        // that sentence entirely.
         try store.recordPosition(of: document, wordIndex: 10)
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Same hash, same parser, shorter totals: the blind clamp would
-        // keep 6 and point at unrelated text. The anchor path sees the
-        // anchor is gone with a 50 % delta, so the gate trips.
         var truncated = makeSamplePlan()
         truncated.blocks = [truncated.blocks[0]]
         #expect(truncated.sourceSHA256 == row.contentHash)
@@ -223,10 +193,6 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Same bytes, same total, bumped parser — but the sentences were
-        // re-split and reworded: the old anchor is gone, while its head
-        // survives in the second sentence. A blind keep would return 5;
-        // the anchor path follows the unique fuzzy head to 6.
         var resplit = makeSamplePlan()
         resplit.extractorVersion = row.extractorVersion + 1
         let first = "Zebra quilt xenon jigsaw vivid orbit"
@@ -253,11 +219,6 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Same bytes, same total, bumped parser — but the anchored sentence
-        // moved: a new 7-word sentence leads, the verbatim anchor sentence
-        // shifts 0..<7 to 7..<14. Word 5 sits outside the moved span, so the
-        // keep would resume mid-wrong-sentence with no note; following the
-        // hit returns its new start instead.
         let movedText = "Attention is a practice, not a talent."
         let leadText = "Zebra quilt xenon jigsaw vivid orbit today"
         var moved = makeSamplePlan()
@@ -278,8 +239,6 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // 100 one-word sentences: Double(29) / Double(100) * Double(100)
-        // truncates to 28, so the float proportion demonstrably shifts.
         let words = (0..<100).map { "Word\($0)" }
         let blocks = words.enumerated().map { i, w in
             Block(id: i, kind: .prose, confidence: 0.9, reason: "p", text: w + ".",
@@ -293,8 +252,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document, wordIndex: 29)
         let key = Store.resumeKey(for: document)
         var row = try #require(try storedVersion(store, contentHash: key))
-        // Simulate the pre-v7 row: anchor never stamped, parser predates
-        // the current build, totals agree.
         row.anchorHash = ""
         row.anchorHead = ""
         #expect(row.totalWords == 100)
@@ -315,8 +272,6 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         let row = try #require(try storedVersion(store, contentHash: key))
 
-        // Valid blocks, lying field: the computed total agrees, so the
-        // exact word survives — the lie never makes the article unreadable.
         var lying = document.plan
         lying.spokenWords = -1
         #expect(SpokenWordNumbering(plan: lying).totalWords == row.totalWords)
@@ -346,14 +301,12 @@ struct LibraryIdentityTests {
         let total = SpokenWordNumbering(plan: document.plan).totalWords
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: total - 1)
-        // Re-open at the top: mechanical flag clears, furthest does not.
         try store.recordPosition(of: document, wordIndex: 0)
         let row = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
         #expect(row.finished == false)
         #expect(row.reachedEnd == true)
         #expect(try store.latestUnfinishedPosition() == nil)
 
-        // Control: an unread article under its own hash is still offered.
         var otherPlan = makeSamplePlan()
         otherPlan.sourceSHA256 = "other-article"
         let other = Document(url: URL(string: "https://example.com/other"), title: "Other", plan: otherPlan)
@@ -376,8 +329,6 @@ struct LibraryIdentityTests {
         let row = try #require(try storedVersion(store, contentHash: key))
         #expect(row.totalWords == 0)
         #expect(row.reachedEnd == false)
-        // Zero words is never "reached", but there is nothing to resume:
-        // the offer skips it instead of opening an empty reader at 0.
         #expect(try store.latestUnfinishedPosition() == nil)
     }
 
@@ -392,7 +343,6 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         #expect(try storedVersion(store, contentHash: key)?.extractorVersion == 0)
 
-        // Same bytes, new parser build: the row follows without a new version.
         var rebuilt = document
         rebuilt.plan.extractorVersion = 3
         try store.recordPosition(of: rebuilt, wordIndex: 2)
@@ -412,9 +362,6 @@ struct LibraryIdentityTests {
         let canonical = try #require(try storedVersion(store, contentHash: key)?.url)
         #expect(try storedVersion(store, contentHash: key)?.originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
 
-        // Re-records without an original keep the first one: the paste
-        // happened once, the ticks that follow carry no link. A nil never
-        // wipes; a new non-nil replaces (last non-nil wins).
         var reread = document
         reread.originalURL = nil
         try store.recordPosition(of: reread, wordIndex: 2)
@@ -425,7 +372,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: repasted, wordIndex: 3)
         #expect(try storedVersion(store, contentHash: key)?.originalURL?.absoluteString == "https://short.link/y")
 
-        // Pasted text arrives with no URL. The row keeps the earlier link.
         var pasted = document
         pasted.url = nil
         try store.recordPosition(of: pasted, wordIndex: 4)
@@ -457,11 +403,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document, wordIndex: 1)
         let key = Store.resumeKey(for: document)
         var row = try #require(try storedVersion(store, contentHash: key))
-        // Anchor wiped and text drifted in the plan object, but the bytes
-        // key matches: no rewrite note either way. Totals disagree (a
-        // corrupt count — same bytes imply same splits), so the fast path
-        // yields to the anchor path, which lands on proportion for an
-        // anchorless row rather than the blind clamp.
         row.anchorHash = ""
         row.anchorHead = ""
         var drifted = document.plan
@@ -478,19 +419,15 @@ struct LibraryIdentityTests {
         var document = makeSampleDocument()
         document.originalURL = URL(string: "https://short.link/x?utm_source=feed")
         try store.save(document: document)
-        // No recordPosition call: the open wrote no tick yet.
         let back = try #require(try store.document(id: document.id))
         #expect(back.originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
         #expect(back.url?.absoluteString == "https://example.com/article")
 
-        // A re-save without the link (canonical refetch path) keeps it.
         var reread = document
         reread.originalURL = nil
         try store.save(document: reread)
         #expect(try store.document(id: document.id)?.originalURL?.absoluteString == "https://short.link/x?utm_source=feed")
 
-        // The rescue clear drops it from the document row too: a later
-        // `document(id:)` read must not return the dead link.
         try store.clearDocumentOriginalURL(documentID: document.id)
         #expect(try store.document(id: document.id)?.originalURL == nil)
     }
@@ -529,12 +466,10 @@ struct LibraryIdentityTests {
 
         var plan2 = makeSamplePlan()
         plan2.sourceSHA256 = "def"
-        // Nil refetch (canonical retry): the old pasted link carries.
         let document2 = Document(url: document.url, title: "Sample v2", plan: plan2)
         try store.save(document: document2)
         try store.supersedeOnRefetch(oldRow: oldRow, newDocument: document2, startWord: 1)
 
-        // Old row gone from both tables; new row seeded, saved and link carried.
         #expect(try storedVersion(store, contentHash: oldKey) == nil)
         #expect(try store.document(id: document.id) == nil)
         let newKey = Store.resumeKey(for: document2)
@@ -544,21 +479,14 @@ struct LibraryIdentityTests {
         #expect(back.title == "Sample v2")
         #expect(back.originalURL?.absoluteString == "https://short.link/x")
 
-        // The deleted document needs its oplog row or peers keep it forever.
         let deletes = try store.syncOplog.entries().filter { $0.op == "document.delete" }
         #expect(deletes.contains { $0.payload.contains(document.id.uuidString) })
 
-        // Same hash is a no-op: the row survives.
         try store.recordPosition(of: document2, wordIndex: 2)
         let sameRow = try #require(try storedVersion(store, contentHash: newKey))
         try store.supersedeOnRefetch(oldRow: sameRow, newDocument: document2, startWord: 0)
         #expect(try storedVersion(store, contentHash: newKey)?.wordIndex == 2)
 
-        // Production case: the document row is already gone (that is why the
-        // row refetched) while the position row is present. A fresh article
-        // is released — document gone, place kept — then refetched with
-        // changed bytes. The retire seeds the new row carrying the live
-        // flags and logs no delete for the already-missing document.
         var plan4 = makeSamplePlan()
         plan4.sourceSHA256 = "abc"
         let document4 = Document(url: document.url, title: "Sample v4", plan: plan4)
@@ -574,9 +502,6 @@ struct LibraryIdentityTests {
         plan5.sourceSHA256 = "456"
         let document5 = Document(url: document.url, title: "Sample v5", plan: plan5)
         try store.save(document: document5)
-        // The release above logged for the row it removed (a gated log only
-        // fires when a row actually goes); the retire below must not log,
-        // because its document row is already gone.
         let deletesBeforeRetire = try store.syncOplog.entries().filter { $0.op == "document.delete" }.count
         try store.supersedeOnRefetch(oldRow: presentRow, newDocument: document5, startWord: 0)
         let key5 = Store.resumeKey(for: document5)
@@ -613,14 +538,10 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: document2, wordIndex: 0)
         let key2 = Store.resumeKey(for: document2)
 
-        // Each row sees the other as a sibling, never itself.
         let siblings = try store.siblingRows(url: "https://example.com/article", excluding: key)
         #expect(siblings.map(\.contentHash) == [key2])
         #expect(try store.siblingRows(url: "https://example.com/article", excluding: key2).map(\.contentHash) == [key])
-        // A different URL has no siblings.
         #expect(try store.siblingRows(url: "https://example.com/other", excluding: key).isEmpty)
-        // Canonical drift still meets: tracking params and fragments are
-        // the same resource.
         #expect(try store.siblingRows(url: "https://example.com/article?utm_source=x#s", excluding: key).map(\.contentHash) == [key2])
     }
 
@@ -629,15 +550,11 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Row A filed under its canonical URL with a pasted short link.
         var documentA = makeSampleDocument()
         documentA.originalURL = URL(string: "https://short.link/x")
         try store.save(document: documentA)
         try store.recordPosition(of: documentA, wordIndex: 1)
 
-        // A different article whose canonical URL happens to equal A's
-        // pasted link: SQL matches on original_url, but the canonical gate
-        // drops it — same provenance, different entries.
         var planB = makeSamplePlan()
         planB.sourceSHA256 = "other-bytes"
         let documentB = Document(
@@ -655,8 +572,6 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // A place whose version says word 2 of 50, unreached. The derived
-        // offer reads the version's furthest, not a stored end flag.
         try store.dbQueue.write { db in
             try LibraryIdentity.upsertEntry(
                 db, entryKey: "https://example.com/article", kind: "link",
@@ -684,20 +599,17 @@ struct LibraryIdentityTests {
             updatedAt: .now)
         #expect(row.furthest == 49)
         #expect(row.reachedEnd == true)
-        // Total zero: no length to reach, never reached.
         let empty = ReadingPosition(
             entryKey: "paste:e", contentHash: "e", documentID: UUID(), title: "E",
             wordIndex: 5, totalWords: 0, furthest: 999,
             updatedAt: .now)
         #expect(empty.furthest == 0)
         #expect(empty.reachedEnd == false)
-        // Negative furthest floors at zero.
         let negative = ReadingPosition(
             entryKey: "paste:n", contentHash: "n", documentID: UUID(), title: "N",
             wordIndex: 3, totalWords: 50, furthest: -5,
             updatedAt: .now)
         #expect(negative.furthest == 0)
-        // The word clamps too: decode heals the whole row.
         let wild = ReadingPosition(
             entryKey: "paste:w", contentHash: "w", documentID: UUID(), title: "W",
             wordIndex: 999, totalWords: 50,
@@ -717,16 +629,12 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Full-length plan first: furthest 8 on ~14 words.
         let document = makeSampleDocument()
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 8)
         let key = Store.resumeKey(for: document)
         #expect(try storedVersion(store, contentHash: key)?.furthest == 8)
 
-        // Same bytes hash, shorter plan (parser rebuild, 3 words): the tick
-        // clamps the word and must clamp furthest too, or `reachedEnd`
-        // derives true from an overshoot and the article leaves the list.
         let shortText = "Hi there friend."
         let shortBlock = Block(
             id: 0, kind: .prose, confidence: 0.9, reason: "p", text: shortText,
@@ -749,7 +657,6 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Old row to retire.
         var oldPlan = makeSamplePlan()
         oldPlan.sourceSHA256 = "oldhash"
         let oldDoc = Document(url: URL(string: "https://example.com/article"), title: "Old", plan: oldPlan)
@@ -757,8 +664,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: oldDoc, wordIndex: 1)
         let oldRow = try #require(try storedVersion(store, contentHash: Store.resumeKey(for: oldDoc)))
 
-        // Seed the new hash first (a tick that landed before the absorb):
-        // same bytes hash, full-length plan, word 8.
         var planA = makeSamplePlan()
         planA.sourceSHA256 = "conflict"
         let docA = Document(url: URL(string: "https://example.com/article"), title: "New A", plan: planA)
@@ -767,9 +672,6 @@ struct LibraryIdentityTests {
         try store.recordPosition(of: docA, wordIndex: 8, at: early)
         let keyB = Store.resumeKey(for: docA)
 
-        // A second seed for the same hash with a shorter plan (same SHA,
-        // fewer blocks — artificial, but it drives the ON CONFLICT path
-        // production races through) at a newer timestamp.
         let shortText = "Hi there friend."
         let shortBlock = Block(
             id: 0, kind: .prose, confidence: 0.9, reason: "p", text: shortText,
@@ -782,10 +684,6 @@ struct LibraryIdentityTests {
         let late = Date(timeIntervalSinceReferenceDate: 2000)
         try store.supersedeOnRefetch(oldRow: oldRow, newDocument: docB, startWord: 10, at: late)
 
-        // Kept the first seed's word, clamped to the shorter length (3
-        // words → max index 2); finished recomputed; newest timestamp wins.
-        // Furthest merges clamped too: an 8 on the 14-word plan must not
-        // survive against a 3-word total.
         let back = try #require(try storedVersion(store, contentHash: keyB))
         #expect(back.wordIndex == 2)
         #expect(back.finished == true)
@@ -807,8 +705,6 @@ struct LibraryIdentityTests {
         let key = Store.resumeKey(for: document)
         var row = try #require(try storedVersion(store, contentHash: key))
         row.wordIndex = 1
-        // Anchors are sentence-grained: word 1 sits in the first sentence,
-        // so the identical plan resolves to its first word with no rewrite.
         #expect(store.resolve(row: row, newPlan: plan) == (0, false))
     }
 
@@ -820,8 +716,6 @@ struct LibraryIdentityTests {
         defer { removeTemporaryStore(at: dir) }
         let databaseURL = dir.appendingPathComponent("store.sqlite")
 
-        // v6-era shapes: URL drift on a row, a v5 zero total, a released row
-        // with no document, and a plan whose `spoken_words` lies (999).
         var lying = makeSamplePlan()
         lying.spokenWords = 999
         let lyingJSON = try #require(String(data: try JSONEncoder().encode(lying), encoding: .utf8))
@@ -858,7 +752,6 @@ struct LibraryIdentityTests {
                     VALUES (?, ?, ?, ?, 0, 0, ?, ?, 1000.0)
                     """, arguments: [row.0, row.1, row.2, row.3, row.4, row.5])
             }
-            // Released row: no document, so no URL to heal from.
             try db.execute(sql: """
                 INSERT INTO reading_position(
                     content_hash, document_id, title, word_index, finished, saved, url, total_words, updated_at)
@@ -868,8 +761,6 @@ struct LibraryIdentityTests {
 
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
 
-        // Schema: the flat row is gone after the contract step; the
-        // remaining indexes and the raw-page table exist after one pass.
         let artifacts: [String] = try store.dbQueue.read { db in
             try String.fetchAll(db, sql: """
                 SELECT name FROM sqlite_master
@@ -883,7 +774,6 @@ struct LibraryIdentityTests {
             "idx_document_sha", "idx_raw_page_document", "raw_page",
         ])
 
-        // Source hash backfills from the plan; a corrupt plan leaves NULL.
         let liveSHA: String? = try store.dbQueue.read { db in
             try String.fetchOne(db, sql: "SELECT source_sha256 FROM document WHERE id = ?",
                                 arguments: [live.id.uuidString])
@@ -895,18 +785,12 @@ struct LibraryIdentityTests {
         #expect(liveSHA == live.plan.sourceSHA256)
         #expect(corruptSHA == nil)
 
-        // Canonical URLs on the document and on the drifted row; the pasted
-        // link is provenance and stays exactly as written.
         #expect(try store.document(id: live.id)?.url?.absoluteString == "https://example.com/article")
         let pre = try #require(try storedVersion(store, contentHash: "precanonical"))
         #expect(pre.url?.absoluteString == "https://example.com/article")
-        // v6 rows had no pasted-link column; the migration adds it empty.
         #expect(pre.originalURL == nil)
-        // A nonzero total is trusted: only the v5 zero shape heals.
         #expect(pre.totalWords == 50)
 
-        // v5 shape: URL, total, word and furthest heal together from the
-        // document. The stored `spoken_words` lie is not trusted.
         let healed = try #require(try storedVersion(store, contentHash: "oldnull"))
         #expect(healed.url?.absoluteString == "https://example.com/article")
         #expect(healed.totalWords == 14)
@@ -915,18 +799,14 @@ struct LibraryIdentityTests {
         #expect(try store.siblingRows(url: "https://example.com/article", excluding: "other")
             .map(\.contentHash).contains("oldnull"))
 
-        // Live document with no URL: nothing to copy, the total still heals.
         let nilURL = try #require(try storedVersion(store, contentHash: "nilurllive"))
         #expect(nilURL.url == nil)
         #expect(nilURL.totalWords == 14)
 
-        // Corrupt plan: the URL heals, the stored total stands.
         let corrupt = try #require(try storedVersion(store, contentHash: "corruptplan"))
         #expect(corrupt.url?.absoluteString == "https://example.com/corrupt")
         #expect(corrupt.totalWords == 9)
 
-        // Finished pre-v5 row: the word re-seeds furthest, so the article is
-        // not offered as resumable.
         let finished = try #require(try storedVersion(store, contentHash: "oldfinish"))
         #expect(finished.totalWords == 14)
         #expect(finished.wordIndex == 13)
@@ -934,7 +814,6 @@ struct LibraryIdentityTests {
         #expect(finished.reachedEnd == true)
         #expect(try store.latestUnfinishedPosition()?.contentHash != "oldfinish")
 
-        // Released row: no document to heal from, so the URL stays NULL.
         let released = try #require(try storedVersion(store, contentHash: "released-old"))
         #expect(released.url == nil)
     }
@@ -948,8 +827,6 @@ struct LibraryIdentityTests {
         let databaseURL = dir.appendingPathComponent("store.sqlite")
 
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
-        // Released entry: the document is gone, the entry keeps the
-        // canonical identity and the pasted link as provenance.
         try store.dbQueue.write { db in
             try LibraryIdentity.upsertEntry(
                 db, entryKey: "https://example.com/article", kind: "link",
@@ -962,7 +839,6 @@ struct LibraryIdentityTests {
                 totalWords: 14, wordIndex: 3, furthest: 3,
                 anchorHash: "", anchorHead: "", fetchedAt: 1000, updatedAt: 1000)
         }
-        // The re-added fresh row still finds its released sibling by link.
         var plan2 = makeSamplePlan()
         plan2.sourceSHA256 = "new-bytes"
         let document2 = Document(
@@ -979,9 +855,6 @@ struct LibraryIdentityTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Live document with no URL at all (nil straight to NULL), pasted
-        // link exactly the lookup: provenance only, bytes present. The
-        // fallback must not select it — only the release-only branch may.
         var liveDoc = makeSampleDocument()
         liveDoc.url = nil
         liveDoc.originalURL = URL(string: "https://example.com/article")
@@ -1039,9 +912,6 @@ struct LibraryIdentityTests {
                 ])
         }
 
-        // Opening runs the upgrade: the old row gains its hash without a
-        // re-plan, so the raw page still finds a sibling that reads the same
-        // bytes and survives the first delete.
         let store = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
         let second = makeSampleDocument()
         try store.save(document: second)
