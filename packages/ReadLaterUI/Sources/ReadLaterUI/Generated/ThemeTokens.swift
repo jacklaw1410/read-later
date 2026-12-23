@@ -162,6 +162,10 @@ public extension Theme {
 
     static let chrome: CGFloat = 44
 
+    static let stageMarker: CGFloat = 8
+
+    static let stageMarkerBox: CGFloat = 16
+
     static let sheetHeader: CGFloat = 58
 
     static let minTarget: CGFloat = 44
@@ -179,5 +183,7 @@ public enum ThemeMotion {
     public static let screen = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 0.180)
 
     public static let entryProgress = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 0.300)
+
+    public static let entryBreathe = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 1.800)
 
 }
