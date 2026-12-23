@@ -188,6 +188,11 @@ enum JourneySteps {
         field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         #else
         focus(app, field)
+        // A tap that only raises the keyboard does not open the edit menu.
+        // A second tap in the focused field opens it, exposing Select All.
+        if !app.menuItems["Select All"].waitForExistence(timeout: 1) {
+            tap(app, field)
+        }
         selectAll(in: app)
         field.typeText(XCUIKeyboardKey.delete.rawValue)
         #endif
