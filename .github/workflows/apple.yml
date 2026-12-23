@@ -68,6 +68,7 @@ jobs:
   lint:
     name: lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: swift-format lint
@@ -108,6 +109,7 @@ jobs:
   contracts:
     name: contracts
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -121,15 +123,10 @@ jobs:
   unit-macos:
     name: unit-macos
     runs-on: xcode-27
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
+      - uses: ./.github/actions/select-xcode272
       - name: swift version
         id: swift
         run: echo "version=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
@@ -166,6 +163,7 @@ jobs:
   unit-linux:
     name: unit-linux
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     container: swift:6.4.2-noble
     steps:
       - uses: actions/checkout@v7
@@ -237,22 +235,24 @@ jobs:
           key: xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
             xcode-cas-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.xcode.outputs.swift }}-
-      - name: cache Developer build intermediates
-        uses: actions/cache@v6
+      - name: restore Developer build intermediates
+        id: developer-intermediates
+        uses: actions/cache/restore@v6
         with:
           path: |
             apps/apple/build/e2e/Build/Intermediates.noindex
             apps/apple/build/e2e/SourcePackages
-          # Generation suffix: one cache generation per workflow run (the
-          # saving run's run_id — main runs save on main, PR runs on the
-          # PR ref). Restore falls back first
-          # to the same content hash under an earlier generation, then to
-          # the stable family prefix. Stale generations are pruned by
-          # cache-prune.yml, which keeps one previous generation.
-          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
+          key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
             xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
+      - name: save Developer build intermediates
+        if: github.ref == 'refs/heads/main' && steps.developer-intermediates.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            apps/apple/build/e2e/Build/Intermediates.noindex
+            apps/apple/build/e2e/SourcePackages
+          key: ${{ steps.developer-intermediates.outputs.cache-primary-key }}
       - name: build for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
@@ -1188,13 +1188,6 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       # Interaction leg consumes the producer artifact (see needs: above):
@@ -1792,13 +1785,6 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
       - name: download the Developer products (interaction)
@@ -2069,13 +2055,8 @@ jobs:
         ClickMarker
     steps:
       - uses: actions/checkout@v7
-      - name: select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          version="$(xcodebuild -version)"
-          grep -qx 'Xcode 27.2' <<< "$version"
-          grep -qx 'Build version 27B52' <<< "$version"
+      - uses: ./.github/actions/select-xcode272
+        id: xcode
       - name: stub Developer.xcconfig for xcodegen
         working-directory: apps/apple
         run: |
@@ -2083,11 +2064,6 @@ jobs:
             cp Config/Developer.xcconfig.example Config/Developer.xcconfig
           fi
       - uses: ./.github/actions/install-xcodegen
-      - name: xcode version
-        id: xcode
-        run: |
-          version="$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: swift version
         id: swift
         run: |
@@ -2102,32 +2078,37 @@ jobs:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             ~/.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('packages/*/Package.resolved') }}
+          key: swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('packages/*/Package.resolved') }}
           restore-keys: |
-            swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+            swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
       # Caching the intermediates and the package checkouts reuses dependency
       # modules and unchanged object files. The products are not cached, so
       # the guard always inspects a binary linked in this run.
-      - name: cache Release build intermediates
-        uses: actions/cache@v6
+      - name: restore Release build intermediates
+        id: release-intermediates
+        uses: actions/cache/restore@v6
         with:
           path: |
             apps/apple/build/release/Build/Intermediates.noindex
             apps/apple/build/release/SourcePackages
-          # Generation suffix as in the Developer intermediates cache:
-          # one generation per workflow run, stable restore prefixes,
-          # stale generations pruned by cache-prune.yml.
-          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
+          key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
-            xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
+            xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
+      - name: save Release build intermediates
+        if: github.ref == 'refs/heads/main' && steps.release-intermediates.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            apps/apple/build/release/Build/Intermediates.noindex
+            apps/apple/build/release/SourcePackages
+          key: ${{ steps.release-intermediates.outputs.cache-primary-key }}
       - name: cache compilation cache
         uses: actions/cache@v6
         with:
           path: apps/apple/build/release/CompilationCache.noindex
-          key: xcode-cas-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
+          key: xcode-cas-release-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.swift.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}
           restore-keys: |
-            xcode-cas-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ steps.swift.outputs.version }}-
+            xcode-cas-release-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ steps.swift.outputs.version }}-
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
