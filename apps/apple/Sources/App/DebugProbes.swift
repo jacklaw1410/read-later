@@ -4,13 +4,6 @@ import Foundation
 import QuartzCore
 import ReadLaterCore
 
-/// Debug- and Developer-only probes for the device latency runs
-/// (`read-later-research/spec/device-verification-latency.md`, section 3 and 5).
-/// Compiled out of Production Release. Launch arguments turn them on:
-///
-///   --debug.marker=<count>   plays <count> clicks, one per second, starting 2 s
-///                            after launch. Each click logs `marker.request`.
-///   --debug.frames           logs `frame.second` once per second (iOS only).
 @MainActor
 enum DebugProbes {
     private static let markerPrefix = "--debug.marker="
@@ -29,9 +22,6 @@ enum DebugProbes {
     }
 }
 
-/// Plays a 10 ms, 1 kHz click. The `host` field is `CACurrentMediaTime()` at
-/// the request, and `outputLatency` is the session output latency. The clock
-/// analysis uses both: the click's onset is at `host + outputLatency`.
 @MainActor
 final class ClickMarker {
     static let shared = ClickMarker()
@@ -76,7 +66,7 @@ final class ClickMarker {
     }
 
     private func makeClick(format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let frames = AVAudioFrameCount(sampleRate / 100)  // 10 ms
+        let frames = AVAudioFrameCount(sampleRate / 100)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
               let samples = buffer.floatChannelData?[0] else { return nil }
         buffer.frameLength = frames
@@ -103,8 +93,6 @@ final class ClickMarker {
 }
 
 #if os(iOS)
-/// Counts display-link ticks. Logs frames per second and the longest gap
-/// between ticks in each second (M5).
 @MainActor
 final class FrameCounter: NSObject {
     static let shared = FrameCounter()

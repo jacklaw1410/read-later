@@ -3,8 +3,6 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Typed download failure so the installer maps each transport outcome to
-/// its state instead of collapsing everything to one failure.
 public enum PackDownloadError: Error, Sendable, Equatable {
     case network(reason: String)
     case registry(status: Int)
@@ -12,7 +10,6 @@ public enum PackDownloadError: Error, Sendable, Equatable {
 }
 
 extension PackDownloadError {
-    /// Each transport outcome names its state; nothing collapses to one failure.
     public var installState: InstallState {
         switch self {
         case .network:
@@ -25,16 +22,10 @@ extension PackDownloadError {
     }
 }
 
-/// Walks offered → downloading → verifying → installed, plus cancel → paused
-/// and resume. No real network: the caller injects the `download` closure, so
-/// tests pass bytes and production passes URLSession.
 public actor PackInstaller {
     public typealias Progress = @Sendable (Int, Int) -> Void
 
-    /// Streams the archive to `destination`, continuing from `resumeOffset`
-    /// kept bytes, and reports (received, total) as it goes.
     public typealias DownloadFile = @Sendable (URL, URL, Int, Progress) async throws -> Void
-    /// Builds the on-disk lookup index from verified archive bytes.
     public typealias BuildIndex = @Sendable (URL, URL) async throws -> URL
 
     private let manifest: PackManifest
@@ -63,9 +54,6 @@ public actor PackInstaller {
         self.freeSpace = { _ in nil }
     }
 
-    /// File-backed install: streams to `<directory>/<id>.pack.gz`, verifies
-    /// the sha256, then builds the on-disk index. The demo path above keeps
-    /// its in-memory API; this is the production path for the real pack.
     public init(
         manifest: PackManifest,
         initialState: InstallState = .offered,
@@ -85,9 +73,6 @@ public actor PackInstaller {
         self.freeSpace = freeSpace
     }
 
-    /// Starts (or restarts) the download. A start from `offered` or
-    /// `updateAvailable` is a new download and resets the byte count; a
-    /// resume from `paused` keeps it.
     @discardableResult
     public func start(url: URL, progress: Progress = { _, _ in }) async -> InstallState {
         if state == .offered || isUpdateAvailable {
@@ -99,7 +84,6 @@ public actor PackInstaller {
         return await run(url: url, progress: progress)
     }
 
-    /// Cancel a running download. Keeps the byte count for a later resume.
     public func cancel() -> InstallState {
         if state == .downloading {
             cancelled = true
@@ -108,7 +92,6 @@ public actor PackInstaller {
         return state
     }
 
-    /// Resume a paused download from the kept byte count.
     @discardableResult
     public func resume(url: URL, progress: Progress = { _, _ in }) async -> InstallState {
         guard state == .paused else { return state }
@@ -116,7 +99,6 @@ public actor PackInstaller {
         return await run(url: url, progress: progress)
     }
 
-    /// Report that the index build failed on verified bytes.
     public func reportIndexFailure() -> InstallState {
         if state == .verifying {
             state = tryAdvance(to: .failedCorrupt)
@@ -124,11 +106,6 @@ public actor PackInstaller {
         return state
     }
 
-    // MARK: - File-backed install (real pack)
-
-    /// Starts (or restarts) the file-backed download into `directory`. A
-    /// start from `offered` or `updateAvailable` is a new download and
-    /// deletes any partial file; a start from `paused` keeps it.
     @discardableResult
     public func start(url: URL, directory: URL, progress: Progress = { _, _ in }) async -> InstallState {
         let resuming = state == .paused
@@ -141,7 +118,6 @@ public actor PackInstaller {
         return await runFile(url: url, directory: directory, resuming: resuming, progress: progress)
     }
 
-    /// Resumes a paused download from the kept partial file.
     @discardableResult
     public func resume(url: URL, directory: URL, progress: Progress = { _, _ in }) async -> InstallState {
         guard state == .paused else { return state }
@@ -164,8 +140,6 @@ public actor PackInstaller {
         transferredBytes = offset
         totalBytes = manifest.sizeBytes
 
-        // Disk precheck against the bytes still missing. A known shortage
-        // stops the run before the first byte; unknown stays permissive.
         if let free = freeSpace(directory), free < Int64(manifest.sizeBytes - offset) {
             return move(to: .failedDisk)
         }
@@ -199,8 +173,6 @@ public actor PackInstaller {
         case .match:
             break
         case .mismatch:
-            // A mismatch is never shown as a hit: the partial file goes and
-            // the card shows the "failed its check" state.
             discard(archive)
             return move(to: .failedHash)
         }
@@ -211,10 +183,6 @@ public actor PackInstaller {
             discard(archive)
             return move(to: .failedCorrupt)
         }
-        // The archive has served its purpose: the index is built. Removing it
-        // gives the disk back; a later update downloads its own archive. A
-        // paused download keeps its partial file so resume still works — this
-        // line only runs on success.
         try? FileManager.default.removeItem(at: archive)
         return move(to: .installed(version: manifest.version))
     }
@@ -227,8 +195,6 @@ public actor PackInstaller {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
     }
 
-    /// A failed verification leaves no bytes behind for the next attempt to
-    /// mistake for a pack. A later retry is a new download.
     private func discard(_ url: URL) {
         try? FileManager.default.removeItem(at: url)
         transferredBytes = 0

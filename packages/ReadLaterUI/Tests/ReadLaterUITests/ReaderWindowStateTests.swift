@@ -62,8 +62,6 @@ final class ReaderWindowStateTests: XCTestCase {
         )
     }
 
-    // MARK: - Visible and prepared ranges
-
     func testVisibleAndPreparedRangesAreSeparate() {
         let layout = layout()
         let visible = layout.visibleRange
@@ -105,8 +103,6 @@ final class ReaderWindowStateTests: XCTestCase {
         }
         XCTAssertTrue(foundVisibleShiftInsidePrepared)
     }
-
-    // MARK: - Chunked mounting
 
     func testPreparedSlotsMountInBoundedChunksAcrossTurns() {
         let layout = layout(blockCount: 80)
@@ -174,8 +170,6 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertLessThan(backwardNext!, visible.lowerBound)
     }
 
-    // MARK: - Following prefetch
-
     func testFollowingPrefetchesNextSlotBeyondPreparedWindow() {
         let layout = layout(anchor: .block(20))
         let prepared = layout.preparedRange!
@@ -221,8 +215,6 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertEqual(expectedCorrection, 0, accuracy: 0.01)
         XCTAssertEqual(layout.slot(for: nextID)?.isMeasured, true)
     }
-
-    // MARK: - Height cache and width changes
 
     func testMeasuredHeightsCacheByBlockIDAndWidth() {
         var layout = layout(blockCount: 10)
@@ -329,8 +321,6 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertTrue(visibleIDs.isSubset(of: mounts.mountedIDs))
     }
 
-    // MARK: - Scrub coalescing
-
     func testScrubCoalescerDeliversOnlyNewestTargetPerFrame() {
         var coalescer = ReaderScrubCoalescer()
         XCTAssertFalse(coalescer.submit(.block(1)))
@@ -368,8 +358,6 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertFalse(coalescer.isCurrent(next))
     }
 
-    // MARK: - Accessibility window mounting
-
     func testAccessibilityTargetMountsBeforeVisibleNeighboursWithinBudget() {
         var layout = layout(
             blockCount: 40,
@@ -390,8 +378,6 @@ final class ReaderWindowStateTests: XCTestCase {
         XCTAssertTrue(mounts.mountedIDs.contains(target))
         XCTAssertTrue(mounts.hasPending, "visible neighbours fill after the focused target")
     }
-
-    // MARK: - Viewport coalescing
 
     func testWidthAndLiveResizeReportsCoalesceToLatestSize() {
         var coalescer = ReaderViewportCoalescer()

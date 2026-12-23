@@ -3,15 +3,6 @@ import Observation
 import ReadLaterCore
 import ReadLaterPacks
 
-/// The installed dictionary, shared by the reader and the Settings pane.
-///
-/// One object owns the install, so the miss card and Settings cannot disagree
-/// about whether a pack is present. The fact is persisted, because an install
-/// that forgets itself on relaunch is not an install.
-///
-/// Two sources answer lookups: the installed real pack from the R2 registry,
-/// and the bundled demo pack while nothing is installed. The reading path
-/// never touches the network either way.
 @MainActor
 @Observable
 final class PackRegistry: CapabilityPacks {
@@ -62,30 +53,20 @@ final class PackRegistry: CapabilityPacks {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
     }
 
-    /// Starts the install, or resumes a paused one. A second call while a
-    /// run is in flight is ignored; the card path awaits `install()` below.
     func startInstall() {
         guard installTask == nil, !isInstalled else { return }
         installTask = Task { await runInstall() }
     }
 
-    /// Cancels a running download. The partial file stays, so the next
-    /// `startInstall` resumes instead of restarting.
     func cancelInstall() {
         installTask?.cancel()
     }
 
-    /// The card path: starts the install and waits for it. No progress UI;
-    /// the card re-resolves when the pack lands.
     func install() async {
         startInstall()
         await installTask?.value
     }
 
-    /// Asks the registry whether a newer pack exists. Called when Settings ›
-    /// Dictionaries opens, never at launch and never on the tap path. A
-    /// fetch inside the last five minutes is reused. A failed fetch shows
-    /// nothing and says nothing: the installed pack keeps working.
     func checkForUpdate() async {
         guard let installed = installedVersion, store != nil else { return }
         if let last = lastUpdateCheck, Date().timeIntervalSince(last) < 300 { return }
@@ -137,9 +118,6 @@ final class PackRegistry: CapabilityPacks {
             return
         }
 
-        // A paused installer is reused so resume continues the partial file.
-        // Any other state starts fresh: a retry after a failure is a new
-        // download, and a new version is a new installer.
         if await installer?.state != .paused || installerVersion != manifest.version {
             installer = PackInstaller(
                 manifest: manifest,
@@ -203,8 +181,6 @@ final class PackRegistry: CapabilityPacks {
         totalBytes = total
     }
 
-    /// Removes the pack. The reader keeps working; the demo answers and the
-    /// offer returns.
     func remove() {
         store = nil
         installedVersion = nil
@@ -223,15 +199,11 @@ final class PackRegistry: CapabilityPacks {
         }
     }
 
-    /// Records the reader's permanent choice not to install. Persisted, so
-    /// the offer does not return on relaunch.
     func declineOffer() {
         offerDeclined = true
         defaults.set(true, forKey: declinedKey)
     }
 
-    /// Discards a paused download's partial file. The offer returns; a later
-    /// install is a new download.
     func removePartial() {
         if let directory = Self.packsDirectory() {
             try? FileManager.default.removeItem(
@@ -245,11 +217,6 @@ final class PackRegistry: CapabilityPacks {
         totalBytes = 0
     }
 
-    /// The real pack first, the bundled demo while nothing is installed.
-    /// Case-insensitive; `café` resolves to the `cafe` row with the stored
-    /// headword as the subtitle. Pointer glosses resolve through the base
-    /// word the same way. The gloss is card-ready: the three rendering rules
-    /// already ran in the packs package, never in a view.
     func lookup(_ word: String) -> LookupResult? {
         if let display = store?.displayEntry(for: word) {
             return LookupResult(
@@ -267,7 +234,6 @@ final class PackRegistry: CapabilityPacks {
 }
 
 private extension InstallState {
-    /// Only the two failures the reader can act on get a sentence here.
     var settingsDescription: String {
         switch self {
         case .failedNetwork: return "The dictionary could not be downloaded."
@@ -279,9 +245,6 @@ private extension InstallState {
     }
 }
 
-/// Carries progress reports from the installer's `@Sendable` closure back to
-/// the registry on the main actor. The weak reference keeps the registry
-/// owning the run, not the other way round.
 private struct ProgressBox: @unchecked Sendable {
     weak var registry: PackRegistry?
 }

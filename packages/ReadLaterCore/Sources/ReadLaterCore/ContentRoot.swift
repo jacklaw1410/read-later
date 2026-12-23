@@ -1,31 +1,7 @@
 import Foundation
 import SwiftSoup
 
-/// Picks the article body out of a page, so the block walk sees the article
-/// and not the page around it.
-///
-/// The scoring is a port of Mozilla's Readability (`_grabArticle`), commit for
-/// version 0.6.0. The upstream file is kept at `vendor/readability/Readability.js`
-/// with its sha256, so a reader can compare a constant against its source.
-/// Swift has no DOM, and Readability.js needs one, so the JS cannot run here:
-/// the constants and the shape of the scoring are copied, and the DOM work is
-/// done with SwiftSoup.
-///
-/// What is copied:
-///
-/// - a text score of `1 + commas + min(chars / 100, 3)`, added to the parent
-///   and half of it to the grandparent;
-/// - a class and id weight of +25 for a content word and -25 for a chrome word;
-/// - the climb to a parent while its score is above a third of the best score;
-/// - sibling inclusion at a fifth of the best score, plus long low-link
-///   paragraphs.
-///
-/// What is not copied: Readability's DOM rewriting (it builds a new article
-/// element), its image cleaning, and its retry passes. This code selects roots
-/// only. The block walker still owns what becomes a block.
 public enum ContentRoot {
-    /// Class and id words that mark chrome. From `unlikelyCandidates` and
-    /// `negativeRe` in the upstream file.
     static let chromeWords: [String] = [
         "combx", "comment", "community", "disqus", "extra", "footer", "foot",
         "gdpr", "header", "legends", "menu", "related", "remark", "replies",
@@ -35,32 +11,22 @@ public enum ContentRoot {
         "tool", "widget", "promo", "outbrain", "hidden",
     ]
 
-    /// Class and id words that mark content. From `positiveRe` upstream.
     static let contentWords: [String] = [
         "article", "body", "content", "entry", "main", "page", "post",
         "text", "blog", "story",
     ]
 
-    /// Tag names Readability never scores. It removes them before scoring.
     static let skipTags: Set<String> = [
         "html", "body", "head", "title", "script", "style", "link", "meta",
         "nav", "aside", "footer", "header", "form", "iframe", "svg", "button",
         "input", "select", "textarea",
     ]
 
-    /// Returns the roots to walk, in document order.
-    ///
-    /// Usually one element. When the article is split across siblings, several.
-    /// Falls back to the whole body when nothing scores, because losing the page
-    /// is worse than reading some chrome.
     public static func roots(in body: Element) -> [Element] {
         var scores: [ObjectIdentifier: Double] = [:]
         var elements: [ObjectIdentifier: Element] = [:]
 
         func addScore(_ element: Element, _ score: Double) throws {
-            // Only content inside the body is a root candidate. Scored text that
-            // sits above the body would let the climb leave the body and walk
-            // `<head>`, which put the page title in as a prose block.
             if element === body || skipTags.contains(element.tagNameNormal()) { return }
             let key = ObjectIdentifier(element)
             let weight = classWeight(of: element)
@@ -93,8 +59,6 @@ public enum ContentRoot {
             return [body]
         }
 
-        // Climb while the parent keeps most of the score: a wrapper div that
-        // holds the article is a better root than the first paragraph's parent.
         var topScore = best.value
         let threshold = topScore / 3
         while let parent = top.parent(), parent != body, let parentScore = scores[ObjectIdentifier(parent)] {
@@ -114,18 +78,12 @@ public enum ContentRoot {
                 if skipTags.contains(sibling.tagNameNormal()) { continue }
                 if isUnlikely(sibling) { continue }
                 let tag = sibling.tagNameNormal()
-                // F19 1.9: headings speak, so a heading beside the article
-                // root is a landmark, not chrome. Short text is expected;
-                // the unlikely filter above still drops rail headings.
                 if ["h1", "h2", "h3", "h4", "h5", "h6"].contains(tag) {
                     if !normalise((try? sibling.text()) ?? "").isEmpty {
                         roots.append(sibling)
                     }
                     continue
                 }
-                // F19 1.14: a figure beside the article root carries the
-                // argument on pages where images matter. Keep it when it
-                // holds an image or real text; classed rails stay out above.
                 if tag == "figure" || tag == "img" {
                     let hasImg = tag == "img" || !(((try? sibling.select("img")) ?? Elements()).isEmpty())
                     let text = normalise((try? sibling.text()) ?? "")
@@ -134,9 +92,6 @@ public enum ContentRoot {
                     }
                     continue
                 }
-                // F19 1.13: a list beside the article root is content, not
-                // chrome. Link-dense menu lists stay out via the density
-                // check; the unlikely filter above already drops classed rails.
                 if ["ul", "ol", "dl"].contains(tag) {
                     let text = normalise((try? sibling.text()) ?? "")
                     let items = ((try? sibling.select("li, dt, dd")) ?? Elements())
@@ -150,9 +105,6 @@ public enum ContentRoot {
                     }
                     continue
                 }
-                // F19 1.15: a data table beside the article root keeps its
-                // rows instead of flattening. process() sorts layout frames
-                // from data tables, so the root rule only asks for real text.
                 if tag == "table" || ((try? sibling.attr("role")) ?? "").lowercased() == "table" {
                     if normalise((try? sibling.text()) ?? "").count >= 40 {
                         roots.append(sibling)
@@ -171,9 +123,6 @@ public enum ContentRoot {
                     }
                 }
             }
-            // Siblings iterate in document order but `top` was prepended, so
-            // a heading before the first paragraph would read after it.
-            // Restore document order: the wash and the voice follow this list.
             let order = siblings.map { ObjectIdentifier($0) }
             roots.sort {
                 (order.firstIndex(of: ObjectIdentifier($0)) ?? 0)
@@ -192,7 +141,6 @@ public enum ContentRoot {
         return weight
     }
 
-    /// A node whose class, id or attributes say it is not the article.
     static func isUnlikely(_ element: Element) -> Bool {
         let tag = element.tagNameNormal()
         if skipTags.contains(tag) { return true }

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Strip above the player during playback while auto-scroll is held. One
-/// pill, one button.
 public struct HoldResumeControl: View, Equatable {
     private let isHeld: Bool
     private let isPlaying: Bool
@@ -13,9 +11,6 @@ public struct HoldResumeControl: View, Equatable {
         self.onResume = onResume
     }
 
-    /// Data-only: the action closure is ignored in equality, so a parent that
-    /// re-evaluates for another reason does not re-run this control. Call sites
-    /// apply `.equatable()`.
     nonisolated public static func == (lhs: HoldResumeControl, rhs: HoldResumeControl) -> Bool {
         lhs.isHeld == rhs.isHeld && lhs.isPlaying == rhs.isPlaying
     }
@@ -54,11 +49,6 @@ public struct HoldResumeControl: View, Equatable {
     }
 }
 
-/// Quiet wash resume control. Shown whenever the wash is off-screen while
-/// playback is paused; the Hold resume control covers the held case during
-/// playback. Same surface, ink, edge and chip type as the Hold resume
-/// control, so the two read as one control. The tap is the explicit user
-/// action that scrolls back; play alone never yanks.
 public struct WashResumeControl: View, Equatable {
     private let onReturn: () -> Void
 
@@ -66,9 +56,6 @@ public struct WashResumeControl: View, Equatable {
         self.onReturn = onReturn
     }
 
-    /// No data: every instance is identical. The parent gates visibility, so
-    /// the control itself never distinguishes a re-evaluation. Call sites apply
-    /// `.equatable()`.
     nonisolated public static func == (lhs: WashResumeControl, rhs: WashResumeControl) -> Bool {
         true
     }

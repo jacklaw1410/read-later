@@ -6,11 +6,7 @@ import Crypto
 import Foundation
 import ReadLaterCore
 
-/// Splits pasted text into paragraphs. One paragraph becomes one prose block.
 public enum PasteLoader {
-    /// Splits text on one or more blank lines, collapses internal newlines to
-    /// a space, and returns a document sourced as pasted text. Empty input
-    /// returns nil.
     public static func document(from text: String, title: String?) -> Document? {
         let paragraphs = Self.paragraphs(from: text)
         guard !paragraphs.isEmpty else { return nil }
@@ -36,8 +32,6 @@ public enum PasteLoader {
         )
     }
 
-    /// Splits on blank lines, trims each line, and joins wrapped lines with
-    /// one space. Blank lines and stray spaces never produce empty blocks.
     public static func paragraphs(from text: String) -> [String] {
         var out: [String] = []
         var current: [String] = []
@@ -58,8 +52,6 @@ public enum PasteLoader {
         return out
     }
 
-    /// The first words of the text, trimmed to six words with an ellipsis.
-    /// Short text keeps its words with no ellipsis.
     public static func derivedTitle(from text: String) -> String {
         let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard words.count > 6 else { return words.joined(separator: " ") }

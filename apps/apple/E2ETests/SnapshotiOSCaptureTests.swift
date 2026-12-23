@@ -4,10 +4,6 @@ import Foundation
 import ImageIO
 import XCTest
 
-/// Proves the Developer iOS simulator binary accepts the shared
-/// `--debug.snapshot` flag and writes the documented PNG set. The e2e-full job
-/// runs this on the pinned iPhone 17 simulator, so it executes the capture-path
-/// criterion instead of inferring it from a build.
 final class SnapshotiOSCaptureTests: XCTestCase {
     private let expectedCaptures = [
         "01-entry.png", "01b-library.png", "01c-settings.png", "02-entry-progress.png",
@@ -47,9 +43,6 @@ final class SnapshotiOSCaptureTests: XCTestCase {
         let app = try launch(root: root)
         defer { app.terminate() }
 
-        // Wait on the terminal marker rather than on a capture file. A
-        // readiness failure writes the failure marker, so the wait ends when
-        // the harness has an outcome instead of after a fixed long deadline.
         guard let markerPath = waitForMarker(in: directory, timeout: 180) else {
             XCTFail("the snapshot harness wrote no terminal marker")
             return
@@ -69,8 +62,6 @@ final class SnapshotiOSCaptureTests: XCTestCase {
         XCTAssertEqual(marker.status, "complete")
         XCTAssertEqual(marker.captured, expectedCases)
         XCTAssertGreaterThan(markerScale, 0)
-        // The iOS harness captures the real app window at the simulator's
-        // native screen bounds and scale, not a pinned macOS content frame.
         XCTAssertEqual(markerWidth, screenPixels.width)
         XCTAssertEqual(markerHeight, screenPixels.height)
 
@@ -101,10 +92,6 @@ final class SnapshotiOSCaptureTests: XCTestCase {
             XCTAssertEqual(height, markerHeight, "\(name) differs from the marker height")
         }
 
-        // Presentation sheets live in the same window on iOS, so their
-        // captures must show the sheet over the entry screen, not the parent
-        // window alone. A bare comparison of PNG bytes or dimensions cannot
-        // prove that; compare decoded pixels from this run only (no baseline).
         let entry = try raster(named: "01-entry.png", in: directory)
         let library = try raster(named: "01b-library.png", in: directory)
         let settings = try raster(named: "01c-settings.png", in: directory)
@@ -122,8 +109,6 @@ final class SnapshotiOSCaptureTests: XCTestCase {
             "the library and settings captures are indistinguishable"
         )
 
-        // A forced readiness failure must surface as a failed run, not as a
-        // silently missing capture that only the deadline notices.
         app.terminate()
         _ = app.wait(for: .notRunning, timeout: 10)
         let forcedRoot = FileManager.default.temporaryDirectory
@@ -168,16 +153,11 @@ final class SnapshotiOSCaptureTests: XCTestCase {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
         let app = XCUIApplication()
-        // The snapshot harness owns appearance, motion, and locale, so no
-        // capture depends on host settings or debug overrides. The e2e preset
-        // resets defaults and store.
         app.launchArguments = [
             "--debug.preset=e2e",
             "--debug.snapshot=\(directory.path)",
             "--debug.storeDir=\(store.path)",
         ]
-        // Redirect Application Support so the pack remove/install and defaults
-        // stay in the temporary home, not the runner's real profile.
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         for (key, value) in extraEnvironment {
             app.launchEnvironment[key] = value
@@ -186,8 +166,6 @@ final class SnapshotiOSCaptureTests: XCTestCase {
         return app
     }
 
-    /// Derives the expected pixel size from a full-screen simulator screenshot,
-    /// not from a hard-coded device resolution.
     private func simulatorScreenPixels() throws -> (width: Int, height: Int) {
         let screenshot = XCUIScreen.main.screenshot().pngRepresentation
         XCTAssertTrue(screenshot.starts(with: pngSignature), "the screen screenshot is not a PNG")

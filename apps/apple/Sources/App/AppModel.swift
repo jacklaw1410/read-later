@@ -3,28 +3,15 @@ import ReadLaterCore
 import ReadLaterStore
 import ReadLaterUI
 
-/// Holds the observable app state and the reader-facing wording. The document
-/// and library work lives in `DocumentController`; this type applies the
-/// controller's typed outcomes to the state the views read.
 @MainActor
 @Observable
 final class AppModel {
     private(set) var session: ReaderSession?
-    /// The browse list: every started article, newest first.
     private(set) var library: [ReadingPosition] = []
-    /// One line the library view shows when an action fails.
     private(set) var libraryMessage: String?
-    /// Ingress name for the Reader-entry event. Every open names its path.
     private(set) var readerSource: EntrySource = .library
-    /// Changes on every open, so SwiftUI builds fresh Reader state per open.
     private(set) var openToken = 0
-    /// One line the reader shows after an open that reset the place: the
-    /// rewrite gate or a lost library row. Separate from `libraryMessage`
-    /// because the library sheet closes the moment the reader opens, so a
-    /// library line would never be seen (and would go stale there).
     private(set) var readerNotice: String?
-    /// The root's two sheets. The model owns them so the open paths and the
-    /// snapshot harness raise the same screens the buttons raise.
     var isLibraryPresented = false
     var isSettingsPresented = false
 
@@ -39,8 +26,6 @@ final class AppModel {
         refreshLibrary()
     }
 
-    /// The one place the voice is chosen. Production always gets the system
-    /// synthesizer; a debug launch can substitute the scripted voice.
     @MainActor
     private static func makeSpeech(telemetry: TelemetryHub) -> SpeechController {
         #if DEBUG || DEVELOPER
@@ -70,10 +55,7 @@ final class AppModel {
 
     func openLatestSavedPlace() async {
         guard session == nil else { return }
-        // A read failure before any open is named unconditionally; every
-        // other path keeps the first failure of the attempt.
         let outcome = await controller.openLatestSavedPlace(current: session)
-        // A different open may have landed while the saved page was re-planned.
         guard session == nil else { return }
         apply(outcome, forceError: true)
     }
@@ -104,10 +86,6 @@ final class AppModel {
         apply(controller.forget(row))
     }
 
-    /// Marks or unmarks the open article finished. Returns the applied value:
-    /// the session flips its label only on true, so the menu and the library
-    /// checkmark read the same write. A failure names itself under the
-    /// chrome, where the reader is looking.
     @discardableResult
     func setMarkedFinished(_ marked: Bool) -> Bool {
         guard let session else { return false }
@@ -123,12 +101,6 @@ final class AppModel {
         controller.flushPosition(session: session)
     }
 
-    // MARK: - Applying outcomes
-
-    /// Applies what landed after an open returned: the save's notice, the
-    /// absorb's failure and the list read that ran after the row existed.
-    /// Only the document still open may take it — a reader that closed, or
-    /// a newer open, keeps its own line.
     private func openRowLanded(_ result: OpenRowResult) {
         guard session?.document.id == result.documentID else { return }
         if let notice = result.notice,
@@ -146,19 +118,12 @@ final class AppModel {
     private func apply(_ outcome: OpenOutcome, forceError: Bool = false) {
         if let session = outcome.session {
             self.session = session
-            // The session names the intent; the model owns the store write,
-            // the library refresh and the failure line. Wired on every open so
-            // a new session cannot inherit a stale closure.
             session.onMarkFinished = { [weak self] marked in
                 self?.setMarkedFinished(marked) ?? false
             }
             openToken += 1
             readerSource = outcome.source
-            // open() clears the notice, and this open's own notice replaces
-            // it. A failed path leaves the previous notice alone.
             readerNotice = outcome.notice.map { Self.copy($0) }
-            // A successful open re-lists, so a stale sheet message from an
-            // earlier action clears here; its own failure sets below.
             libraryMessage = nil
         }
         if let error = outcome.error {
@@ -167,9 +132,6 @@ final class AppModel {
             }
         }
         apply(outcome.library)
-        // The late row work has no owner until it lands: await it here, once
-        // per open. The token check drops a result whose open was replaced
-        // while the save queue ran.
         if let late = outcome.late {
             let token = openToken
             Task { @MainActor [weak self] in

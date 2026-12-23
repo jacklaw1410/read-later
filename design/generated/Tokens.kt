@@ -1,4 +1,3 @@
-// Generated from design/tokens.json by tools/tokens (readlater-tokens). Do not edit.
 package app.readlater.design
 
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,7 +10,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** Semantic colours. The component layer is Compose; these are layer 2. */
 interface ReadLaterTokens {
     val pagePaper: Color, val pageSurface: Color, val pageRaised: Color, val textBody: Color, val textMeta: Color, val lineHair: Color, val brandLink: Color, val actionFill: Color, val actionInk: Color, val ghostFill: Color, val washFill: Color, val washInk: Color, val rulePaused: Color, val ruleRing: Color, val markSelected: Color, val markSaved: Color, val markSavedFill: Color, val skipSurface: Color, val skipBorder: Color, val skipInk: Color, val chipSurface: Color, val chipInk: Color, val chipBorder: Color, val codeInlineSurface: Color, val markCoincide: Color, val veilScrim: Color, val holdSurface: Color, val holdInk: Color, val holdBorder: Color
 }
@@ -84,7 +82,6 @@ object DarkTokens : ReadLaterTokens {
 @ReadOnlyComposable
 fun tokens(): ReadLaterTokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
 
-/** Layer 2 sizes. Android scales these with sp where text is involved. */
 object Space {
     val inlineGap = 4.dp
     val controlGap = 8.dp
@@ -97,7 +94,6 @@ object Space {
     val innerRadius = 8.dp
     val buttonRadius = 10.dp
     val cardRadius = 12.dp
-    // provisional: sheet
     val sheetRadius = 16.dp
     val pillRadius = 999.dp
     val minTarget = 44.dp
@@ -109,7 +105,6 @@ object Space {
     val sheetHeader = 58.dp
 }
 
-/** Layer 2 type sizes. Compose builds its own TextStyle from these. */
 object TypeScale {
     val bodySize = 19.sp
     val bodyLine = 31.sp
@@ -121,10 +116,8 @@ object TypeScale {
     val lookupWordSize = 22.sp
     val glossSize = 17.sp
     val chipSize = 10.sp
-    /** Tracking in em: multiply by the size. */
     val chipTracking = 0.088.em
     val eyebrowSize = 11.sp
-    /** Tracking in em: multiply by the size. */
     val eyebrowTracking = 0.08.em
     val codeSize = 12.sp
     val noteSize = 14.sp
@@ -132,7 +125,6 @@ object TypeScale {
     val iconSize = 20.sp
 }
 
-/** Layer 2 motion: milliseconds plus the curve, not its name. */
 object Motion {
     const val wash = 150L
     val washEasing = LinearEasing

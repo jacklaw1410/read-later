@@ -1,8 +1,5 @@
 import Foundation
 
-/// Checks the spoken plan invariant: every utterance must be an exact
-/// character slice of its block's text. Returns every violation, not the
-/// first, so one load reports the full damage.
 enum SpokenPlanCheck {
     static func violations(in blocks: [Block]) -> [InvariantViolation] {
         var out: [InvariantViolation] = []

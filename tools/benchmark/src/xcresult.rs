@@ -2,23 +2,16 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-/// One metric selected from the result bundle. `identifier` is the value Xcode
-/// writes into a baseline, which can differ from the manifest's selector.
 #[derive(Debug)]
 pub struct Measurement {
     pub identifier: String,
     pub values: Vec<f64>,
 }
 
-/// Read the measurements for one test and metric from
-/// `xcrun xcresulttool get test-results metrics --format json`.
-///
-/// `metric` matches the exact metric identifier, a display name such as
-/// `launch`, or the last dotted component of a signpost metric identifier.
 /// Failed tests named by an xcresult summary (`get test-results summary`).
 /// The metrics document carries no pass/fail field, so a failed run's
-/// samples are indistinguishable there (#173 N3): the summary is the only
-/// place a failure is recorded, and the exporter must not ingest it.
+/// samples are indistinguishable there: the summary is the only place a
+/// failure is recorded, and the exporter must not ingest it.
 pub fn measurements_excluding(
     json: &Value,
     test_filter: &str,
@@ -131,9 +124,6 @@ pub fn measurements_excluding(
     })
 }
 
-/// A result/status field naming a failure, when a document carries one.
-/// The metrics format sampled in CI carries none; this guards formats that
-/// do, and the summary path carries the load where they do not.
 fn failure_marker(value: &Value) -> bool {
     if value.get("failed").and_then(Value::as_bool) == Some(true) {
         return true;
@@ -144,10 +134,6 @@ fn failure_marker(value: &Value) -> bool {
         .any(|text| text.to_ascii_lowercase().contains("fail"))
 }
 
-/// Test identifiers a summary reports as failed. The summary document
-/// (`get test-results summary`) carries the list as `testFailures` objects;
-/// older spellings use `failures`. Any nested failure record naming its
-/// test counts too.
 pub fn failed_tests(summary: &Value) -> BTreeSet<String> {
     let mut failed = BTreeSet::new();
     for key in ["testFailures", "failures"] {
@@ -164,11 +150,11 @@ pub fn failed_tests(summary: &Value) -> BTreeSet<String> {
 }
 
 /// Identity of one failed test in a summary record, in the schema's own
-/// priority (round-1 review B1): `testIdentifierString` is the required
-/// string identity; the integer `testIdentifier` is deprecated and must
-/// never be read as one. Fallbacks: the class/method path of
-/// `testIdentifierURL`, then `targetName`/`testName`, then — for documents
-/// written before the string field existed — a string `testIdentifier`.
+/// priority: `testIdentifierString` is the required string identity; the
+/// integer `testIdentifier` is deprecated and must never be read as one.
+/// Fallbacks: the class/method path of `testIdentifierURL`, then
+/// `targetName`/`testName`, then — for documents written before the string
+/// field existed — a string `testIdentifier`.
 fn failure_identifier(failure: &Value) -> Option<String> {
     if let Some(identifier) = failure.get("testIdentifierString").and_then(Value::as_str) {
         return Some(identifier.to_string());
@@ -321,10 +307,6 @@ mod tests {
                 "measurements": [0.02, 0.03]
             }]}]
         }]);
-        // Real `get test-results summary` TestFailure schema: the integer
-        // `testIdentifier` is deprecated; identity is `testIdentifierString`
-        // (round-1 review B1). A passing run's summary carries an empty
-        // `testFailures` list, so this shape was never sampled in CI.
         let summary = json!({
             "result": "Failed",
             "failedTests": 1,

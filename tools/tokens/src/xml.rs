@@ -1,9 +1,3 @@
-//! A small XML well-formedness check.
-//!
-//! It exists to catch a broken generated XAML file without a dependency. It
-//! checks tag balance and quoting. It does not check the WinUI schema.
-
-/// Returns the first problem, or `Ok` when every tag opens and closes in order.
 pub fn check(text: &str) -> Result<(), String> {
     let bytes = text.as_bytes();
     let mut stack: Vec<String> = Vec::new();
@@ -49,7 +43,6 @@ pub fn check(text: &str) -> Result<(), String> {
         }
         let name = &text[name_start..cursor];
 
-        // Walk to the closing `>`, ignoring any inside an attribute value.
         let mut quote: Option<u8> = None;
         while cursor < bytes.len() {
             let byte = bytes[cursor];

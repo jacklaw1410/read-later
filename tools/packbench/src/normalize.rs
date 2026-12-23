@@ -1,16 +1,7 @@
-//! Fold a headword exactly as `PackIndexStore.normalize` does.
-//!
-//! The app stores each row under this folded form, so the benchmark must fold
-//! the same way or it would measure misses the app never sees.
-
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::canonical_combining_class;
 
-/// Lowercase, accent-folded, apostrophe-normalised. `café` and `CAFE` both
-/// reach the `cafe` row.
 pub fn normalize(word: &str) -> String {
-    // NFKD splits `é` into `e` plus a combining mark. Marks carry a
-    // non-zero combining class, so the filter below drops them.
     let folded: String = word
         .nfkd()
         .filter(|c| canonical_combining_class(*c) == 0)

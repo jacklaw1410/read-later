@@ -4,8 +4,6 @@ import FoundationNetworking
 #endif
 import ReadLaterCore
 
-/// One fetched page: the bytes the extractor reads, the status that decides a
-/// wall, and the URL that answered after redirects.
 public struct FetchedPage: Sendable, Equatable {
     public var html: String
     public var status: Int
@@ -18,9 +16,6 @@ public struct FetchedPage: Sendable, Equatable {
     }
 }
 
-/// What can stop a fetch. A page that answers `403` is not an error here: the
-/// extractor needs the status to call it a wall, so the status travels with the
-/// body and only the transport fails.
 public enum PageFetchError: Error, Equatable, Sendable {
     case notHTTP
     case tooLarge(Int)
@@ -32,8 +27,6 @@ public protocol PageFetching: Sendable {
     func fetch(_ url: URL) async throws -> FetchedPage
 }
 
-/// The app's only network call in the MVP: one page, over HTTPS, with a size
-/// cap and a timeout. No cookies are kept between loads, and no account exists.
 public struct URLSessionPageFetcher: PageFetching {
     public var maximumBytes: Int
     public var timeout: TimeInterval
@@ -57,8 +50,6 @@ public struct URLSessionPageFetcher: PageFetching {
             throw PageFetchError.notHTTP
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
-        // Publishers answer a request from a real reader. A bare URLSession
-        // agent gets a bot page from some of them, and a bot page is a wall.
         request.setValue(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
                 + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15 ReadLater/0.1",
@@ -87,19 +78,12 @@ public struct URLSessionPageFetcher: PageFetching {
         if !type.isEmpty, !type.contains("text/"), !type.contains("html"), !type.contains("xml") {
             throw PageFetchError.notText(type)
         }
-        // Latin-1 and GB18030 pages exist, and UTF-8 decoding of them gives
-        // replacement characters that read as no prose. The fallbacks keep the
-        // text that a browser would show.
         let html = String(data: data, encoding: .utf8)
             ?? String(data: data, encoding: .isoLatin1)
             ?? ""
         return FetchedPage(html: html, status: http.statusCode, url: http.url ?? url)
     }
 
-    /// Runs the request on a per-fetch session so a delegate can stamp the
-    /// header arrival (`fetch.headers`). The stored session's configuration is reused, so a
-    /// custom configuration still applies; the delegate cannot live on a
-    /// shared session.
     private func perform(_ request: URLRequest, url: URL) async throws -> (Data, HTTPURLResponse) {
         let delegate = FetchTimingDelegate(maximumBytes: maximumBytes, url: url, telemetry: telemetry)
         let configuration = session.configuration
@@ -113,9 +97,6 @@ public struct URLSessionPageFetcher: PageFetching {
     }
 }
 
-/// Stamps `fetch.headers` when the response headers arrive and accumulates the body.
-/// One instance per fetch; all mutable state is lock-guarded because the
-/// callbacks arrive off the caller's actor.
 private final class FetchTimingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let maximumBytes: Int

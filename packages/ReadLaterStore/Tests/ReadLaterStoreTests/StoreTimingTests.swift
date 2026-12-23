@@ -3,8 +3,6 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// M8 regression net: every store write logs one `store.write` event with
-/// its write kind, duration and thread. A new write method with no event fails here.
 @Suite("Store write timing (M8)")
 struct StoreTimingTests {
     @Test("Every write kind logs one store.write event")
@@ -20,7 +18,6 @@ struct StoreTimingTests {
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 3, source: "test")
         try store.setSaved(entryKey: LibraryIdentity.entryKey(for: document), saved: true)
-        // Changed-content refetch retires the old row and seeds the new one.
         var plan2 = makeSamplePlan()
         plan2.sourceSHA256 = "def"
         let document2 = Document(url: document.url, title: "Sample v2", plan: plan2)
@@ -35,13 +32,8 @@ struct StoreTimingTests {
         try store.releaseCopy(entryKey: LibraryIdentity.entryKey(for: document))
         try store.forget(entryKey: LibraryIdentity.entryKey(for: document))
         try store.deleteDocument(id: document.id)
-        // Last: the old row is gone above, so this only seeds the new hash
-        // row (saved carried from the captured old row).
         try store.supersedeOnRefetch(oldRow: oldRow, newDocument: document2, startWord: 1)
-        // Entry remove writes the tombstone; it covers every version.
         try store.forget(entryKey: LibraryIdentity.entryKey(for: document2))
-        // The single-row primitives stay covered: production routes through
-        // the combined clear, but the primitives still log their own ops.
         try store.clearOriginalURL(contentHash: Store.resumeKey(for: document2))
         try store.clearDocumentOriginalURL(documentID: document2.id)
 
@@ -54,14 +46,10 @@ struct StoreTimingTests {
             "position.forget", "document.delete", "position.supersede",
         ])
         #expect(events.allSatisfy { $0.fields["ms"] != nil && $0.fields["main"] != nil })
-        // The `main` flag only ever carries "1" (caller thread) or "0"
-        // (recorder queue): any other value means the tag broke.
         #expect(events.allSatisfy { $0.fields["main"] == "1" || $0.fields["main"] == "0" })
         let position = events.first { $0.fields["write"] == "record.position" }
         #expect(position?.fields["word"] == "3")
         #expect(position?.fields["source"] == "test")
-        // Encode/copy split: copy is the SQLite write (equals ms), encode is
-        // the caller-side plan-to-words prep. Both parse as milliseconds.
         #expect(position?.fields["copyMs"] == position?.fields["ms"])
         #expect(Double(position?.fields["encodeMs"] ?? "") != nil)
         #expect(Double(position?.fields["copyMs"] ?? "") != nil)
@@ -85,7 +73,6 @@ struct StoreTimingTests {
         let position = events.first { $0.fields["write"] == "record.position" }
         #expect(position?.fields["word"] == "5")
         #expect(position?.fields["source"] == "pause")
-        // The recorder queue is off-main: its writes carry main == "0".
         #expect(position?.fields["main"] == "0")
     }
 
@@ -97,8 +84,6 @@ struct StoreTimingTests {
 
         let document = makeSampleDocument()
         let recorder = PositionRecorder(store: store)
-        // One queue, FIFO: the place is enqueued after the save, so it finds
-        // the document row even though neither call blocked the test thread.
         recorder.save(document: document)
         recorder.record(document: document, wordIndex: 4, source: "tick")
         recorder.wait()
@@ -109,10 +94,7 @@ struct StoreTimingTests {
 
         let events = hub.telemetryLog.tail(20).filter { $0.event == TelemetryName.storeWrite }
         let save = events.first { $0.fields["write"] == "save.document" }
-        // The save ran on the writer queue, not the caller.
         #expect(save?.fields["main"] == "0")
-        // FIFO, not just both-present: the tick's write event follows the
-        // save's, so a reordered queue would fail here.
         let order = events.compactMap { $0.fields["write"] }
             .filter { $0 == "save.document" || $0 == "record.position" }
         #expect(order == ["save.document", "record.position"])
@@ -123,7 +105,6 @@ struct StoreTimingTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Remove the table the save needs so the write throws on the queue.
         try store.dbQueue.write { db in
             try db.execute(sql: "DROP TABLE document")
         }
@@ -133,8 +114,6 @@ struct StoreTimingTests {
             if !saved { failed.signal() }
         }
         recorder.wait()
-        // A silent failure would leave the reader with no notice: the
-        // completion must carry the error, and the open path names it.
         #expect(failed.wait(timeout: .now()) == .success)
     }
 }

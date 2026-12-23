@@ -11,8 +11,6 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-// `--class` prints the page class instead of a block plan. A non-usable page has no
-// blocks to print, so this is the only output it can have.
 let classMode = CommandLine.arguments.contains("--class")
 let positional = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") && Int($0) == nil }
 let statusArg = CommandLine.arguments.dropFirst().compactMap { $0.hasPrefix("--status=") ? Int($0.dropFirst(9)) : nil }.first
@@ -41,7 +39,6 @@ do {
 let source = url.lastPathComponent
 let digest = sha256Hex(of: bytes)
 
-// The pipeline, end to end: extract blocks, then build the spoken plan.
 let extractor: Extractor = SwiftSoupExtractor()
 let result: ExtractionResult
 do {
@@ -77,7 +74,6 @@ do {
     fail("cannot encode block plan: \(error)")
 }
 
-/// Maps a thrown extraction error to the five-class vocabulary.
 func classify(_ error: any Error) -> (String, String) {
     switch error as? ExtractionError {
     case .notAnArticle(let reason): return ("not-an-article", reason)

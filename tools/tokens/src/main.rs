@@ -1,17 +1,3 @@
-//! Generate the Calm Editorial design tokens for every platform.
-//!
-//! One JSON file holds the values. This tool writes the platform files, and
-//! fails when a value or a binding is wrong.
-//!
-//! ```text
-//! readlater-tokens            write every generated file
-//! readlater-tokens --check    fail when a file is stale, write nothing
-//! readlater-tokens --help     this text
-//! ```
-//!
-//! Run it from anywhere inside the repo. The tool finds the root by walking up
-//! to the directory that holds `design/tokens.json`.
-
 mod emit;
 mod model;
 mod naming;
@@ -106,7 +92,6 @@ fn run(check: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Walks up from the working directory to the repo root.
 fn repo_root() -> Result<PathBuf, String> {
     let start = std::env::current_dir().map_err(|error| format!("current directory: {error}"))?;
     let mut dir: &Path = &start;
@@ -152,8 +137,6 @@ mod repo_tests {
         assert!(stale.is_empty(), "stale: {stale:?}");
     }
 
-    /// A view reads a token. A literal tracking value in a view is the drift
-    /// the chip role exists to stop.
     #[test]
     fn no_view_hardcodes_tracking() {
         let sources = root().join("packages/ReadLaterUI/Sources");
