@@ -286,7 +286,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         // The quote sits below the fold, so the capture must scroll to the
         // quote text itself. A top-of-article frame proves nothing.
         let quote = blockText(containing: "refuse the attention economy", in: app)
-        scrollIntoViewSettled(app, element: quote)
+        scrollIntoViewSettled(app, element: quote, dragSpan: 0.25, maxDrags: 30)
         XCTAssertTrue(quote.exists && quote.isHittable, "the pull quote never surfaced")
         Artefacts.capture(app, name: "ios-pullquote-read", in: self)
     }
@@ -539,19 +539,26 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         }
     }
 
-    private func scrollIntoViewSettled(_ app: XCUIApplication, element: XCUIElement) {
+    private func scrollIntoViewSettled(
+        _ app: XCUIApplication,
+        element: XCUIElement,
+        dragSpan: CGFloat = 0.14,
+        maxDrags: Int = 15
+    ) {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
         let viewport = wash.frame
-        for _ in 0..<15 {
+        let startY = 0.5 + dragSpan / 2
+        let endY = 0.5 - dragSpan / 2
+        for _ in 0..<maxDrags {
             if element.exists, element.isHittable {
                 let frame = element.frame
                 if frame.minY >= viewport.minY + 80, frame.maxY <= viewport.maxY - 80 {
                     return
                 }
             }
-            let start = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
-            let end = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.58))
+            let start = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+            let end = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
             start.press(
                 forDuration: 0.05,
                 thenDragTo: end,
