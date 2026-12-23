@@ -1,13 +1,6 @@
 import ReadLaterUI
 import XCTest
 
-/// Extraction journey: a page that repeats its title as the first paragraph.
-///
-/// The seed is built by the real extractor and plan builder, so the reader
-/// shows exactly what extraction produced: the title header, the first real
-/// paragraph, and a spoken word count with no phantom words.
-/// Expected copy for the seeded journey. These literals are the assertion, so
-/// a change to the app fixture fails the journey instead of moving with it.
 private enum TitleRepeatExpectation {
     static let title = "The bench, the model"
     static let repeated = "The bench, the model."
@@ -35,15 +28,10 @@ final class TitleRepeatTests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: Waits.screen), "reader header is missing")
         XCTAssertEqual(JourneySteps.displayed(header), TitleRepeatExpectation.title)
 
-        // The reader body is one text view, so read the whole tree by label and
-        // value. Finding the first paragraph proves the body is exposed; the
-        // repeated title then has to be absent from the same text.
         let body = readerText(app, until: TitleRepeatExpectation.firstParagraph)
         XCTAssertTrue(body.contains(TitleRepeatExpectation.firstParagraph), "the first real paragraph is missing")
         XCTAssertFalse(body.contains(TitleRepeatExpectation.repeated), "the first paragraph repeats the title")
 
-        // Speech starts at word 0 of the remaining body: no phantom word and
-        // no sentence from the dropped block ahead of the first paragraph.
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         XCTAssertTrue(progress.waitForExistence(timeout: Waits.screen), "progress is missing")
         let atStart = try XCTUnwrap(progress.value as? String, "the progress element has no value")
@@ -64,7 +52,6 @@ final class TitleRepeatTests: XCTestCase {
         )
     }
 
-    /// Every label and value in the app, until `needle` appears or time runs out.
     private func readerText(_ app: XCUIApplication, until needle: String) -> String {
         let deadline = Date().addingTimeInterval(Waits.screen)
         var all = ""

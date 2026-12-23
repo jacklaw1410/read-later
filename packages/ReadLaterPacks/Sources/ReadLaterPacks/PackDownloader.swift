@@ -3,13 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Production transport for the pack installer. Streams the archive to a file
-/// with `URLSession.bytes`, so a 15 MB pack never sits in memory, and resumes
-/// from a partial file with a Range request. Tests inject their own
-/// `PackInstaller.DownloadFile`; the app passes these two functions.
 public enum PackDownloader {
-    /// Fetches a small response (the manifest) into memory. 404/410 is a
-    /// broken deploy (`registry`); anything else transport-shaped is `network`.
     public static func fetch(url: URL, session: URLSession = .shared) async throws -> Data {
         let data: Data
         let response: URLResponse
@@ -31,12 +25,6 @@ public enum PackDownloader {
         }
     }
 
-    /// Streams `url` to `destination`. When `resumeOffset` is greater than
-    /// zero the kept prefix stays and the request carries
-    /// `Range: bytes=<offset>-`; a 200 answer means the server ignored the
-    /// range and the file is restarted from zero. Reports (received, total)
-    /// per chunk; the total comes from `Content-Range` when the server sends
-    /// one. Cancellation keeps the partial file for a later resume.
     public static func download(
         url: URL,
         destination: URL,
@@ -145,9 +133,6 @@ public enum PackDownloader {
         progress(received, total)
     }
 
-    /// Free bytes on the volume holding `url`, or nil when it cannot be read.
-    /// Nil means "unknown", and the install proceeds; only a known shortage
-    /// stops it.
     public static func freeSpace(at url: URL) -> Int64? {
         (try? FileManager.default.attributesOfFileSystem(forPath: url.path)[.systemFreeSize] as? NSNumber)?
             .int64Value

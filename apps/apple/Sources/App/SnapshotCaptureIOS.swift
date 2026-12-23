@@ -5,10 +5,6 @@ import ReadLaterCore
 import ReadLaterUI
 import UIKit
 
-/// UIKit capture adapter for `SnapshotHarness`. The iPhone simulator has a fixed
-/// screen, so the harness captures the real app window at its native bounds and
-/// scale instead of pinning a macOS-style content frame. A presented SwiftUI
-/// sheet lives in the same window and is rendered with it.
 @MainActor
 enum SnapshotCapture {
     private static var interfaceStyle: UIUserInterfaceStyle {
@@ -23,16 +19,10 @@ enum SnapshotCapture {
     }
 
     static func configureAppearance() {
-        // Snapshot captures must observe settled frames. UIKit sheet
-        // presentation still animates with a spring even when SwiftUI motion
-        // is disabled, so stop it for the snapshot process.
         UIView.setAnimationsEnabled(false)
         applyAppearance()
     }
 
-    /// The simulator screen fixes the window size. Wait for the scene window so
-    /// its appearance override is in place before the first capture; there is
-    /// no content frame to pin on iOS.
     static func pinWindowSize() async {
         for _ in 0 ..< 40 {
             if let window = mainWindow() {
@@ -75,9 +65,6 @@ enum SnapshotCapture {
         return false
     }
 
-    /// UIKit has no public in-process event injection for a SwiftUI button, so
-    /// invoke the same sample-document path the entry screen's Open button
-    /// takes. This is the iOS counterpart of the macOS synthetic click.
     static func triggerPrimaryAction(app: AppModel, name: String) async throws {
         guard mainWindow() != nil else {
             throw SnapshotError.missingWindow(name)

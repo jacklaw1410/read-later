@@ -1,4 +1,3 @@
-// Generated from benchmarks/native/stage-rows.json by tools/benchmark. Do not edit.
 import XCTest
 
 final class StagePerformanceTests: StagePerformanceHarness {

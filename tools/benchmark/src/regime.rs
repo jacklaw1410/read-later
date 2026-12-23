@@ -1,7 +1,3 @@
-//! The conditions that change what a benchmark number means.
-//!
-//! A code change must not change the regime. Touching the harness, its
-//! manifest, the gate statistic, the toolchain or the destination does.
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -35,16 +31,12 @@ impl Regime {
         }
     }
 
-    /// Stable, canonical hash of the regime declaration. Field order comes from
-    /// the struct and map order from `BTreeMap`, so equal regimes hash equal.
     pub fn version(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("a regime serialises");
         format!("sha256:{}", hex(Sha256::digest(bytes)))
     }
 }
 
-/// The immutable object key for a main run. Two dispatches on one commit have
-/// different run IDs, so they get different keys.
 pub fn record_key(head_sha: &str, run_id: &str) -> Result<String, String> {
     if !safe_component(head_sha) {
         return Err(format!("invalid head SHA for a record key: {head_sha:?}"));
@@ -55,7 +47,6 @@ pub fn record_key(head_sha: &str, run_id: &str) -> Result<String, String> {
     Ok(format!("records/main/{head_sha}-{run_id}.json"))
 }
 
-/// Records written before this change were keyed by commit only.
 pub fn legacy_record_key(head_sha: &str) -> String {
     format!("records/main/{head_sha}.json")
 }
@@ -90,9 +81,6 @@ mod tests {
             configuration: "release".to_string(),
             harness: HarnessRegime {
                 schema: "stage-performance-harness/1".to_string(),
-                // Synthetic fixture value: any string other than "median"
-                // proves the statistic feeds the regime hash. Not a real
-                // manifest declaration.
                 statistic: "synthetic-other-statistic".to_string(),
                 iterations: BTreeMap::from([
                     ("default".to_string(), 20),

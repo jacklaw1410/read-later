@@ -1,13 +1,6 @@
 import Foundation
 import Observation
 
-// MARK: - Wash state
-
-/// Observable wash state for one open document.
-///
-/// The global `wordIndex` feeds the rail, clock, transport and overlay. Block
-/// views never read it: each block gets its own `BlockWashState`, and only the
-/// block losing the wash and the block gaining it change on a tick.
 @Observable
 @MainActor
 public final class WashState {
@@ -20,9 +13,6 @@ public final class WashState {
         self.wordIndex = wordIndex
     }
 
-    /// Moves the wash. Only the block losing it and the block gaining it
-    /// observe a change; the old block clears first so a same-block tick
-    /// still updates exactly one cursor.
     public func move(to newIndex: Int?) {
         let oldIndex = wordIndex
         if wordIndex != newIndex {
@@ -31,8 +21,6 @@ public final class WashState {
         syncCursors(from: oldIndex, to: newIndex)
     }
 
-    /// Prepares one cursor per rendered block and fixes the word-to-block map.
-    /// Called once when the reader opens, before the first tick.
     public func register(blockIDs: [Int], blockIDOfWord: @escaping (Int) -> Int?) {
         for blockID in blockIDs where cursors[blockID] == nil {
             cursors[blockID] = BlockWashState()
@@ -41,8 +29,6 @@ public final class WashState {
         syncCursors(from: nil, to: wordIndex)
     }
 
-    /// The per-block wash input. The cursor is stable for the life of the
-    /// reader, so a block view observes only its own word index.
     public func cursor(for blockID: Int) -> BlockWashState {
         if let cursor = cursors[blockID] { return cursor }
         let cursor = BlockWashState()
@@ -80,11 +66,6 @@ public final class WashState {
     }
 }
 
-/// Wash position inside one block. `nil` means the wash is somewhere else.
-/// `containsWash` changes only when the block enters or leaves the Wash, so
-/// the Reader observes it without waking on every word tick. The unobserved
-/// snapshot lets non-view code read the block position without becoming an
-/// observation dependency.
 @Observable
 @MainActor
 public final class BlockWashState {
@@ -113,10 +94,6 @@ public final class BlockWashState {
     }
 }
 
-// MARK: - Playback state
-
-/// Playback status for one open document. `stopped(atEnd:)` covers idle,
-/// paused, and end-of-article; `finished` is the `atEnd` case.
 @Observable
 @MainActor
 public final class PlaybackState {
@@ -177,8 +154,6 @@ public final class PlaybackState {
         }
     }
 }
-
-// MARK: - Lookup state
 
 @Observable
 @MainActor

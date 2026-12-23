@@ -2,9 +2,6 @@
 import AppKit
 import XCTest
 
-/// Proves the Debug binary accepts the shared `--debug.snapshot` flag and
-/// writes the documented PNG set. The e2e-core job builds and launches Debug,
-/// so this executes acceptance criterion 5 instead of inferring it.
 final class SnapshotCaptureTests: XCTestCase {
     private let expectedCaptures = [
         "01-entry.png", "01b-library.png", "01c-settings.png", "02-entry-progress.png",
@@ -37,9 +34,6 @@ final class SnapshotCaptureTests: XCTestCase {
         let app = try launch(root: root)
         defer { app.terminate() }
 
-        // Wait on the terminal marker rather than on a capture file. A
-        // readiness failure writes the failure marker, so the wait ends when
-        // the harness has an outcome instead of after a fixed long deadline.
         guard let markerPath = waitForMarker(in: directory, timeout: 180) else {
             XCTFail("the snapshot harness wrote no terminal marker")
             return
@@ -87,8 +81,6 @@ final class SnapshotCaptureTests: XCTestCase {
             XCTAssertEqual(height, expectedHeight, "\(name) has the wrong height")
         }
 
-        // A forced readiness failure must surface as a failed run, not as a
-        // silently missing capture that only the deadline notices.
         app.terminate()
         _ = app.wait(for: .notRunning, timeout: 10)
         let forcedRoot = FileManager.default.temporaryDirectory
@@ -133,16 +125,11 @@ final class SnapshotCaptureTests: XCTestCase {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
         let app = XCUIApplication()
-        // The snapshot harness owns appearance, motion, and locale, so no
-        // capture depends on host settings or debug overrides. The e2e preset
-        // resets defaults and store.
         app.launchArguments = [
             "--debug.preset=e2e",
             "--debug.snapshot=\(directory.path)",
             "--debug.storeDir=\(store.path)",
         ]
-        // Redirect Application Support so the pack remove/install and defaults
-        // stay in the temporary home, not the runner's real profile.
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         for (key, value) in extraEnvironment {
             app.launchEnvironment[key] = value

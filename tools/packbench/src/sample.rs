@@ -1,27 +1,12 @@
-//! Pick the benchmark sample: a deterministic slice of headwords.
-//!
-//! The rule: order every headword by `key`, set `step` to `row_count / n`
-//! (integer division), and take rows at positions `0, step, 2 * step, …`.
-//! A rerun against the same index walks the same positions, so the sample is
-//! stable. One streaming query does the walk; offsets would rescan the table
-//! once per probe.
-
 use rusqlite::Connection;
 
-/// The headwords one benchmark run looks up, in lookup order.
 pub struct Sample {
-    /// Folded keys, already in `ORDER BY key` order.
     pub keys: Vec<String>,
-    /// Every headword in the index.
     pub row_count: usize,
-    /// Positions sit `step` rows apart.
     pub step: usize,
-    /// FNV-1a over the keys. Two runs match when the checksums match, with
-    /// no need to print all 1,000 words.
     pub checksum: u64,
 }
 
-/// Select `n` headwords. Fails when `n` is zero or larger than the row count.
 pub fn select_keys(conn: &Connection, n: usize) -> Result<Sample, String> {
     let row_count: usize = conn
         .query_row("SELECT COUNT(*) FROM words", [], |row| {
@@ -65,7 +50,6 @@ pub fn select_keys(conn: &Connection, n: usize) -> Result<Sample, String> {
 }
 
 fn checksum_keys(keys: &[String]) -> u64 {
-    // FNV-1a, 64 bit. A std fingerprint with no extra crate.
     let mut hash: u64 = 0xcbf29ce484222325;
     for key in keys {
         for byte in key.as_bytes() {
@@ -90,7 +74,6 @@ pub mod tests {
             [],
         )
         .expect("schema applies");
-        // Keys sort in insertion order here (`k00` …), so positions are known.
         for i in 0..rows {
             let key = format!("k{i:02}");
             conn.execute(

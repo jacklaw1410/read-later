@@ -1,8 +1,5 @@
 import ReadLaterCore
 
-/// Every reader-facing card string in one type, so tests read strings rather
-/// than inspecting views. State lines stay with `LookupOutcome` and are never
-/// duplicated here. Copy is owned by design/miss-state.md.
 enum CardCopy {
     static let coincidenceNote = "Selected word is also the current highlight"
     static let offerTitle = "English–Chinese dictionary (Traditional)"
@@ -13,14 +10,8 @@ enum CardCopy {
     static let notNow = "Not now"
     static let close = "Close"
     static let searchWeb = "Web search ↗"
-    /// Lookup-first chip for a word tapped inside a link run
-    /// (`spec/inline-content-rules.md` §tap-disambiguation). Tapping it
-    /// opens the run's URL in the browser; on return the caller restores
-    /// `wasPlaying`, hold and `savedScrollTop` exactly like a lookup close.
     static let openLink = "Open link ↗"
 
-    /// Hit card provenance. Built from the result even when the gloss is empty,
-    /// so an empty gloss never silences the source line.
     static func hitSourceLine(for result: LookupResult) -> String {
         "Source · \(result.source.rawValue)"
     }
@@ -44,7 +35,6 @@ enum CardCopy {
     }
 }
 
-/// The pause line for a card or overlay outside this module. One copy home.
 public func cardPauseLine(wasPlayingBeforeLookup: Bool, wordIndex: Int?) -> String {
     CardCopy.pauseLine(wasPlayingBeforeLookup: wasPlayingBeforeLookup, wordIndex: wordIndex)
 }

@@ -4,8 +4,6 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// The human finished signal: mark, undo and its timestamp
-/// (research `spec/library-identity.md` §5; `SCOPE.md` §5 2026-12-01).
 @Suite("Mark finished")
 struct MarkFinishedTests {
     @Test("A mark sets the flag and stores its timestamp")
@@ -74,8 +72,6 @@ struct MarkFinishedTests {
             entryKey: row.entryKey, markedDone: true,
             at: Date(timeIntervalSinceReferenceDate: 5_000))
 
-        // The entry upsert clamps `marked_done` with max(): a tick must not
-        // clear the human signal, and it must not touch the stamp either.
         try store.recordPosition(of: document, wordIndex: 1)
 
         let after = try #require(try store.position(documentID: document.id))

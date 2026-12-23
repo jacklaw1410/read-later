@@ -3,10 +3,6 @@ import Testing
 
 @testable import ReadLaterPacks
 
-/// The three gloss rules against stored strings, plus the pointer case end
-/// to end with a synthetic index. Raw glosses below are pasted from the real
-/// `dictionary.en-zh-HK.lexical` pack; the expectations are the exact card
-/// strings. No network in the default run.
 @Suite("Gloss rendering")
 struct GlossRendererTests {
     @Test("a pointer gloss names its base word")
@@ -22,10 +18,7 @@ struct GlossRendererTests {
     func pointerOnly() {
         #expect(GlossRenderer.isPointerOnly("vi., vt. ovate的變形"))
         #expect(GlossRenderer.isPointerOnly("n. A-list的變形"))
-        // A pointer note plus a real sense is not pointer-only: the card
-        // shows the sense instead of resolving.
         #expect(!GlossRenderer.isPointerOnly("(a-frame 的複數) [機] A型架"))
-        // Own senses beside the grammar note: not a pointer.
         #expect(!GlossRenderer.isPointerOnly("a. 牛奶的, 像牛奶的, 摻奶的( milky的最高級 )"))
         #expect(!GlossRenderer.isPointerOnly("n. 咖啡館, 酒店"))
     }
@@ -49,15 +42,10 @@ struct GlossRendererTests {
             GlossRenderer.render(gloss: "v. 逗留( linger的第三人稱單數 ); 緩慢消失")
                 == "v. 逗留; 緩慢消失"
         )
-        // The pack writes `的過去時` as well as `的過去式`; both name a base
-        // form and both go.
         #expect(
             GlossRenderer.render(gloss: "(aah 的過去時) abbr.[軍] Armored Artillery Howitzer, 裝甲榴彈炮")
                 == "abbr. [軍] Armored Artillery Howitzer, 裝甲榴彈炮"
         )
-        // A parenthetical without a base form is sense text and stays. It was
-        // read as a label only because no label was in front of it; the
-        // pointer label now takes that slot.
         #expect(
             GlossRenderer.render(gloss: "(very best) 最好的, 最優秀的, 最酷的")
                 == "(very best) 最好的, 最優秀的, 最酷的"
@@ -70,12 +58,8 @@ struct GlossRendererTests {
             GlossRenderer.render(gloss: "n. 偶然發現珍寶的運氣/才能, 易遇奇緣的運氣")
                 == "n. 偶然發現珍寶的運氣/才能, 易遇奇緣的運氣"
         )
-        // A run of tags stays one run: the reader sees the kinds, not a
-        // truncated list.
         #expect(GlossRenderer.render(gloss: "vi., vt. 穿著, 打扮") == "vi., vt. 穿著, 打扮")
         #expect(GlossRenderer.render(gloss: "abbr. 測試") == "abbr. 測試")
-        // Multi-line: each line keeps its own tag, so the two senses of
-        // `speed` stay apart.
         #expect(
             GlossRenderer.render(gloss: "n. 速率, 速度\\nvi. 加速\\nvt. 促進")
                 == "n. 速率, 速度\nvi. 加速\nvt. 促進"
@@ -83,14 +67,10 @@ struct GlossRendererTests {
         #expect(GlossRenderer.posPrefix("n. 速率") == "n.")
         #expect(GlossRenderer.posPrefix("vi., vt. 穿著") == "vi., vt.")
         #expect(GlossRenderer.posPrefix("我們") == nil)
-        // Sense text that happens to start with a letter is not a tag.
         #expect(GlossRenderer.posPrefix("A型架") == nil)
-        // `a.` is the pack's adjective tag on 37,044 rows and sits beside the
-        // article tag `art.`, so the card says `adj.`.
         #expect(GlossRenderer.posPrefix("a. 慢的") == "adj.")
         #expect(GlossRenderer.posPrefix("adj. 慢的") == "adj.")
         #expect(GlossRenderer.posPrefix("adj. 慢的") == GlossRenderer.posPrefix("a. 慢的"))
-        // A tag that names nothing a reader can use goes; its sense stays.
         #expect(GlossRenderer.render(gloss: "un. 秋葵") == "秋葵")
         #expect(GlossRenderer.render(gloss: "vbl. 歸咎；責備") == "歸咎；責備")
     }
@@ -113,19 +93,11 @@ struct GlossRendererTests {
 
     @Test("a pointer card wears a label only when both rows agree on the kind")
     func pointerLabelChoice() {
-        // Both rows say noun: the label is safe.
         #expect(GlossRenderer.pointerLabel(pointer: "n.", base: "n.") == .kind("n."))
-        // The base row carries no label, so the pointer is the only kind the
-        // card knows.
         #expect(GlossRenderer.pointerLabel(pointer: "n.", base: nil) == .kind("n."))
-        // A noun over a verb sense: the pack names the right word and holds
-        // the wrong meaning. No label, so the card cannot mislabel the sense.
         #expect(GlossRenderer.pointerLabel(pointer: "n.", base: "vt.") == .hide)
         #expect(GlossRenderer.pointerLabel(pointer: "adj.", base: "vt.") == .hide)
-        // The pointer copies the base tag and the base row names a second
-        // kind: the rows disagree, so neither wins.
         #expect(GlossRenderer.pointerLabel(pointer: "vi., vt.", base: "adj.") == .hide)
-        // No pointer label: nothing to add.
         #expect(GlossRenderer.pointerLabel(pointer: nil, base: "n.") == .kind("n."))
     }
 
@@ -135,17 +107,14 @@ struct GlossRendererTests {
             GlossRenderer.render(gloss: "vt. 正式放棄\nvi. 退位, 退出, 辭職", label: .kind("adj."))
                 == "adj. 正式放棄\n退位, 退出, 辭職"
         )
-        // The first line already names the label: it is not repeated.
         #expect(
             GlossRenderer.render(gloss: "adj. 卵形的\n[醫] 卵圓形的(葉)", label: .kind("adj."))
                 == "adj. 卵形的\n[醫] 卵圓形的(葉)"
         )
-        // An untagged base line takes the label.
         #expect(
             GlossRenderer.render(gloss: "鑲嵌用的小石[玻璃]磚, 嵌塊", label: .kind("n."))
                 == "n. 鑲嵌用的小石[玻璃]磚, 嵌塊"
         )
-        // Hiding the label hides every tag, not just the first.
         #expect(
             GlossRenderer.render(gloss: "vt. 正式放棄\nvi. 退位", label: .hide)
                 == "正式放棄\n退位"
@@ -187,22 +156,14 @@ struct GlossRendererTests {
         let pointed = try #require(store.displayEntry(for: "ovated"))
         #expect(pointed.tapped == "ovated")
         #expect(pointed.subtitle == "ovate")
-        // The pointer row copies `vi., vt.` from `ovate`; the base row says
-        // adjective. The rows disagree, so the card shows the sense and no
-        // label rather than pick a side.
         #expect(pointed.gloss == "卵形的\n[醫] 卵圓形的(葉)")
 
-        // A noun over a verb sense: no label, and the base word's own label
-        // does not survive either. The subtitle names the word the sense
-        // belongs to.
         let noun = try #require(store.displayEntry(for: "abaser"))
         #expect(noun.gloss == "降低...的地位, 貶抑")
 
-        // An adjective over two verb lines: no label anywhere.
         let adjective = try #require(store.displayEntry(for: "abdicative"))
         #expect(adjective.gloss == "正式放棄\n退位, 退出, 辭職")
 
-        // An untagged base line still gets the kind of word.
         let untagged = try #require(store.displayEntry(for: "abaculi"))
         #expect(untagged.gloss == "n. 鑲嵌用的小石[玻璃]磚, 嵌塊")
 

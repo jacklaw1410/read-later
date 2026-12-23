@@ -5,8 +5,6 @@ import SQLite3
 import CSQLite3
 #endif
 
-/// One headword row read back from the on-disk index. Empty phonetic and
-/// part-of-speech fields arrive as nil, the shape the cards expect.
 public struct PackEntry: Sendable, Equatable {
     public var word: String
     public var phonetic: String?
@@ -27,15 +25,7 @@ public enum PackIndexError: Error, Sendable, Equatable {
     case sqlite(String)
 }
 
-/// Builds the lookup index at install time. The archive is gzipped TSV, one
-/// headword per line: `word \t phonetic \t pos \t gloss` (lexical) or
-/// `word \t gloss` (gloss). The index is SQLite, one row per headword keyed
-/// by the normalised form, so lookup seeks instead of loading 770,238
-/// entries into memory.
 public enum PackIndexBuilder {
-    /// Unpacks `archiveURL` (`<id>.pack.gz`) and writes `<id>.sqlite` into
-    /// `directory`. Returns the index URL. Throws `PackIndexError`, which the
-    /// installer maps to `failedCorrupt`.
     public static func build(archiveURL: URL, directory: URL) throws -> URL {
         let base = archiveURL.lastPathComponent
         guard base.hasSuffix(".pack.gz") else {
@@ -111,8 +101,6 @@ public enum PackIndexBuilder {
         committed = true
     }
 
-    /// Parses one TSV record. Returns nil for blank or unusable lines, which
-    /// are skipped, not fatal: one bad line is not a corrupt pack.
     static func parse(line: Substring) -> (key: String, word: String, phonetic: String?, partOfSpeech: String?, gloss: String)? {
         let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 2 else { return nil }
@@ -131,8 +119,6 @@ public enum PackIndexBuilder {
             partOfSpeech = nil
             gloss = parts[1...].joined(separator: "\t")
         }
-        // ECDICT senses arrive with literal backslash-n escapes; the card
-        // renders real line breaks.
         let cleanGloss = gloss.replacingOccurrences(of: "\\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanGloss.isEmpty else { return nil }
         return (key, word, phonetic, partOfSpeech, cleanGloss)
@@ -163,9 +149,6 @@ public enum PackIndexBuilder {
     }
 }
 
-/// What the card shows for one tapped word. The tapped spelling is always
-/// the headword; `subtitle` carries the stored headword when it differs
-/// (accent normalisation) or the base word a pointer gloss resolves to.
 public struct DisplayEntry: Sendable, Equatable {
     public var tapped: String
     public var subtitle: String?
@@ -182,10 +165,6 @@ public struct DisplayEntry: Sendable, Equatable {
     }
 }
 
-/// Reads one headword at a time from the installed SQLite index. The struct
-/// holds only the file URL; every lookup opens, seeks, and closes, so the
-/// reader thread never carries the pack and nothing on this path touches the
-/// network.
 public struct PackIndexStore: Sendable {
     public let sqliteURL: URL
 
@@ -225,8 +204,6 @@ public struct PackIndexStore: Sendable {
         return text.isEmpty ? nil : text
     }
 
-    /// Lowercase, accent-folded, apostrophe-normalised. `café` and `CAFE`
-    /// both reach the `cafe` row.
     public static func normalize(_ word: String) -> String {
         let nfkd = word.decomposedStringWithCompatibilityMapping
         let stripped = nfkd.unicodeScalars.filter { !CharacterSet.nonBaseCharacters.contains($0) }
@@ -236,9 +213,6 @@ public struct PackIndexStore: Sendable {
         return text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The stored headword to show under the tapped spelling, or nil when no
-    /// subtitle is needed: identical, or differing only in case. The card
-    /// shows the tapped spelling as the headword either way.
     public static func accentSubtitle(tapped: String, stored: String) -> String? {
         if tapped == stored { return nil }
         if tapped.lowercased() == stored.lowercased() { return nil }
@@ -246,22 +220,11 @@ public struct PackIndexStore: Sendable {
         return stored
     }
 
-    /// The card-ready entry for a tapped word. Applies the three gloss rules
-    /// (spec/dictionary-packs.md §4): a pointer gloss resolves through the
-    /// base word with the tapped spelling kept as the headword, mixed entries
-    /// show untagged lines first with at most one tagged line, and grammar
-    /// parentheticals never reach the card. Pointer resolution follows at
-    /// most four hops and stops on a loop; when the base word is missing, the
-    /// tapped word's own gloss is shown cleaned.
     public func displayEntry(for word: String) -> DisplayEntry? {
         guard let stored = entry(for: word) else { return nil }
         if GlossRenderer.isPointerOnly(stored.gloss),
            let resolved = resolvePointer(from: stored, seen: [Self.normalize(word)])
         {
-            // The pointer row names the tapped word's kind and the base row
-            // names the base word's. When they differ, the card shows the
-            // base sense with no label: naming the tapped word's kind over the
-            // base word's sense would mislabel the meaning.
             let pointer = GlossRenderer.posPrefix(stored.gloss)
             let base = GlossRenderer.splitLines(resolved.gloss)
                 .lazy

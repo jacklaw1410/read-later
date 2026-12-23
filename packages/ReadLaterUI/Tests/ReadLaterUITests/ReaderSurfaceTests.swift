@@ -3,10 +3,8 @@ import ReadLaterUI
 import XCTest
 import Foundation
 
-/// Pure logic for the reader surface. No view rendering assertions.
 @MainActor
 final class ReaderSurfaceTests: XCTestCase {
-    // MARK: - Helpers
 
     private func proseBlock(id: Int, text: String) -> Block {
         let sentence = Sentence(offset: 0, length: (text as NSString).length, text: text)
@@ -22,8 +20,6 @@ final class ReaderSurfaceTests: XCTestCase {
         return Document(url: url.flatMap(URL.init(string:)), title: "Test", plan: plan)
     }
 
-    // MARK: - Wash emphasis
-
     func testEmphasisReturnsAllFiveStates() {
         let playing = PlaybackState(status: .playing)
         let paused = PlaybackState()
@@ -37,16 +33,12 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(WashState(wordIndex: 3).emphasis(for: 4, isPlaying: playing.isPlaying, selectedWordIndex: nil), .none)
     }
 
-    // MARK: - Reading order
-
     func testBodyBlocksExcludeNotes() {
         let note = Block(id: 3, kind: .footnoteBody, confidence: 0.9, reason: "test", text: "A note.", spoken: [])
         let doc = document(blocks: [proseBlock(id: 1, text: "Hello world."), note])
         XCTAssertEqual(doc.bodyBlocks.map(\.id), [1])
         XCTAssertEqual(doc.noteBlocks.map(\.id), [3])
     }
-
-    // MARK: - Counts
 
     func testSpokenWordCountMatchesSpokenWordNumbering() {
         let doc = document(blocks: [
@@ -68,8 +60,6 @@ final class ReaderSurfaceTests: XCTestCase {
         ])
         XCTAssertEqual(doc.skippedRegionCount, 3)
     }
-
-    // MARK: - Block roles
 
     func testBlockRolesPairsMarkerWithPrecedingBlockAndNoteByOrder() {
         let note = Block(id: 3, kind: .footnoteBody, confidence: 0.9, reason: "test", text: "First note.", spoken: [])
@@ -116,8 +106,6 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(blockRoles.skippedRegionCount, doc.skippedRegionCount)
     }
 
-    // MARK: - Reader seed
-
     func testSeedWithoutSavedPlaceHasNoStartWord() {
         let doc = document(blocks: [proseBlock(id: 1, text: "Hello world.")])
         XCTAssertNil(ReaderSeed(document: doc, savedWordIndex: nil).startWord)
@@ -156,8 +144,6 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertTrue(marked.markedDone)
     }
 
-    // MARK: - Spoken word numbering gaps
-
     func testCodeBlockHasNoSpokenEntryAndGapTapReturnsNil() {
         let doc = document(blocks: [
             proseBlock(id: 1, text: "hello world"),
@@ -168,12 +154,9 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertNil(index.byBlock[2])
         XCTAssertNotNil(index.byBlock[1])
         XCTAssertNotNil(index.byBlock[3])
-        // Index 5 is the space between "hello" and "world": inside no word range.
         XCTAssertNil(index.word(inBlock: 1, atUTF16Index: 5))
         XCTAssertEqual(index.word(inBlock: 1, atUTF16Index: 0)?.text, "hello")
     }
-
-    // MARK: - Wash scroll target
 
     func testWashScrollTargetStaysInsideDeadBand() {
         XCTAssertNil(washScrollTarget(washMidY: 510, viewportOriginY: 400, viewportHeight: 200, maxOffset: 2000))
@@ -188,12 +171,7 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(washScrollTarget(washMidY: 5000, viewportOriginY: 0, viewportHeight: 200, maxOffset: 1200), 1200)
     }
 
-    // MARK: - Wash chip box
-
     func testWashChipBoxCoversTypeNotLineBox() {
-        // A 19 pt word on a 31 pt line: the chip is the 23 pt type box, with
-        // 2 pt of side air. TextKit puts the extra leading above the glyphs,
-        // so the chip carries a 4 pt downward nudge to sit on the type box.
         let box = washChipBox(
             glyphBox: CGRect(x: 10, y: 100, width: 60, height: 31),
             origin: .zero,
@@ -207,8 +185,6 @@ final class ReaderSurfaceTests: XCTestCase {
     }
 
     func testWashFragmentRangesSplitMarkAcrossLines() {
-        // A slot wrapping over three lines: one piece per touched fragment,
-        // clipped to the mark at both ends, disjoint fragments dropped.
         let mark = NSRange(location: 15, length: 40)
         let lines = [
             NSRange(location: 0, length: 20),
@@ -261,8 +237,6 @@ final class ReaderSurfaceTests: XCTestCase {
     }
 
     func testWashChipBoxNudgeMovesChipDown() {
-        // The nudge is the whole fix for a chip that sits high. Pin it: the
-        // default is 4 pt, and a 0 pt nudge is the old centred box.
         let glyphBox = CGRect(x: 10, y: 100, width: 60, height: 31)
         let centred = washChipBox(
             glyphBox: glyphBox,
@@ -281,8 +255,6 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(nudged.minY - centred.minY, 4)
         XCTAssertEqual(nudged.height, centred.height)
     }
-
-    // MARK: - Fidelity slice: table grid
 
     #if canImport(SwiftUI)
     private func view(for block: Block) -> BlockView {
@@ -321,13 +293,9 @@ final class ReaderSurfaceTests: XCTestCase {
     }
 
     func testTableCommaFallbackStaysOneCell() {
-        // The extractor's comma-joined fallback must survive grid parsing
-        // as a single cell until the cell grid lands.
         let block = skippedBlock(id: 1, kind: .table, text: "a, b, c")
         XCTAssertEqual(view(for: block).tableRows(), [["a, b, c"]])
     }
-
-    // MARK: - Fidelity slice: shell labels and image naming
 
     func testMathChipLabelIsFormula() {
         XCTAssertEqual(BlockKind.math.skipChipLabel, "Formula · skipped by audio")
@@ -345,8 +313,6 @@ final class ReaderSurfaceTests: XCTestCase {
         XCTAssertEqual(view(for: withoutAlt).accessibleImageLabel, "Image")
     }
     #endif
-
-    // MARK: - Fidelity slice: image disk cache
 
     private func tempCache(ttl: TimeInterval = 60) -> (ArticleImageCache, URL) {
         let dir = FileManager.default.temporaryDirectory

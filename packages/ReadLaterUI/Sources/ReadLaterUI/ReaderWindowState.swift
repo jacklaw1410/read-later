@@ -1,14 +1,10 @@
 import Foundation
 
-/// Direction the viewport is moving through document order.
 enum ReaderScrollDirection: Equatable, Sendable {
     case forward
     case backward
 }
 
-/// Pure mounting schedule for the Reader window. Layout owns the visible and
-/// prepared ranges; this value owns which slots have actually been handed to
-/// SwiftUI and the bounded queue that prepares the rest a few at a time.
 struct ReaderMountState: Equatable, Sendable {
     static let chunkLimit = 4
 
@@ -19,10 +15,6 @@ struct ReaderMountState: Equatable, Sendable {
 
     var hasPending: Bool { !pendingIDs.isEmpty }
 
-    /// Reconciles the real mounted set with the layout's prepared window. The
-    /// following prefetch adds one slot beyond the prepared edge in the scroll
-    /// direction so the next Block is mounted and measured while the current
-    /// Block still holds the Wash.
     @discardableResult
     mutating func reconcile(
         layout: ReaderLayout,
@@ -55,11 +47,6 @@ struct ReaderMountState: Equatable, Sendable {
         return planChanged
     }
 
-    /// Mounts the next bounded group. All visible slots in the pending queue
-    /// are included in the same group so viewport navigation never waits for a
-    /// later turn; the rest of the group and later groups stay bounded. A
-    /// Scrub commit with an anchor slot caps every group so the anchor mounts
-    /// first and the visible neighbours fill on later turns.
     @discardableResult
     mutating func mountNextChunk(limit: Int = ReaderMountState.chunkLimit) -> Bool {
         guard limit > 0, !pendingIDs.isEmpty else { return false }
@@ -137,14 +124,11 @@ struct ReaderMountState: Equatable, Sendable {
             appendRange(visibleUpper..<prepared.upperBound)
         }
 
-        // Keep every prepared ID even if a visible range was clipped or empty.
         appendRange(prepared)
         return ordered
     }
 }
 
-/// One coalesced viewport report. Width/live-resize events replace the pending
-/// value until the scheduled main-actor turn flushes it.
 struct ReaderViewportChange: Equatable, Sendable {
     var width: CGFloat
     var height: CGFloat
@@ -187,15 +171,11 @@ struct ReaderViewportCoalescer: Equatable, Sendable {
     }
 }
 
-/// One Scrub destination delivered on a display-frame turn. Generation tokens
-/// let the Reader drop work scheduled for a target the drag already replaced.
 struct ReaderScrubFrame: Equatable, Sendable {
     var target: ReaderSlotID
     var generation: UInt64
 }
 
-/// Stages Scrub preview targets so a drag delivers at most one destination per
-/// display frame and only the newest target survives stale scheduled work.
 struct ReaderScrubCoalescer: Equatable, Sendable {
     private(set) var isActive = false
     private(set) var generation: UInt64 = 0
@@ -211,9 +191,6 @@ struct ReaderScrubCoalescer: Equatable, Sendable {
         scheduled = false
     }
 
-    /// Returns true when the caller should schedule one frame turn. Further
-    /// targets before that turn replace the pending target instead of queueing
-    /// more work.
     @discardableResult
     mutating func submit(_ target: ReaderSlotID) -> Bool {
         guard isActive else { return false }
@@ -236,8 +213,6 @@ struct ReaderScrubCoalescer: Equatable, Sendable {
         isActive && frame.generation == generation
     }
 
-    /// Returns the newest target for the release commit and cancels any
-    /// scheduled preview turn or stale generation work.
     mutating func end() -> ReaderSlotID? {
         let target = latestTarget ?? deliveredTarget
         generation &+= 1

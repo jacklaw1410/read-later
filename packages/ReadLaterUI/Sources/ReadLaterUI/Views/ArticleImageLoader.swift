@@ -2,10 +2,6 @@ import Combine
 import Foundation
 import ReadLaterCore
 
-/// One fetch per block appearance. States: placeholder → loading (still the
-/// placeholder, never a spinner) → image or back to placeholder on failure.
-/// Image load never blocks the wash: the view renders calm type first and
-/// swaps in the image only if bytes arrive.
 @MainActor
 public final class ArticleImageLoader: ObservableObject {
     @Published public private(set) var imageData: Data?
@@ -25,13 +21,6 @@ public final class ArticleImageLoader: ObservableObject {
         self.fetch = fetch
     }
 
-    /// Fetch once for this URL. Repeat calls with the same URL are no-ops;
-    /// a pixel/missing URL never attempts. Offline serves the cache, else
-    /// the placeholder stays. A failed attempt clears the dedup mark, so a
-    /// later view appearance retries once the network returns.
-    ///
-    /// The disk read and write run off the main actor. A large cached image
-    /// must never hold the wash or the reader's first frame.
     public func load(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) {
         guard ArticleImageFilter.shouldFetch(url: urlString, alt: alt, pixelHint: pixelHint),
               let urlString, let url = URL(string: urlString)
@@ -56,9 +45,6 @@ public final class ArticleImageLoader: ObservableObject {
                 }.value
                 self.imageData = data
             } catch {
-                // Offline or dead src: the cache had its chance above.
-                // The placeholder stays; alt names it for accessibility.
-                // Clear the mark so a later appearance can retry.
                 self.imageData = nil
                 self.attemptedURL = nil
             }

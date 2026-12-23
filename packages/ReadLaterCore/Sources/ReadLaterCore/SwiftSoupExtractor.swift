@@ -1,12 +1,6 @@
 import Foundation
 import SwiftSoup
 
-/// Parses HTML with SwiftSoup and returns an `ExtractionResult`.
-///
-/// Page classes are detected in this order: failed (no body, unparseable),
-/// unrendered (JS shell), walled (login/paywall markers), not-an-article
-/// (index or landing page), usable. Non-usable pages throw the stopping
-/// class, per the `Extractor` contract.
 public struct SwiftSoupExtractor: Extractor {
     public init() {}
 
@@ -23,7 +17,6 @@ public struct SwiftSoupExtractor: Extractor {
         guard let body = doc.body() else {
             throw ExtractionError.emptyDocument
         }
-        // Nodes that never produce blocks. Removed before measuring the body.
         if let stripped = try? body.select("script, style, noscript, form, iframe, svg") {
             _ = try? stripped.remove()
         }
@@ -31,28 +24,16 @@ public struct SwiftSoupExtractor: Extractor {
         let title = (try? doc.title()) ?? ""
         let bodyChars = bodyText.count
         let bodyWords = SpokenPlanEngine.wordCount(in: bodyText)
-        // The root-scoped counts below decide the class. Only one whole-body
-        // count survives: the link characters the no-blocks fallback needs.
         let bodyLinkChars = ((try? body.select("a")) ?? Elements()).array()
             .reduce(0) { $0 + (((try? $1.text()) ?? "").count) }
         let lowered = html.lowercased()
 
-        // A wall is decided by the response and the markup, not by the body text. A paywall
-        // page often has no readable body once scripts are stripped, so this check runs
-        // before the empty guard; otherwise the wall reports as `failed` and the class is
-        // wrong in a way the card copy cannot fix.
         if let status = httpStatus, WallStatus.denied.contains(status) {
             throw ExtractionError.walled(reason: "http \(status)")
         }
         if let marker = Self.wallMarker(in: lowered, title: title.lowercased()) {
             throw ExtractionError.walled(reason: "wall marker: \(marker)")
         }
-        // A login or app screen is `not-an-article`, not `unrendered`. The
-        // js-shell check below fires on the same short-body shape (pin 64,
-        // Tumblr login, 284 chars), so this runs first. Mirrors the gate's
-        // `is_short_chrome` login/app prongs: body under 300 chars with login
-        // or app words in the title and body together. The catalogue prong is
-        // deliberately not mirrored; it needs its own measurement.
         if bodyChars < 300 {
             let combined = "\(title) \(bodyText)"
             if Self.matchesLoginChrome(combined) {
@@ -74,11 +55,6 @@ public struct SwiftSoupExtractor: Extractor {
         guard !bodyText.isEmpty else {
             throw ExtractionError.emptyDocument
         }
-        // V1: choose the article roots before the index rule, and measure the
-        // index shapes on the union of the roots, not the whole body. A
-        // "related reads" rail must not turn a real article into
-        // `not-an-article`. When a root is the body itself the numbers are
-        // identical to the whole-body measure.
         func measure(_ roots: [Element]) -> (chars: Int, words: Int, links: Int, linkChars: Int, paragraphs: Int) {
             let text = roots.map { ((try? $0.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
@@ -115,9 +91,6 @@ public struct SwiftSoupExtractor: Extractor {
             return (text.count, SpokenPlanEngine.wordCount(in: text), links, linked, paragraphs)
         }
 
-        // V1b: a root that holds almost no words is a bad root, not a bad page.
-        // The words still exist on the page, so fall back to the body. Without
-        // this, one pinned article (The Verge) loses 100% of its text.
         var roots = ContentRoot.roots(in: body)
         var metrics = measure(roots)
         if metrics.words < 20 && bodyWords >= 20 {
@@ -130,8 +103,6 @@ public struct SwiftSoupExtractor: Extractor {
         let rootChars = metrics.chars
         let rootWords = metrics.words
         let linkDensity = Double(linkChars) / Double(max(rootChars, 1))
-        // The index rule needs a short page. A 4,000-word article with fifteen links in it
-        // is an article, and calling it an index loses the page for no gain.
         if (linkCount >= 15 && paragraphs <= 3 && rootWords < 600)
             || (paragraphs == 0 && rootWords < 100)
             || (rootWords < 40 && linkDensity >= 0.5)
@@ -145,8 +116,6 @@ public struct SwiftSoupExtractor: Extractor {
         }
 
         var walker = BlockWalker()
-        // The article body first, not the page: chrome around it costs a reader
-        // their place and teaches the classifier a false pattern.
         for root in roots {
             if root === body {
                 try walker.run(body)
@@ -155,8 +124,6 @@ public struct SwiftSoupExtractor: Extractor {
             }
         }
         var blocks = walker.blocks
-        // Footnotes resolve against the whole body: the bodies live in end
-        // prose, often outside the article root the walk kept.
         let footnote = Self.footnoteReport(in: body)
         if !footnote.reclassify.isEmpty {
             blocks = blocks.map { block in
@@ -183,10 +150,6 @@ public struct SwiftSoupExtractor: Extractor {
                 text: bodyText
             )]
         }
-        // A page often opens by repeating its own title as the first
-        // paragraph. The header already shows the title, so dropping the
-        // repeat stops a reader meeting the same sentence twice. Only the
-        // first block is considered; a repeat further down is real text.
         let normalizedTitle = Self.titleKey(title)
         var titleRepeatDrops = 0
         if !normalizedTitle.isEmpty,
@@ -206,9 +169,6 @@ public struct SwiftSoupExtractor: Extractor {
         )
     }
 
-    /// Compares a title and a block without their presentation differences:
-    /// whitespace collapses to one space, case folds, and trailing `:`, `—`
-    /// or `.` drops from both sides. Anything else is a near miss and stays.
     static func titleKey(_ text: String) -> String {
         var key = text.split(whereSeparator: { $0.isWhitespace })
             .joined(separator: " ")
@@ -222,8 +182,6 @@ public struct SwiftSoupExtractor: Extractor {
         return key
     }
 
-    /// Gives every block and its children a fresh pre-order id. A drop at the
-    /// head would otherwise leave a hole in the plan.
     static func renumbered(_ blocks: [Block]) -> [Block] {
         var next = 0
         func visit(_ block: Block) -> Block {
@@ -236,13 +194,6 @@ public struct SwiftSoupExtractor: Extractor {
         return blocks.map(visit)
     }
 
-    // MARK: - Footnotes (fidelity §10)
-
-    /// DPUB-ARIA first, href-plus-backlink second. Markers: `doc-noteref`,
-    /// `a[href^="#fn"]`, `a[href^="#footnote"]`, `sup` with a link. Bodies:
-    /// `doc-footnote`/`doc-endnote`, footnote-ish ids, `li` in an `ol` with
-    /// a backlink. A backlink inside a body is not a marker. Returns the
-    /// three orphan counters plus the ids whose blocks read as footnotes.
     static func footnoteReport(in body: Element) -> (counts: FootnoteCounts, reclassify: Set<String>) {
         var bodyIDs = Set<String>()
         var bodyElements = Set<ObjectIdentifier>()
@@ -257,9 +208,6 @@ public struct SwiftSoupExtractor: Extractor {
         for element in withID.array() {
             let lowered = (((try? element.attr("id")) ?? "").lowercased())
             guard lowered.contains("footnote") || lowered.contains("endnote") else { continue }
-            // A wrapper (`section#footnotes` around the `ol`) is not a
-            // body. Item-level tags count; anything else only when it
-            // holds no note items of its own.
             let tag = element.tagNameNormal()
             if tag == "li" || tag == "p" || tag == "dd" || tag == "dt"
                 || tag == "blockquote" || tag == "aside"
@@ -342,8 +290,6 @@ public struct SwiftSoupExtractor: Extractor {
         for id in bodyIDs where !referenced.contains(id) {
             counts.orphanBodies += 1
         }
-        // Only footnote-shaped targets reclassify: a `sup` link to a
-        // `#section` anchor resolves, but it is not a footnote body.
         let reclassify = referenced.filter { id in
             let lowered = id.lowercased()
             return bodyIDs.contains(id) || lowered.hasPrefix("fn")
@@ -352,10 +298,6 @@ public struct SwiftSoupExtractor: Extractor {
         return (counts, reclassify)
     }
 
-    // MARK: - Gate markers
-
-    /// The gate's `is_short_chrome` word lists, copied exactly
-    /// (`read-later-research/gate/extraction_gate.py`).
     static func matchesLoginChrome(_ text: String) -> Bool {
         let pattern = #"\b(log in|login|sign up|register)\b"#
         return (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive))
@@ -370,8 +312,6 @@ public struct SwiftSoupExtractor: Extractor {
             ?? false
     }
 
-    /// A JS shell: tiny body text plus a large HTML payload or a known
-    /// single-page-app marker. Checked before walls so a shell cannot pass.
     static func containsSPAMarker(_ loweredHTML: String) -> Bool {
         let markers = [
             "__next_data__", "data-reactroot", "ng-app", "ng-version",
@@ -384,13 +324,6 @@ public struct SwiftSoupExtractor: Extractor {
         return markers.contains { loweredHTML.contains($0) }
     }
 
-    /// The wall markers are the gate's markers, copied rather than invented.
-    /// Each one fired on a walled page and on zero usable rows of the reader-like
-    /// corpus and the pins (`read-later-research/gate/inputs/wall_rule.py`).
-    ///
-    /// A wider list is not safer. `metered` and a bare `paywall` appear in the
-    /// scripts and metadata of ordinary articles: on the pinned corpus they
-    /// refused two full articles that the gate passes.
     static func wallMarker(in loweredHTML: String, title: String) -> String? {
         let htmlMarkers = [
             "data-testid=\"paywall\"",
@@ -411,12 +344,6 @@ public struct SwiftSoupExtractor: Extractor {
     }
 }
 
-// MARK: - DOM walk
-
-/// Walks the cleaned body in document order. Leaf blocks consume their
-/// subtree (one block per element, text is the element's own normalised
-/// text). Containers with block-level descendants recurse; their own direct
-/// text becomes a shape-classified block.
 private struct BlockWalker {
     var blocks: [Block] = []
     var nextID = 0
@@ -429,10 +356,6 @@ private struct BlockWalker {
     ]
     static let containerTags: Set<String> = [
         "div", "section", "article", "main", "header", "footer",
-        // Table layout was the normal way to build a page until the late 2000s, and
-        // old essays still ship that way. A layout table recurses, so the prose in
-        // its cells becomes blocks instead of one skipped table. The rule that
-        // picks it is `isLayoutTable`; a data table stays a leaf.
         "thead", "tbody", "tfoot", "tr", "td", "th",
     ]
     static let blockDescendantQuery = [
@@ -456,11 +379,6 @@ private struct BlockWalker {
             }
             return
         }
-        // F19 1.13: a list keeps its item boundaries. One block per item,
-        // as siblings, so the wash marks one item at a time and a later
-        // renderer can number ordinals without the voice saying them.
-        // The old path took element.text() whole and joined every item
-        // with spaces, losing ordinals, bullets and the boundaries.
         if tag == "ul" || tag == "ol" || tag == "dl" {
             try processList(element, tag: tag)
             return
@@ -470,18 +388,11 @@ private struct BlockWalker {
         } else if Self.leafTags.contains(tag) {
             try processLeaf(element, tag: tag)
         } else {
-            // An inline element at block position that wraps block-level content
-            // (`<font>` around a whole page, an anchor around a card) is a
-            // container in disguise. Treating it as a leaf merges every paragraph
-            // inside it into one block, which is how a 4,500-word essay became a
-            // single block.
             let descendants = (try? element.select(Self.blockDescendantQuery)) ?? Elements()
             if !descendants.isEmpty() {
                 try processContainer(element, tag: tag)
                 return
             }
-            // Inline or unknown element at block position: one block from
-            // its combined text so no words are lost.
             let text = Self.normalise((try? element.text()) ?? "")
             guard !text.isEmpty else { return }
             var fallbackURLs: [String] = []
@@ -490,10 +401,6 @@ private struct BlockWalker {
             for chunk in inline {
                 for url in chunk.urls where !fallbackURLs.contains(url) { fallbackURLs.append(url) }
             }
-            // One chunk: its text carries the bare-URL rewrite, so it is
-            // the block text and the marks are valid against it. Several
-            // chunks: the raw text never passed through the run, so rewrite
-            // its plaintext URLs the same way (marks stay empty there).
             let fallbackText: String
             if inline.count == 1 {
                 fallbackText = inline[0].text
@@ -521,19 +428,10 @@ private struct BlockWalker {
 
     mutating func processLeaf(_ element: Element, tag: String) throws {
         let text = Self.normalise((try? element.text()) ?? "")
-        // F19 1.14: a bare img carries no text, so the old guard dropped it
-        // and the image path stayed dead. Capture src/srcset/alt instead;
-        // the block keeps the reference and the placeholder keeps the caption.
         let imageRef = Self.imageRef(of: element, tag: tag)
-        // Media shells carry no text either: a bare video/audio/embed keeps
-        // its source for the open-original action instead of dropping.
         let embedRef = Self.embedRef(of: element, tag: tag)
         guard !text.isEmpty || imageRef.url != nil || embedRef != nil else { return }
         if tag != "pre" && tag != "code" {
-            // Older pages break paragraphs with `<br /><br />` inside one `<p>`, and
-            // the text API turns each break into a space. Split on the breaks so each
-            // paragraph is a block: the reader shows a paragraph, and a wash word
-            // sits in one block instead of a 4,500-word wall.
             let chunks = Self.inlineChunks(of: element)
             if chunks.count > 1 {
                 for chunk in chunks {
@@ -562,8 +460,6 @@ private struct BlockWalker {
             linkChars += chunk.linkChars
             for url in chunk.urls where !urls.contains(url) { urls.append(url) }
         }
-        // One chunk: the chunk text carries the bare-URL domain rewrite, so
-        // it is the block text and the marks are valid against it.
         let bodyText = inline.count == 1 ? inline[0].text : text
         if inline.count == 1 {
             marks = inline[0].marks
@@ -588,18 +484,6 @@ private struct BlockWalker {
         )
     }
 
-    /// One row per `tr` (or `role=row`), as children of the table block.
-    ///
-    /// F19 1.15, minimal honest degradation: a data table keeps its row
-    /// structure instead of flattening to prose. Each row joins its cells
-    /// with a comma — a separator the voice can read as a pause, without
-    /// chanting markup. Rows stay kind `.table`, so the voice still skips
-    /// them and the reader still renders the row grid from the children.
-    /// The parent keeps the whole text so nothing is lost. Cell grids land
-    /// as row children (`spec/fidelity-rebuild.md` §14); the comma text
-    /// stays the fallback. Small on purpose: the row mechanics reuse the
-    /// list item work (units with structure, spoken only when their kind
-    /// speaks). Voice reads the caption once, else silence.
     mutating func processTable(_ element: Element, tag: String) throws {
         let text = Self.normalise((try? element.text()) ?? "")
         guard !text.isEmpty else { return }
@@ -620,9 +504,6 @@ private struct BlockWalker {
         let caption = Self.captionOf(element)
         let parentID = nextID
         nextID += 1
-        // An `aria-label` caption is not in the element text. Prefix it so
-        // the voice has one exact slice to read; descendant `caption` and
-        // `figcaption` text already ships inside, so no duplication.
         let fullText: String
         if let caption, !text.contains(caption) {
             fullText = caption + " " + text
@@ -632,7 +513,6 @@ private struct BlockWalker {
         var children: [Block] = []
         var rows = ((try? element.select("tr, [role=row]")) ?? Elements()).array()
         if rows.isEmpty {
-            // Role grid without row wrappers: one row of the direct cells.
             rows = [element]
         }
         for row in rows {
@@ -681,13 +561,6 @@ private struct BlockWalker {
         ))
     }
 
-    /// One block per list item, as siblings in document order.
-    ///
-    /// An item's own text becomes its block; a nested list recurses after
-    /// its parent item so reading order holds. Stray text directly inside
-    /// the list (malformed markup) becomes one block from the run.
-    /// Ordered items carry their one-based `ordinal`; unordered stay nil
-    /// so the voice stays silent and the renderer draws the bullet.
     mutating func processList(_ element: Element, tag: String) throws {
         var run = InlineRun()
         var ordinal = 0
@@ -721,11 +594,8 @@ private struct BlockWalker {
         emitRun(&run, element: element, tag: tag)
     }
 
-    /// One item: its own inline text first, then any nested list, in order.
     mutating func processListItem(_ element: Element, ordinal: Int? = nil) throws {
         let tag = element.tagNameNormal()
-        // The ordinal belongs to the item's first run only. A trailing
-        // continuation after a nested list reads plain, not numbered twice.
         var pending = ordinal
         var run = InlineRun()
         for node in element.getChildNodes() {
@@ -750,14 +620,6 @@ private struct BlockWalker {
         emitRun(&run, element: element, tag: tag, ordinal: pending)
     }
 
-    /// Walks a container in document order. Text and inline markup between block
-    /// children gather into a run; each block child ends the run and is processed
-    /// on its own.
-    ///
-    /// The old path walked only `children()` and emitted `ownText()` after them,
-    /// which put every direct text node into one block and put the text of inline
-    /// children into a second block. On a page whose body is one `<font>` that
-    /// split a 5,000-word essay into a wall plus a handful of fragments.
     mutating func processContainer(_ element: Element, tag: String) throws {
         var run = InlineRun()
         for node in element.getChildNodes() {
@@ -778,8 +640,6 @@ private struct BlockWalker {
 
     mutating func emitRun(_ run: inout InlineRun, element: Element, tag: String, ordinal: Int? = nil) {
         for chunk in run.drain() {
-            // Ordinal items keep their number even when a `<br><br>` split
-            // the item into two blocks. Continuations share it.
             emit(
                 Classifier.classify(
                     tag: tag,
@@ -817,16 +677,6 @@ private struct BlockWalker {
         nextID += 1
     }
 
-    // MARK: - Image references (F19 1.14)
-    //
-    // The block keeps the URL and the alt text; nothing fetches them. The
-    // loader slice will resolve relative URLs, pick a srcset candidate for
-    // the display width, and cache — all through this one seam.
-
-    /// The image reference for a leaf that can carry one: the element itself
-    /// when it is an `img`, else its first descendant `img` (a `figure`
-    /// wrapping one). Prefers `src`; falls back to the first `srcset`
-    /// candidate. URLs stay as written — no base resolution yet.
     static func imageRef(of element: Element, tag: String) -> (url: String?, alt: String?, pixelHint: PixelHint?) {
         let img: Element?
         if tag == "img" {
@@ -848,7 +698,6 @@ private struct BlockWalker {
         return (nil, alt, hint)
     }
 
-    /// First URL in a `srcset` list (`"a.jpg 1x, b.jpg 2x"` → `"a.jpg"`).
     static func firstSrcsetURL(_ srcset: String) -> String? {
         for candidate in srcset.split(separator: ",") {
             let url = candidate.split(separator: " ", omittingEmptySubsequences: true)
@@ -858,10 +707,6 @@ private struct BlockWalker {
         return nil
     }
 
-    /// Advisory pixel observations for one `img` (`spec/fidelity-rebuild.md`
-    /// §4, additive for reader-presentation use). Records `width`/`height` when
-    /// numeric, `aria-hidden`, and `hidden`/hidden-CSS markers. Nil when
-    /// nothing was observed. Never a verdict: the renderer still decides.
     static func pixelHint(of img: Element) -> PixelHint? {
         let width = (try? img.attr("width")).flatMap(Self.intValue)
         let height = (try? img.attr("height")).flatMap(Self.intValue)
@@ -885,17 +730,11 @@ private struct BlockWalker {
         return PixelHint(width: width, height: height, ariaHidden: ariaHidden, hidden: hidden)
     }
 
-    /// Leading integer of an attribute (`"800"` → `800`, `"800px"` → `800`).
-    /// Nil when the value carries no digits.
     static func intValue(_ raw: String) -> Int? {
         let digits = String(raw.prefix(while: { $0.isNumber }))
         return digits.isEmpty ? nil : Int(digits)
     }
 
-    /// The media source for an embed shell (`video`/`audio`/`embed`/`iframe`
-    /// `src`, `object` `data`, else the first nested `<source>`). As
-    /// written, unresolved. Nil for every other tag. The open-original
-    /// action reads this; voice ignores it.
     static func embedRef(of element: Element, tag: String) -> String? {
         switch tag {
         case "video", "audio", "embed", "iframe":
@@ -914,12 +753,6 @@ private struct BlockWalker {
         return nil
     }
 
-    // MARK: - Plaintext bare URLs (`spec/fidelity-rebuild.md` §5)
-
-    /// Rewrites plaintext bare URLs to their short domain for speech
-    /// (`"Visit https://example.com/x now"` → `"Visit example.com now"`).
-    /// Returns the rewritten text plus every full URL in order. Voice never
-    /// reads a raw URL; the full target rides in `urls`.
     static func rewritePlainURLs(_ text: String) -> (text: String, urls: [String]) {
         guard let regex = try? NSRegularExpression(
             pattern: "(https?://[^\\s<>\"']+|www\\.[^\\s<>\"']+)",
@@ -933,14 +766,11 @@ private struct BlockWalker {
         for match in matches.reversed() {
             guard let range = Range(match.range, in: out) else { continue }
             var url = String(out[range])
-            // Trailing punctuation is sentence ink, not address.
             while let last = url.last, ".,;:!?)'\"›»]}".contains(last) || (last == "." ) {
                 url = String(url.dropLast())
             }
-            // A trailing `...` ellipsis left a stub: keep stripping.
             while url.hasSuffix(".") { url = String(url.dropLast()) }
             guard !url.isEmpty else { continue }
-            // Skip email-shaped tokens the `www.` arm may catch mid-word.
             if url.contains("@") { continue }
             let domain = shortDomain(of: url)
             guard !domain.isEmpty, domain != url else { continue }
@@ -951,15 +781,6 @@ private struct BlockWalker {
         return (out, urls)
     }
 
-    // MARK: - Element helpers
-
-    /// A table that holds block-level prose is a page frame, not data.
-    ///
-    /// Paul Graham's essays are one table: the sidebar, the column rule and the essay
-    /// share it. Treated as a leaf it became a single `table` block, and the whole
-    /// essay was skipped. The marker is paragraph-level content inside the table: a
-    /// data table puts prose in its cells only in the rare caption, and that caption
-    /// still reads correctly as part of the table.
     static func isLayoutTable(_ element: Element) -> Bool {
         let prose = (try? element.select("p, h1, h2, h3, h4, h5, h6, blockquote, pre")) ?? Elements()
         return !prose.isEmpty()
@@ -972,15 +793,6 @@ private struct BlockWalker {
         var marks: [InlineMark] = []
     }
 
-    /// Gathers the inline content of one element into paragraph chunks.
-    ///
-    /// A run of two or more `<br>` ends a paragraph. A single break is a line
-    /// break inside a paragraph and stays a space. Link targets and inline
-    /// marks ride with their chunk (`spec/fidelity-rebuild.md` §14): `urls`
-    /// keeps every `href` in order, `marks` keeps emphasis/code/sub/sup
-    /// ranges plus link `href` and `abbr` title. Bare URLs (`<a
-    /// href="https://example.com/x">https://example.com/x</a>`) show the
-    /// short domain; the full target stays in `urls`.
     struct InlineRun {
         private struct OpenMark {
             var kind: MarkKind
@@ -1007,15 +819,11 @@ private struct BlockWalker {
 
         mutating func add(_ value: String) {
             if value.allSatisfy({ $0.isWhitespace }) {
-                // Whitespace between two `<br>` tags does not end the run.
                 if breaks == 0, !buffer.isEmpty, buffer.last?.isWhitespace == false {
                     buffer += " "
                 }
                 return
             }
-            // Plaintext bare URLs speak the short domain (`§5`): rewrite
-            // before buffering so mark offsets stay valid. Inside a link
-            // the link path owns the text; skip the rewrite there.
             var source = value
             if linkDepth == 0 {
                 let rewritten = BlockWalker.rewritePlainURLs(value)
@@ -1025,8 +833,6 @@ private struct BlockWalker {
                 source = rewritten.text
             }
             beforeInline()
-            // Single-space on append, so mark offsets stay valid without a
-            // second normalise pass. Leading/trailing space trims at flush.
             if let first = source.first, first.isWhitespace,
                !buffer.isEmpty, buffer.last?.isWhitespace == false
             {
@@ -1082,8 +888,6 @@ private struct BlockWalker {
             }
         }
 
-        /// One link: record the target, mark its range, and read bare URLs
-        /// as the short domain. Voice never reads a raw URL.
         mutating func addLink(_ element: Element) {
             let rawHref = (try? element.attr("href")) ?? ""
             let href = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1115,7 +919,6 @@ private struct BlockWalker {
             done.append(DoneMark(kind: mark.kind, href: mark.href, title: nil, start: mark.start, end: buffer.count))
         }
 
-        /// A link whose text is its own address.
         static func isBareURL(linkText: String, href: String) -> Bool {
             guard !linkText.isEmpty else { return false }
             func strip(_ s: String) -> String {
@@ -1126,12 +929,10 @@ private struct BlockWalker {
                 while rest.hasSuffix("/") { rest = String(rest.dropLast()) }
                 return rest
             }
-            // Only rewrite real URLs, not `#fn1` pointing at itself.
             guard href.contains("://") || href.hasPrefix("www.") else { return false }
             return strip(linkText) == strip(href)
         }
 
-        /// Returns the finished chunks and starts a new run.
         mutating func drain() -> [Chunk] {
             flush()
             let out = chunks
@@ -1166,7 +967,6 @@ private struct BlockWalker {
                         href: mark.href, title: mark.title
                     ))
                 }
-                // Marks still open continue past the split; clamp this side.
                 for mark in open {
                     let s = max(mark.start, leading)
                     guard end > s else { continue }
@@ -1201,16 +1001,12 @@ private struct BlockWalker {
         return run.drain()
     }
 
-    /// Inline tags never end a paragraph, even where their text is long.
     static let inlineTags: Set<String> = [
         "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em",
         "font", "i", "kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp",
         "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
     ]
 
-    /// A child that ends the current inline run. An unknown wrapper counts as a
-    /// block when it contains block-level content, so `<center>` around a table
-    /// still recurses.
     static func isBlockPosition(_ element: Element) -> Bool {
         let tag = element.tagNameNormal()
         if tag == "img" || tag == "wbr" || tag == "br" { return false }
@@ -1231,16 +1027,12 @@ private struct BlockWalker {
         return value.isEmpty ? nil : value
     }
 
-    /// The element's `id` as written. Footnote href→id refs resolve
-    /// through this. Nil when absent or empty.
     static func idOf(_ element: Element) -> String? {
         guard element.hasAttr("id") else { return nil }
         let id = (try? element.attr("id")) ?? ""
         return id.isEmpty ? nil : id
     }
 
-    /// Short domain for bare-URL speech (`spec/fidelity-rebuild.md` §5):
-    /// scheme, path, query, port and `www.` stripped, host lowercased.
     static func shortDomain(of href: String) -> String {
         var rest = href
         if let range = rest.range(of: "://") {
@@ -1259,8 +1051,6 @@ private struct BlockWalker {
         return host.isEmpty ? href : host
     }
 
-    /// Table caption in voice order: `caption`, then `figcaption`, then
-    /// `aria-label` (`spec/fidelity-rebuild.md` §6).
     static func captionOf(_ element: Element) -> String? {
         if let caption = ((try? element.select("caption")) ?? Elements()).array().first {
             let text = normalise((try? caption.text()) ?? "")
