@@ -38,11 +38,19 @@ on:
         type: boolean
         default: false
 
-# One concurrency group for the merged apple + benchmark workflow, keyed
-# by the head SHA a run measures. A newer push supersedes the older run.
+# Event-aware groups for the merged apple + benchmark workflow. A newer
+# commit supersedes only the older run for the same pull request; main runs
+# serialize so record history writes cannot overlap; dispatches, schedules
+# and tag runs never cancel each other.
 concurrency:
-  group: apple-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: >-
+    apple-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
+      github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) ||
+      github.event_name == 'schedule' && format('schedule-{0}', github.ref) ||
+      format('push-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
