@@ -2033,6 +2033,9 @@ jobs:
 
   release-guard:
     name: release-guard
+    # Nightly only: this is a post-merge release guard, not a required PR
+    # check, and a fresh Release build is expensive on every event.
+    if: github.event_name == 'schedule'
     runs-on: xcode-27
     # 30 (was 20): the job now also builds the macOS Production binary and
     # launches it once per developer flag for the inert-launch proof.
