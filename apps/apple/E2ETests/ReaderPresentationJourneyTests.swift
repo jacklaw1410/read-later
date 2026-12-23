@@ -286,7 +286,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         // The quote sits below the fold, so the capture must scroll to the
         // quote text itself. A top-of-article frame proves nothing.
         let quote = blockText(containing: "refuse the attention economy", in: app)
-        scrollIntoViewSettled(app, element: quote, dragSpan: 0.25, maxDrags: 30)
+        scrollIntoViewSettled(app, element: quote, dragSpan: 0.35, maxDrags: 60)
         XCTAssertTrue(quote.exists && quote.isHittable, "the pull quote never surfaced")
         Artefacts.capture(app, name: "ios-pullquote-read", in: self)
     }
@@ -548,8 +548,8 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
         let viewport = wash.frame
-        let startY = 0.5 + dragSpan / 2
-        let endY = 0.5 - dragSpan / 2
+        let startY = 0.65 + dragSpan / 2
+        let endY = 0.65 - dragSpan / 2
         for _ in 0..<maxDrags {
             if element.exists, element.isHittable {
                 let frame = element.frame
