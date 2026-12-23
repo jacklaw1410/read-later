@@ -1,0 +1,586 @@
+name: Native benchmark gate
+description: Shared measured-suite, classification, retry and enforcement steps for the native benchmark gate.
+
+inputs:
+  suite:
+    description: Benchmark suite name for this leg.
+    required: true
+  retry_variance:
+    description: Diagnostic opt-in to retry a variance failure once.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/benchmark-setup
+      id: setup
+    # Interaction leg consumes the producer artifact (see needs: above):
+    # the shipped project and products replace the generated ones so
+    # test-without-building runs the exact bundle the producer built.
+    - name: download the Developer products (interaction)
+      if: inputs.suite == 'interaction'
+      uses: actions/download-artifact@v7
+      with:
+        name: developer-macos-${{ github.run_id }}
+        path: apps/apple/build/developer-download
+    - name: unzip the Developer products (interaction)
+      if: inputs.suite == 'interaction'
+      working-directory: apps/apple
+      shell: bash
+      run: |
+        rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
+        mkdir -p build/developer-unzip build/benchmark/Build
+        ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+        ditto "build/developer-unzip/artifact-staging/Products" "build/benchmark/Build/Products"
+        ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+        test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
+        ls build/benchmark/Build/Products/*.xctestrun
+    # Window download: newest history keys first. The Rust
+    # `baseline` command regime-filters these records and keeps the
+    # newest 20 matching runs; downloading 40 leaves room for
+    # other-regime and legacy entries at the head of the history.
+    - name: download the window records from R2
+      id: window
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p artifacts/benchmark/window
+        records=""
+        count=0
+        record_list=artifacts/benchmark/history-records.txt
+        : > "$record_list"
+        history=artifacts/benchmark/history.json
+        code="$(curl -sSL -o "$history" -w '%{http_code}' \
+          "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+        history_code="$code"
+        case "$code" in
+          200)
+            if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
+              echo "::error::malformed window history"
+              exit 1
+            fi
+            if ! jq -e '([.records[]? | select(type == "object") | select(((.key | type) != "string") or ((.key // "") == ""))] | length) == 0' \
+              "$history" >/dev/null; then
+              echo "::error::window history entry has no key"
+              exit 1
+            fi
+            jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
+              | head -n 40 > "$record_list"
+            ;;
+          404) ;;
+          *)
+            echo "::error::cannot read the window history: HTTP $code"
+            exit 1
+            ;;
+        esac
+        if [ ! -s "$record_list" ]; then
+          latest=artifacts/benchmark/latest.json
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          case "$latest_code" in
+            200) jq -r '.key // empty' "$latest" > "$record_list" ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the latest pointer: HTTP $latest_code"
+              exit 1
+              ;;
+          esac
+        fi
+        configuration="$(jq -r '.configuration' "$MANIFEST")"
+        while IFS= read -r key; do
+          [ -n "$key" ] || continue
+          count=$((count + 1))
+          target="artifacts/benchmark/window/main-$count.json"
+          code="$(curl -sSL -o "$target" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$SUITE/$key" || true)"
+          if [ "$code" != "200" ]; then
+            echo "::error::cannot read window record $key: HTTP $code"
+            exit 1
+          fi
+          if ! jq -e --arg suite "$SUITE" --arg configuration "$configuration" \
+            '.schema == 2 and .suite == $suite and .configuration == $configuration and ([.rows[] | select(.gated)] | length > 0)' \
+            "$target" >/dev/null; then
+            echo "::error::malformed window record $key"
+            exit 1
+          fi
+          records="${records:+$records,}$target"
+        done < "$record_list"
+        if [ -z "$records" ]; then
+          if [ "$history_code" = "404" ]; then
+            echo "::notice::empty $SUITE window: suite never recorded (no history or latest pointer in R2); the baseline command reports an empty window"
+          else
+            echo "::notice::empty $SUITE window: history lists no downloadable records; the baseline command reports an empty window"
+          fi
+        else
+          echo "::notice::downloaded $count window record(s) for the Rust baseline command"
+        fi
+        echo "records=$records" >> "$GITHUB_OUTPUT"
+        echo "count=$count" >> "$GITHUB_OUTPUT"
+    - name: run the measured suite
+      id: gate
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "$SUITE" = "interaction" ]; then
+          # Producer artifact already sits in build/benchmark; only the
+          # result bundle is cleared so the products survive. No build
+          # phase in this leg: the timing summary comes from the
+          # producer's build-for-testing steps in build-developer-macos.
+          rm -rf "artifacts/benchmark/$RESULT"
+          mkdir -p artifacts/benchmark
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        else
+          # Split build/test: Xcode 27.2 emits no build timing summary
+          # for the `test` action, so build first for timing, then test
+          # the built products.
+          # Build timing lands in the step summary; test time stays in
+          # the result-bundle report, separately attributable.
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          timing_file="$(mktemp)"
+          set +e
+          xcodebuild build-for-testing \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+          if [ -n "$timing" ]; then
+            {
+              echo
+              echo "### gate ($SUITE)"
+              echo
+              echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
+              echo
+              echo '```text'
+              printf '%s\n' "$timing"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        fi
+    # Record the pinned-runner facts beside the tap/scrub frame
+    # counters the harness published before its telemetry directory
+    # was deleted. Everything here is diagnostic: warn-only, never a
+    # gate, never a failed run.
+    - name: record runner OS for the frame-gate resolution
+      if: always() && inputs.suite == 'interaction'
+      shell: bash
+      run: |
+        set -uo pipefail
+        mkdir -p artifacts/benchmark
+        # Recovery is manifest-guided: the harness attaches
+        # frame-counters/interaction-telemetry snapshots after every
+        # method. Pick by suggestedHumanReadableName prefix in
+        # attachments/manifest.json, latest timestamp wins; never
+        # content-grep exported files, which can pick a different
+        # run's telemetry. The main telemetry ships under the
+        # explicit interaction-telemetry.jsonl name.
+        if [ -d "artifacts/benchmark/$RESULT" ]; then
+          xcrun xcresulttool export attachments \
+            --path "artifacts/benchmark/$RESULT" \
+            --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
+          manifest=artifacts/benchmark/attachments/manifest.json
+          if [ -f "$manifest" ]; then
+            pick_latest_attachment() {
+              jq -r --arg prefix "$1" '
+                [.[] | .attachments[]
+                 | select(.suggestedHumanReadableName | startswith($prefix))
+                 | {t: (.timestamp // 0), f: .exportedFileName}]
+                | sort_by(.t) | last | .f // empty
+              ' "$manifest" 2>/dev/null | head -1
+            }
+            if [ ! -s artifacts/benchmark/frame-counters.json ]; then
+              found="$(pick_latest_attachment 'frame-counters_')"
+              if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/frame-counters.json || true
+              fi
+            fi
+            if [ ! -s artifacts/benchmark/interaction-telemetry.jsonl ]; then
+              found="$(pick_latest_attachment 'interaction-telemetry_')"
+              if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
+                cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
+              fi
+            fi
+          fi
+        fi
+        {
+          toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
+          [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
+          echo "### Frame counters (diagnostics)"
+          echo
+          echo "- Runner label: \`xcode-27\`"
+          echo "- Runner image: \`${ImageVersion:-unknown}\`"
+          echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
+          echo "- Toolchain: \`$toolchain\`"
+          echo
+          echo "Frame counters (diagnostics, frames over the 16.68 ms budget; warn-only, never a gate):"
+          echo
+          if [ -s artifacts/benchmark/frame-counters.json ] \
+             && jq -e '.counters | type == "object"' artifacts/benchmark/frame-counters.json >/dev/null 2>&1; then
+            echo "| Counter | Over / n |"
+            echo "|---|---:|"
+            for key in tap.framesOverBudget scrub.framesOverBudget speed.framesOverBudget playback.framesOverBudget; do
+              row="$(jq -r --arg key "$key" '
+                .counters[$key] | select(. != null)
+                | "\(.over) / \(.n)"' artifacts/benchmark/frame-counters.json 2>/dev/null || true)"
+              [ -n "$row" ] && echo "| \`$key\` | $row |"
+            done
+            echo
+            echo "Warm-ups excluded per type (tap drops play+pause warm-ups): $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations per kind: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Counting: $(jq -r '.counting // "unknown"' artifacts/benchmark/frame-counters.json). Published before the harness deleted its telemetry directory; counts and main telemetry (\`interaction-telemetry.jsonl\`) are in the \`benchmark-interaction\` artifact."
+          else
+            echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ ! -s artifacts/benchmark/frame-counters.json ]; then
+          echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
+        fi
+    - name: export the measurement
+      id: export
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+          echo "::warning::the performance test produced no result bundle"
+          exit 0
+        fi
+        xcrun xcresulttool get test-results metrics \
+          --path "artifacts/benchmark/$RESULT" \
+          --format json --compact > artifacts/benchmark/metrics.json
+        xcrun xcresulttool get test-results summary \
+          --path "artifacts/benchmark/$RESULT" \
+          --format json --compact > artifacts/benchmark/summary.json
+        tools/benchmark/target/debug/benchmark export \
+          --metrics artifacts/benchmark/metrics.json \
+          --manifest "$MANIFEST" \
+          --summary artifacts/benchmark/summary.json \
+          --runner-image "xcode-27-${ImageVersion:-unknown}" \
+          --xcode "${{ steps.setup.outputs.xcode }}" \
+          --runner-os "${ImageOS:-macos}" \
+          --architecture "$(uname -m)" \
+          --head-sha "$HEAD_SHA" \
+          --run-id "${{ github.run_id }}" \
+          --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+          --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+          --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+          --out artifacts/benchmark/current.json
+    - name: classify the measurement
+      id: classify
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "retry=false" >> "$GITHUB_OUTPUT"
+        if [ ! -f artifacts/benchmark/current.json ]; then
+          echo "::notice::no current measurement to classify"
+          exit 0
+        fi
+        # The Rust command owns the regime-filtered window, the
+        # threshold, and the verdict. An empty records list is a
+        # zero-run window and classifies inconclusive.
+        tools/benchmark/target/debug/benchmark baseline \
+          --records "${{ steps.window.outputs.records }}" \
+          --current artifacts/benchmark/current.json \
+          --out-baseline artifacts/benchmark/baseline.json \
+          --out-classification artifacts/benchmark/classification-1.json
+        kind="$(jq -r '.kind' artifacts/benchmark/classification-1.json)"
+        echo "kind=$kind" >> "$GITHUB_OUTPUT"
+        # A variance retry is a diagnostic, never the default: a red
+        # required check must reflect the measurement that ran.
+        if [ "${{ steps.gate.outcome }}" = "success" ] \
+          && [ "${{ inputs.retry_variance }}" = "true" ] \
+          && [ "$kind" = "variance" ] \
+          && [ "$(jq -r '.retry // false' artifacts/benchmark/classification-1.json)" = "true" ]; then
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+        fi
+    - name: retry the measured suite
+      id: retry-gate
+      if: steps.classify.outputs.retry == 'true'
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "$SUITE" = "interaction" ]; then
+          rm -rf "artifacts/benchmark/$RESULT"
+          mkdir -p artifacts/benchmark
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        else
+          # Split build/test as in the measured suite above: the `test`
+          # action emits no build timing summary in Xcode 27.2.
+          rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
+          mkdir -p apps/apple/build artifacts/benchmark
+          timing_file="$(mktemp)"
+          set +e
+          xcodebuild build-for-testing \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+          if [ -n "$timing" ]; then
+            {
+              echo
+              echo "### gate ($SUITE)"
+              echo
+              echo "#### Build timing summary: retry measured suite build-for-testing ($CONFIGURATION)"
+              echo
+              echo '```text'
+              printf '%s\n' "$timing"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        fi
+    - name: export the retry measurement
+      id: retry-export
+      if: always() && steps.classify.outputs.retry == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Drop the first measurement so a retry that produces nothing
+        # cannot be reclassified as if it were the retry's measurement.
+        rm -f artifacts/benchmark/current.json
+        if [ ! -d "artifacts/benchmark/$RESULT" ]; then
+          echo "::warning::the retry produced no result bundle"
+          exit 0
+        fi
+        xcrun xcresulttool get test-results metrics \
+          --path "artifacts/benchmark/$RESULT" \
+          --format json --compact > artifacts/benchmark/metrics.json
+        xcrun xcresulttool get test-results summary \
+          --path "artifacts/benchmark/$RESULT" \
+          --format json --compact > artifacts/benchmark/summary.json
+        tools/benchmark/target/debug/benchmark export \
+          --metrics artifacts/benchmark/metrics.json \
+          --manifest "$MANIFEST" \
+          --summary artifacts/benchmark/summary.json \
+          --runner-image "xcode-27-${ImageVersion:-unknown}" \
+          --xcode "${{ steps.setup.outputs.xcode }}" \
+          --runner-os "${ImageOS:-macos}" \
+          --architecture "$(uname -m)" \
+          --head-sha "$HEAD_SHA" \
+          --run-id "${{ github.run_id }}" \
+          --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+          --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+          --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+          --out artifacts/benchmark/current.json
+    - name: classify the retry
+      id: retry-classify
+      if: always() && steps.classify.outputs.retry == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -f artifacts/benchmark/current.json ]; then
+          echo "kind=inconclusive" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        tools/benchmark/target/debug/benchmark baseline \
+          --records "${{ steps.window.outputs.records }}" \
+          --current artifacts/benchmark/current.json \
+          --out-baseline artifacts/benchmark/baseline.json \
+          --out-classification artifacts/benchmark/classification-2.json
+        echo "kind=$(jq -r '.kind' artifacts/benchmark/classification-2.json)" >> "$GITHUB_OUTPUT"
+    - name: report
+      if: always()
+      shell: bash
+      run: |
+        set -uo pipefail
+        if [ ! -f artifacts/benchmark/current.json ]; then
+          echo "::warning::the benchmark produced no measurement"
+          exit 0
+        fi
+        outcome=failed
+        gate_outcome="${{ steps.gate.outcome }}"
+        classification=artifacts/benchmark/classification-1.json
+        if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+          gate_outcome="${{ steps.retry-gate.outcome }}"
+          classification=artifacts/benchmark/classification-2.json
+        fi
+        if [ "$gate_outcome" = "success" ] &&
+           [ -f "$classification" ] &&
+           [ "$(jq -r '.kind // empty' "$classification" 2>/dev/null)" = "pass" ]; then
+          outcome=passed
+        fi
+        args=(--current artifacts/benchmark/current.json --outcome "$outcome" --markdown artifacts/benchmark/report.md)
+        if [ -f artifacts/benchmark/baseline.json ]; then
+          args+=(--baseline artifacts/benchmark/baseline.json)
+        fi
+        if [ -f artifacts/benchmark/classification-1.json ]; then
+          args+=(--journey-classification artifacts/benchmark/classification-1.json)
+        fi
+        if [ -f artifacts/benchmark/classification-2.json ]; then
+          args+=(--journey-retry-classification artifacts/benchmark/classification-2.json)
+        fi
+        tools/benchmark/target/debug/benchmark report "${args[@]}"
+        cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+    - name: enforce the native gate
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -f artifacts/benchmark/current.json ]; then
+          echo "::error::the performance test produced no measurement"
+          exit 1
+        fi
+        gate_outcome="${{ steps.gate.outcome }}"
+        classification=artifacts/benchmark/classification-1.json
+        if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
+          gate_outcome="${{ steps.retry-gate.outcome }}"
+          classification=artifacts/benchmark/classification-2.json
+        fi
+        # Hard failures: no measurement, a missing or malformed
+        # classification, a structural finding, a real measured-suite
+        # failure, and — by default, ENFORCE_GATE "true" — a regression
+        # or a variance after its retry. Report-only (ENFORCE_GATE
+        # "false") is the rollback opt-out only: the same verdicts warn
+        # and the job stays green. A recorded acceptance for HEAD_SHA
+        # (#128 mechanism, native or legacy record) unblocks that SHA
+        # under enforcement. An inconclusive verdict warns in both
+        # modes: with too small a window it carries no statistical
+        # basis to block on.
+        if [ ! -f "$classification" ]; then
+          echo "::error::the performance comparison produced no classification"
+          exit 1
+        fi
+        if ! jq -e '(.kind | type == "string") and (.retry | type == "boolean") and (.summary | type == "string") and (.window_count | type == "number") and (.provenance | type == "object") and ((.findings // []) | type == "array") and ((.findings // []) | all(type == "object" and (.kind | type == "string" and length > 0) and (.test | type == "string" and length > 0) and (.detail | type == "string" and length > 0)))' \
+          "$classification" >/dev/null 2>&1; then
+          echo "::error::the performance comparison classification is malformed"
+          exit 1
+        fi
+        kind="$(jq -r '.kind // empty' "$classification")"
+        case "$kind" in
+          pass|regression|variance|inconclusive) ;;
+          *)
+            echo "::error::the performance comparison has an unexpected classification '$kind'"
+            exit 1
+            ;;
+        esac
+        # The shape check above validates findings before this extraction,
+        # so a non-array findings value or a finding without a string
+        # kind/test/detail fails as malformed instead of being silently
+        # dropped here. Only these finding kinds describe the window
+        # comparison itself (a median regression, a variance retry, or
+        # too little window); anything else is structural and fails.
+        structural="$(jq -r '
+          [.findings[]?.kind
+            | select(. != "median-regression")
+            | select(. != "within-run-variance")
+            | select(. != "single-fixture-driver")
+            | select(. != "window-too-small")
+            | select(. != "no-baseline")]
+          | unique | join(",")
+        ' "$classification")"
+        if [ -n "$structural" ]; then
+          echo "::error::the performance comparison has a structural finding: $structural"
+          exit 1
+        fi
+        if [ "$gate_outcome" != "success" ]; then
+          echo "::error::the measured suite failed; the native gate cannot report on a failed measurement"
+          exit 1
+        fi
+        delta="$(jq -r '.delta // "none"' "$classification")"
+        threshold="$(jq -r '.threshold // "none"' "$classification")"
+        moved="$(jq -r '
+          ([.fixtures[]? | select(.drives_aggregate == true) | .fixture]
+           + [.fixtures[]? | select(.drives_aggregate != true and ((.delta // 0) > 0)) | .fixture])
+          | unique | join(", ")
+        ' "$classification")"
+        if [ -z "$moved" ]; then
+          moved="none over baseline"
+        fi
+        case "$kind" in
+          regression|variance)
+            if [ "${ENFORCE_GATE:-true}" = "true" ]; then
+              # #128 acceptance: a recorded acceptance for this exact
+              # head SHA unblocks it. The native per-suite record is
+              # written by benchmark-accept.yml. Fail closed: a missing,
+              # unreachable, or mismatched record never unblocks.
+              accepted_key="$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json"
+              code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$accepted_key" || true)"
+              if [ "$code" = "200" ] \
+                && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' artifacts/benchmark/accepted-check.json >/dev/null 2>&1; then
+                echo "::notice::the native $SUITE benchmark gate failed ($kind) for $HEAD_SHA but an acceptance is recorded ($accepted_key); the accepted SHA is not blocked; delta=$delta threshold=$threshold moved=$moved"
+              else
+                echo "::error::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
+                exit 1
+              fi
+            else
+              echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+            fi
+            ;;
+          inconclusive)
+            if [ "${ENFORCE_GATE:-true}" = "true" ]; then
+              echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; window too small to block"
+            else
+              echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+            fi
+            ;;
+          pass) ;;
+        esac
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: benchmark-${{ inputs.suite }}
+        path: artifacts/benchmark
+        if-no-files-found: ignore

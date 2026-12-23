@@ -138,6 +138,46 @@ enum SnapshotCapture {
         )
     }
 
+    /// Wait until the visible scroll geometry stops changing so a capture
+    /// cannot land one animation frame early.
+    static func waitForScrollToSettle(timeout: Double = 3) async {
+        guard let window = mainWindow(), let scrollView = findScrollView(in: window) else {
+            await SnapshotHarness.pause(0.1)
+            return
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        func signature() -> String {
+            String(
+                format: "%.3f/%.3f/%.3f",
+                Double(scrollView.contentOffset.y),
+                Double(scrollView.contentSize.height),
+                Double(scrollView.bounds.height)
+            )
+        }
+        var last = signature()
+        var stable = 0
+        while Date() < deadline {
+            await SnapshotHarness.pause(0.05)
+            let now = signature()
+            if now == last {
+                stable += 1
+                if stable >= 3 { return }
+            } else {
+                stable = 0
+                last = now
+            }
+        }
+    }
+
+    private static func findScrollView(in view: UIView?) -> UIScrollView? {
+        guard let view else { return nil }
+        if let scrollView = view as? UIScrollView { return scrollView }
+        for subview in view.subviews {
+            if let found = findScrollView(in: subview) { return found }
+        }
+        return nil
+    }
+
     static func terminate() {
         exit(0)
     }

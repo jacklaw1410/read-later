@@ -4,6 +4,13 @@ import ReadLaterCore
 import ReadLaterUI
 import SwiftUI
 
+/// Deterministic system-dictionary stand-in for snapshot captures. The pack
+/// lookup still runs after it, so miss-offer and miss-resolved keep their
+/// real install behaviour.
+struct SnapshotSystemLookup: LookupProvider {
+    func lookup(_ word: String) async -> LookupOutcome { .miss(.notInDictionary) }
+}
+
 private struct SnapshotMarker: Codable {
     let status: String
     let captured: [String]
@@ -557,6 +564,7 @@ enum SnapshotHarness {
     }
 
     private static func capture(_ item: SnapshotCase, context: SnapshotContext) async throws -> SnapshotCaptureResult {
+        await SnapshotCapture.waitForScrollToSettle()
         let result = try await SnapshotCapture.capture(name: item.name, surface: item.surface)
         let url = context.directory.appendingPathComponent("\(item.name).png")
         do {

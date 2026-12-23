@@ -98,7 +98,16 @@ final class DocumentController {
         self.connectivity = connectivity
         self.telemetry = telemetry
         self.speedStore = speedStore
-        self.lookup = PackLookupProvider(packs: packs, apple: AppleDictionaryLookup())
+        let systemLookup: any LookupProvider
+        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        // A snapshot capture must not depend on the host dictionary: a cold
+        // dictionary can outlast the readiness wait, and a machine whose
+        // dictionary knows the tapped word would capture a different state.
+        systemLookup = SnapshotHarness.isEnabled ? SnapshotSystemLookup() : AppleDictionaryLookup()
+        #else
+        systemLookup = AppleDictionaryLookup()
+        #endif
+        self.lookup = PackLookupProvider(packs: packs, system: systemLookup)
         self.speech = speech
         self.store = store
         self.recorder = store.map { ReadLaterStore.PositionRecorder(store: $0) }

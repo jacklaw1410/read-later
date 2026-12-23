@@ -203,10 +203,32 @@ jobs:
               exit 1
             fi
           done
-          if gh run rerun "$RUN_ID" --repo "$REPO"; then
-            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
+          # Rerun only the failed gate job for each accepted suite. Rerunning
+          # the whole workflow repays for every unrelated passing job.
+          jobs="$(gh run view "$RUN_ID" --repo "$REPO" --json jobs \
+            --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv')"
+          reran=""
+          rerun_failed=""
+          for item in $regressed; do
+            suite="${item%%:*}"
+            job_id="$(awk -F '\t' -v name="gate ($suite)" \
+              '$2 == name && $3 == "failure" { print $1; exit }' <<<"$jobs")"
+            if [ -z "$job_id" ]; then
+              rerun_failed="$rerun_failed $suite:no-failed-job"
+              continue
+            fi
+            if gh run rerun "$RUN_ID" --repo "$REPO" --job "$job_id"; then
+              reran="$reran $suite"
+            else
+              rerun_failed="$rerun_failed $suite:rerun-error"
+            fi
+          done
+          if [ -n "$reran" ] && [ -z "$rerun_failed" ]; then
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the failed gate job(s):$reran. The new gate run reads the acceptance; a new commit does not."
+          elif [ -n "$reran" ]; then
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed). Reran:$reran; could not rerun:$rerun_failed. Push a commit if a gate is still red."
           else
-            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed), but no failed gate job could be rerun:$rerun_failed. Push a commit to run the gate again."
           fi
       - name: comment the outcome
         if: always()

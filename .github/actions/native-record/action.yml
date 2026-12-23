@@ -1,0 +1,255 @@
+name: Native benchmark record
+description: Shared measurement and R2 publication steps for the native benchmark record.
+
+inputs:
+  suite:
+    description: Benchmark suite name for this leg.
+    required: true
+  cloudflare_api_token:
+    description: Cloudflare API token used to publish to R2.
+    required: true
+  cloudflare_account_id:
+    description: Cloudflare account id used to publish to R2.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/benchmark-setup
+      id: setup
+    - name: download the Developer products (interaction)
+      if: inputs.suite == 'interaction'
+      uses: actions/download-artifact@v7
+      with:
+        name: developer-macos-${{ github.run_id }}
+        path: apps/apple/build/developer-download
+    - name: unzip the Developer products (interaction)
+      if: inputs.suite == 'interaction'
+      working-directory: apps/apple
+      shell: bash
+      run: |
+        rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
+        mkdir -p build/developer-unzip build/benchmark/Build
+        ditto -x -k "build/developer-download/developer-macos-products.zip" "build/developer-unzip"
+        ditto "build/developer-unzip/artifact-staging/Products" "build/benchmark/Build/Products"
+        ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
+        test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
+        ls build/benchmark/Build/Products/*.xctestrun
+    - name: run the measurement
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
+        if [ "$SUITE" = "interaction" ]; then
+          # No build phase in this leg: test-without-building runs the
+          # producer artifact; its build timing summary comes from the
+          # producer's build-for-testing steps in build-developer-macos.
+          rm -rf artifacts/benchmark
+          mkdir -p artifacts/benchmark
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        else
+          # Split build/test as in the gate measured suite: the `test`
+          # action emits no build timing summary in Xcode 27.2.
+          rm -rf apps/apple/build/benchmark artifacts/benchmark
+          mkdir -p apps/apple/build artifacts/benchmark
+          timing_file="$(mktemp)"
+          set +e
+          xcodebuild build-for-testing \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
+          rc=${PIPESTATUS[0]}
+          set -e
+          timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
+          if [ -n "$timing" ]; then
+            {
+              echo
+              echo "### record ($SUITE)"
+              echo
+              echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
+              echo
+              echo '```text'
+              printf '%s\n' "$timing"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        fi
+    - name: export the measurement
+      shell: bash
+      run: |
+        set -euo pipefail
+        xcrun xcresulttool get test-results metrics \
+          --path "artifacts/benchmark/$RESULT" \
+          --format json --compact > artifacts/benchmark/metrics.json
+        xcrun xcresulttool get test-results summary \
+          --path "artifacts/benchmark/$RESULT" \
+          --format json --compact > artifacts/benchmark/summary.json
+        tools/benchmark/target/debug/benchmark export \
+          --metrics artifacts/benchmark/metrics.json \
+          --manifest "$MANIFEST" \
+          --summary artifacts/benchmark/summary.json \
+          --runner-image "xcode-27-${ImageVersion:-unknown}" \
+          --xcode "${{ steps.setup.outputs.xcode }}" \
+          --runner-os "${ImageOS:-macos}" \
+          --architecture "$(uname -m)" \
+          --head-sha "$HEAD_SHA" \
+          --run-id "${{ github.run_id }}" \
+          --max-percent-regression "$MAX_PERCENT_REGRESSION" \
+          --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
+          --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+          --out artifacts/benchmark/record.json
+    - name: report the recorded measurement
+      shell: bash
+      run: |
+        set -euo pipefail
+        tools/benchmark/target/debug/benchmark report \
+          --current artifacts/benchmark/record.json \
+          --outcome measured \
+          --markdown artifacts/benchmark/report.md
+        cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo
+          echo "### record ($SUITE)"
+          echo
+          echo "| Phase | Seconds |"
+          echo "|-------|--------:|"
+          echo "| measured suite | $(($(date +%s) - MEASURE_START)) |"
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: publish the record
+      id: publish
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare_api_token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.cloudflare_account_id }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        key="$(jq -r '.key // empty' artifacts/benchmark/record.json)"
+        if [ -z "$key" ]; then
+          echo "::error::the record has no key"
+          exit 1
+        fi
+        key="$PREFIX/$SUITE/$key"
+        code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
+        case "$code" in
+          200)
+            # A rerun of one workflow run reuses that run's immutable record.
+            curl -fsSL "$PUBLIC/$key" -o artifacts/benchmark/record.json
+            if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$SUITE/"}" ]; then
+              echo "::error::$key holds a different record key"
+              exit 1
+            fi
+            echo "record already present at $key"
+            ;;
+          404)
+            npx --yes wrangler@4 r2 object put "$BUCKET/$key" \
+              --file artifacts/benchmark/record.json \
+              --content-type application/json \
+              --cache-control "public, max-age=31536000, immutable" \
+              --remote
+            ;;
+          *)
+            echo "::error::cannot check $key: HTTP $code"
+            exit 1
+            ;;
+        esac
+    - name: publish the history
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare_api_token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.cloudflare_account_id }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        history=artifacts/benchmark/history.json
+        next=artifacts/benchmark/history.next.json
+        rm -f "$history" "$next"
+        code="$(curl -sSL -o "$history" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+        history_args=(--record artifacts/benchmark/record.json --out "$next")
+        case "$code" in
+          200)
+            history_args+=(--history "$history")
+            ;;
+          404)
+            rm -f "$history"
+            ;;
+          *)
+            echo "::error::cannot read the history: HTTP $code"
+            exit 1
+            ;;
+        esac
+        latest=artifacts/benchmark/latest.json
+        latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+        case "$latest_code" in
+          200) history_args+=(--latest "$latest") ;;
+          404) ;;
+          *)
+            echo "::error::cannot read the pointer: HTTP $latest_code"
+            exit 1
+            ;;
+        esac
+        tools/benchmark/target/debug/benchmark history "${history_args[@]}"
+        mv "$next" "$history"
+        npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/history.json" \
+          --file "$history" \
+          --content-type application/json \
+          --cache-control "public, max-age=60" \
+          --remote
+    - name: publish the pointer last
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare_api_token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.cloudflare_account_id }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        latest=artifacts/benchmark/latest.json
+        code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+        if [ "$code" = "200" ]; then
+          prev="$(jq -r '.recorded_at // empty' "$latest")"
+          next="$(jq -r '.recorded_at // empty' artifacts/benchmark/record.json)"
+          if [[ -n "$prev" && ( "$next" < "$prev" || "$next" == "$prev" ) ]]; then
+            echo "::notice::pointer is already at or past $next; skipping"
+            exit 0
+          fi
+        elif [ "$code" != "404" ]; then
+          echo "::error::cannot read the pointer: HTTP $code"
+          exit 1
+        fi
+        npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/latest.json" \
+          --file artifacts/benchmark/record.json \
+          --content-type application/json \
+          --cache-control "public, max-age=60" \
+          --remote
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: benchmark-record-${{ inputs.suite }}
+        path: artifacts/benchmark
+        if-no-files-found: ignore

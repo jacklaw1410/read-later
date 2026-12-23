@@ -6,17 +6,17 @@ import ReadLaterCore
 /// second. A token that cannot be a headword never reaches either.
 @MainActor
 final class PackLookupProvider: LookupProvider {
-    private let apple: AppleDictionaryLookup
+    private let system: any LookupProvider
     private let packs: any CapabilityPacks
 
-    init(packs: any CapabilityPacks, apple: AppleDictionaryLookup) {
+    init(packs: any CapabilityPacks, system: any LookupProvider) {
         self.packs = packs
-        self.apple = apple
+        self.system = system
     }
 
     func lookup(_ word: String) async -> LookupOutcome {
         guard TokenShape.shape(of: word) == .word else { return .miss(.notAWord) }
-        if case let .hit(result) = await apple.lookup(word) {
+        if case let .hit(result) = await system.lookup(word) {
             return .hit(result)
         }
         if let entry = packs.lookup(word) {
