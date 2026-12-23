@@ -229,6 +229,12 @@ public extension Theme {
     /// `size.chrome`. Reader top bar.
     static let chrome: CGFloat = 44
 
+    /// `size.stageMarker`. Entry loadline stage dot and check glyph.
+    static let stageMarker: CGFloat = 8
+
+    /// `size.stageMarkerBox`. Marker column in the Entry loadline checklist.
+    static let stageMarkerBox: CGFloat = 16
+
     /// `size.sheetHeader`. Sheet header height, clear of the sheet corner.
     static let sheetHeader: CGFloat = 58
 
@@ -255,5 +261,8 @@ public enum ThemeMotion {
 
     /// `motion.entryProgress`. easeInOut
     public static let entryProgress = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 0.300)
+
+    /// `motion.entryBreathe`. easeInOut
+    public static let entryBreathe = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 1.800)
 
 }

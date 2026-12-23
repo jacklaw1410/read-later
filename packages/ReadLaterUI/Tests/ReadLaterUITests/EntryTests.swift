@@ -76,11 +76,14 @@ import ReadLaterCore
 @Test func entryStagesRunInOrder() {
     #expect(EntryStage.allCases == [.fetching, .stripping, .ready])
     let labels = EntryStage.allCases.map(\.label)
-    #expect(labels == ["Fetching page…", "Removing nav · ads…", "Body ready"])
+    #expect(labels == ["Fetching the page", "Cleaning the article", "Ready to read"])
     #expect(labels.allSatisfy { !$0.isEmpty })
-    let progress = EntryStage.allCases.map(\.progress)
-    #expect(progress == [0.3, 0.65, 1.0])
-    #expect(progress[0] < progress[1] && progress[1] < progress[2])
+    let details = EntryStage.allCases.map(\.detail)
+    #expect(details == [
+        "Getting the full article from the site.",
+        "Extracting the article and building the spoken plan.",
+        "Opening the reader.",
+    ])
 }
 
 @Test func entryRefusalStrings() {
@@ -135,11 +138,61 @@ struct EntryCaptionTests {
     }
 }
 
-// MARK: - B2-S strip port
+// MARK: - Progressive Dock timing and copy
 
-@Test func entryStageProgressMatchesStripBeats() {
-    // Prototype beats: Fetch 30 / Clean 65 / Ready 100.
-    #expect(EntryStage.allCases.map { Int($0.progress * 100) } == [30, 65, 100])
+@Test func loadlineTimingThresholdsAndCopy() {
+    let hidden = EntryLoadlineTiming.presentation(stage: .fetching, elapsed: 0.29)
+    #expect(!hidden.isVisible)
+    #expect(!hidden.isExpanded)
+    #expect(!hidden.showsLongWait)
+    #expect(!hidden.showsTimer)
+    #expect(hidden.elapsedText == "")
+    #expect(hidden.message == nil)
+
+    let compact = EntryLoadlineTiming.presentation(stage: .fetching, elapsed: 0.3)
+    #expect(compact.isVisible)
+    #expect(!compact.isExpanded)
+    #expect(compact.message == nil)
+
+    let expanded = EntryLoadlineTiming.presentation(stage: .stripping, elapsed: 2.0)
+    #expect(expanded.isVisible)
+    #expect(expanded.isExpanded)
+    #expect(expanded.showsTimer)
+    #expect(expanded.elapsedText == "2.0 s")
+    #expect(!expanded.showsLongWait)
+    #expect(expanded.message == EntryCopy.loadlineNote)
+    #expect(EntryCopy.loadlineNote == "Large pages can take a few seconds.")
+
+    let longWait = EntryLoadlineTiming.presentation(stage: .stripping, elapsed: 5.6)
+    #expect(longWait.showsLongWait)
+    #expect(longWait.showsTimer)
+    #expect(longWait.elapsedText == "5.6 s")
+    #expect(longWait.message == EntryCopy.loadlineLongNote)
+    #expect(EntryCopy.loadlineLongNote == "You can keep waiting, or cancel and try another link.")
+    #expect(EntryCopy.loadlineStillWorking == "Still working on this page.")
+
+    let ready = EntryLoadlineTiming.presentation(stage: .ready, elapsed: 5.5)
+    #expect(ready.isVisible)
+    #expect(ready.isExpanded)
+    #expect(!ready.showsLongWait)
+    #expect(!ready.showsTimer)
+    #expect(ready.elapsedText == "")
+    #expect(ready.message == nil)
+}
+
+@Test func readyHoldOnlyAfterDockWasVisible() {
+    #expect(EntryLoadlineTiming.readyHold == 0.65)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 0) == 0)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 0.29) == 0)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 0.3) == 0.65)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 1.4) == 0.65)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 3.0) == 0.65)
+}
+
+@Test func loadlineCancelIdentifierAndLabel() {
+    #expect(AccessibilityID.entryLoadlineCancel == "entry.loadline.cancel")
+    #expect(EntryCopy.loadlineCancel == "Cancel")
+    #expect(EntryCopy.loadlineCancelLabel == "Cancel opening")
 }
 
 // MARK: - Loadline visibility (#193 E2)
@@ -148,9 +201,9 @@ struct EntryCaptionTests {
     // A refused Open must not leave Fetch / Clean / Ready frozen above
     // the error: the loadline renders only mid-load.
     #expect(EntryState.idle.showsLoadline == false)
-    #expect(EntryState.loading(stage: .fetching, progress: 0.3).showsLoadline)
-    #expect(EntryState.loading(stage: .stripping, progress: 0.65).showsLoadline)
-    #expect(EntryState.loading(stage: .ready, progress: 1).showsLoadline)
+    #expect(EntryState.loading(stage: .fetching).showsLoadline)
+    #expect(EntryState.loading(stage: .stripping).showsLoadline)
+    #expect(EntryState.loading(stage: .ready).showsLoadline)
     #expect(EntryState.refused("No link or text yet.").showsLoadline == false)
 }
 
@@ -161,6 +214,7 @@ struct EntryCaptionTests {
         AccessibilityID.entryStepFetch,
         AccessibilityID.entryStepClean, AccessibilityID.entryStepReady,
         AccessibilityID.entryLoadline,
+        AccessibilityID.entryLoadlineCancel,
     ]
     #expect(ids.allSatisfy { !$0.isEmpty })
     #expect(Set(ids).count == ids.count)
