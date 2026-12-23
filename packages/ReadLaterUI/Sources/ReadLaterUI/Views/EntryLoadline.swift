@@ -8,7 +8,8 @@ import UIKit
 
 /// The Entry loadline: compact three-marker row before 2 s, then a vertical
 /// checklist with active detail, elapsed clock and honest long-wait copy.
-/// Ready resolves to checks and hands off to Reader; there is no 100% hold.
+/// Ready resolves to checks, holds briefly when the dock was already visible,
+/// and then hands off to Reader.
 struct EntryLoadline: View {
     let stage: EntryStage
     let startedAt: Date

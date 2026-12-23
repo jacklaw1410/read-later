@@ -43,8 +43,15 @@ public enum EntryState: Sendable, Equatable {
 /// Pure timing and disclosure rules for the Entry loadline.
 public enum EntryLoadlineTiming {
     public static let revealDelay: TimeInterval = 0.3
+    public static let readyHold: TimeInterval = 0.65
     public static let expandDelay: TimeInterval = 2.0
     public static let longWaitDelay: TimeInterval = 5.0
+
+    /// Hold Ready only when the dock had already revealed. Fast opens that
+    /// never showed the dock hand off immediately.
+    public static func readyHoldDelay(elapsed: TimeInterval) -> TimeInterval {
+        elapsed >= revealDelay ? readyHold : 0
+    }
 
     public static func presentation(
         stage: EntryStage,

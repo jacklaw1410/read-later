@@ -180,6 +180,15 @@ struct EntryCaptionTests {
     #expect(ready.message == nil)
 }
 
+@Test func readyHoldOnlyAfterDockWasVisible() {
+    #expect(EntryLoadlineTiming.readyHold == 0.65)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 0) == 0)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 0.29) == 0)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 0.3) == 0.65)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 1.4) == 0.65)
+    #expect(EntryLoadlineTiming.readyHoldDelay(elapsed: 3.0) == 0.65)
+}
+
 @Test func loadlineCancelIdentifierAndLabel() {
     #expect(AccessibilityID.entryLoadlineCancel == "entry.loadline.cancel")
     #expect(EntryCopy.loadlineCancel == "Cancel")

@@ -457,9 +457,10 @@ public struct EntryView: View {
         inputFromClipboard = false
         loadGeneration &+= 1
         let generation = loadGeneration
-        loadStartedAt = Date()
+        let startedAt = Date()
+        loadStartedAt = startedAt
         let task = Task { @MainActor in
-            await load(request, generation: generation)
+            await load(request, generation: generation, startedAt: startedAt)
             if loadGeneration == generation {
                 loadTask = nil
                 if !isLoading {
@@ -474,7 +475,7 @@ public struct EntryView: View {
     /// recognised here so the demo opens with no network, and a real link is
     /// fetched, extracted, then opened.
     @MainActor
-    private func load(_ request: EntryRequest, generation: Int) async {
+    private func load(_ request: EntryRequest, generation: Int, startedAt: Date) async {
         guard isCurrentLoad(generation) else { return }
         switch request.mode {
         case .text:
@@ -485,9 +486,13 @@ public struct EntryView: View {
             case .success(let document):
                 // Ready only after the work lands. The old path revealed it
                 // before the paste ran and left it up after a refusal.
-                reveal(.ready)
-                telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])
-                onOpen(document, request.source, nil)
+                await openWhenReady(
+                    document,
+                    source: request.source,
+                    page: nil,
+                    generation: generation,
+                    startedAt: startedAt
+                )
             case .failure(let error):
                 state = .refused(error.message)
             }
@@ -504,8 +509,13 @@ public struct EntryView: View {
                 "source": EntrySource.sample.rawValue,
                 "words": String(ArticleLibrary.demo.plan.spokenWords),
             ])
-            telemetry.record(TelemetryName.readerOpen, fields: ["source": EntrySource.sample.rawValue])
-            onOpen(ArticleLibrary.demo, .sample, nil)
+            await openWhenReady(
+                ArticleLibrary.demo,
+                source: .sample,
+                page: nil,
+                generation: generation,
+                startedAt: startedAt
+            )
             return
         }
 
@@ -529,12 +539,39 @@ public struct EntryView: View {
         guard isCurrentLoad(generation) else { return }
         switch read {
         case .success(let document):
-            reveal(.ready)
-            telemetry.record(TelemetryName.readerOpen, fields: ["source": request.source.rawValue])
-            onOpen(document, request.source, page)
+            await openWhenReady(
+                document,
+                source: request.source,
+                page: page,
+                generation: generation,
+                startedAt: startedAt
+            )
         case .failure(let error):
             state = .refused(error.message)
         }
+    }
+
+    /// Reveals Ready, holds it when the dock was already visible, then records
+    /// and performs the handoff. Cancellation or a newer open drops the hold.
+    @MainActor
+    private func openWhenReady(
+        _ document: ReadLaterCore.Document,
+        source: EntrySource,
+        page: FetchedPage?,
+        generation: Int,
+        startedAt: Date
+    ) async {
+        guard isCurrentLoad(generation) else { return }
+        reveal(.ready)
+        let hold = EntryLoadlineTiming.readyHoldDelay(
+            elapsed: Date().timeIntervalSince(startedAt)
+        )
+        if hold > 0 {
+            try? await Task.sleep(for: .seconds(hold))
+            guard isCurrentLoad(generation) else { return }
+        }
+        telemetry.record(TelemetryName.readerOpen, fields: ["source": source.rawValue])
+        onOpen(document, source, page)
     }
 
     /// A cancelled or superseded task must not mutate Entry after Cancel or a
