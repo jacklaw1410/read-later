@@ -81,7 +81,12 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         let wash = app.scrollViews[AccessibilityID.readerWash]
         let dragStart = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
         let dragEnd = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-        dragStart.press(forDuration: 0.05, thenDragTo: dragEnd)
+        dragStart.press(
+            forDuration: 0.05,
+            thenDragTo: dragEnd,
+            withVelocity: .slow,
+            thenHoldForDuration: 0.4
+        )
         Artefacts.capture(app, name: "ios-reader-presentation-figure", in: self)
 
         let shells = app.descendants(matching: .any).matching(identifier: AccessibilityID.skipShell)
