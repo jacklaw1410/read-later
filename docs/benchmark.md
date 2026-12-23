@@ -390,6 +390,9 @@ classification finding (any finding kind other than `median-regression`,
 in branch protection is the post-merge owner flip; do it only after the
 current-regime clean-run prerequisites under
 [Enforcement](#enforcement-129) hold.
+A `workflow_dispatch` can set `retry_variance=true` to retry a variance
+failure once for diagnosis; pull-request runs never retry automatically.
+
 A `workflow_dispatch` without `record_only` runs the gate for the selected
 branch against the same main window, so the classification can be exercised
 without opening a PR.
@@ -621,8 +624,10 @@ Verdicts:
 - **inconclusive** — fewer than 10 regime-matching runs in the window, or no
   baseline for the gated series.
 - **variance** (no automatic retry) — the current run's within-run scale exceeds
-  1.5x the baseline within-run scale, or a move above the threshold is
-  driven by one fixture (the report names it).
+  1.5x the baseline within-run scale *and* the center moved up by more than two
+  standard errors, or a move above the threshold is driven by one fixture (the
+  report names it). A scale breach without that significant upward move is
+  reported in the pass summary.
 - **regression** — a broad move above the threshold.
 - **pass** — the move is inside the threshold, including a move inside the
   effect floor when `s_b` is tiny.

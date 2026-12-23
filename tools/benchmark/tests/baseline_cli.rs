@@ -225,7 +225,7 @@ fn every_verdict_is_reachable_from_the_cli() {
     assert_eq!(moved, [FIXTURES[0]], "the moved fixture is named");
 
     let (_, _, classification) = fixture.run("noisy", 20, [0.100; 4], 0.040);
-    assert_eq!(verdict(&classification), "variance");
+    assert_eq!(verdict(&classification), "pass");
 
     let (_, _, classification) = fixture.run("small", 9, [0.200; 4], 0.002);
     assert_eq!(verdict(&classification), "inconclusive");

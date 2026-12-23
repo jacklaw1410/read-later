@@ -478,6 +478,9 @@ struct AggregateData {
     window_count: usize,
     current_value: f64,
     current_within_scale: f64,
+    /// Smallest per-row iteration count in the current record. It is the
+    /// conservative number of independent replicates behind the scale.
+    current_iterations: usize,
     p95: Option<f64>,
     fixtures: Vec<String>,
     moves: Vec<FixtureMove>,
@@ -646,11 +649,21 @@ fn aggregate_data(
         }
     }
 
+    let current_iterations = current
+        .rows
+        .iter()
+        .filter(|row| row.gated)
+        .map(|row| row.samples.values.len())
+        .min()
+        .unwrap_or(1)
+        .max(1);
+
     Ok(AggregateData {
         stats: aggregate_stats,
         window_count: window.len(),
         current_value,
         current_within_scale,
+        current_iterations,
         p95: median(&p95s),
         fixtures: fixture_keys.keys().cloned().collect(),
         moves,
@@ -849,11 +862,18 @@ fn classify(
     // window must not make every jittered run variance forever.
     let within_breach = stats.within_scale > 0.0
         && data.current_within_scale > VARIANCE_WITHIN_FACTOR * stats.within_scale;
-    if within_breach {
+    // A scale breach alone is not evidence of a regression. Without an
+    // automatic retry, only fail when the center moved up by more than two
+    // standard errors of the current run; otherwise the noise is reported
+    // in the pass summary.
+    let standard_error =
+        data.current_within_scale / (data.current_iterations as f64).sqrt();
+    let noisy_without_move = within_breach && delta <= 2.0 * standard_error;
+    if within_breach && !noisy_without_move {
         result.kind = Kind::Variance;
         result.retry = true;
         result.summary =
-            "variance: the run's within-run scale exceeds 1.5x the baseline; one retry allowed"
+            "variance: the run's within-run scale exceeds 1.5x the baseline and the center moved up"
                 .to_string();
         result.findings = vec![Finding {
             test: "journey-aggregate".to_string(),
@@ -898,7 +918,14 @@ fn classify(
     }
 
     result.kind = Kind::Pass;
-    result.summary = "pass: the move is inside the threshold".to_string();
+    result.summary = if noisy_without_move {
+        format!(
+            "pass: within-run scale {:.6}s is noisy against the baseline {:.6}s, but the center move {:.6}s is inside two standard errors",
+            data.current_within_scale, stats.within_scale, delta
+        )
+    } else {
+        "pass: the move is inside the threshold".to_string()
+    };
     result
 }
 
@@ -1180,8 +1207,16 @@ mod tests {
     }
 
     #[test]
-    fn a_noisy_run_is_variance_even_at_the_baseline_center() {
+    fn a_noisy_run_at_the_baseline_center_passes_with_a_noise_summary() {
         let output = build(&window(20, REGIME), &current([0.100; 4], 0.040)).unwrap();
+        assert_eq!(output.classification.kind_label(), "pass");
+        assert!(!output.classification.retry);
+        assert!(output.classification.summary.contains("two standard errors"));
+    }
+
+    #[test]
+    fn a_noisy_run_with_a_significant_move_up_is_variance() {
+        let output = build(&window(20, REGIME), &current([0.120; 4], 0.020)).unwrap();
         assert_eq!(output.classification.kind_label(), "variance");
         assert!(output.classification.retry);
         assert_eq!(

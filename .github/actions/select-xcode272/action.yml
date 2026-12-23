@@ -2,6 +2,9 @@ name: Select Xcode 27.2
 description: Select Xcode 27.2 and expose sanitized Xcode/Swift versions for cache keys.
 
 outputs:
+  version:
+    description: Raw Xcode version line.
+    value: ${{ steps.versions.outputs.version }}
   xcode:
     description: Sanitized full Xcode version output, for cache keys.
     value: ${{ steps.versions.outputs.xcode }}
@@ -24,5 +27,6 @@ runs:
       id: versions
       shell: bash
       run: |
+        echo "version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
         echo "xcode=$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
         echo "swift=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
