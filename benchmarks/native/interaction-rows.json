@@ -86,7 +86,7 @@
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.open.duration",
       "arm": "reader.open",
       "fixture": "long-article",
-      "gated": false
+      "gated": true
     }
   ]
 }
