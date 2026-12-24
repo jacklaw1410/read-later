@@ -1,5 +1,6 @@
 import Foundation
 import ReadLaterCore
+import ReadLaterUI
 import XCTest
 
 final class EntryOpenPerformanceTests: XCTestCase {

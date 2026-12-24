@@ -88,6 +88,7 @@ final class DocumentController {
     ) -> OpenOutcome {
         if source == .library {
             telemetry.abortActiveReaderOpen(reason: "superseded")
+            telemetry.beginInteraction(TelemetryName.readerOpen)
         }
         openSequence += 1
         let sequence = openSequence
