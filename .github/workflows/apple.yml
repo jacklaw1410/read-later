@@ -37,8 +37,14 @@ on:
         default: false
 
 concurrency:
-  group: apple-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: >-
+    apple-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
+      github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) ||
+      github.event_name == 'schedule' && format('schedule-{0}', github.ref) ||
+      format('push-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
