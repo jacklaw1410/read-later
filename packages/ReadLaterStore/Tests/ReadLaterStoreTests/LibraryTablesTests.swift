@@ -4,10 +4,6 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// The Entry/Version tables: one migration creates both and backfills every
-/// started article; v10 drops the flat row after the switch. Reads and writes
-/// use the entry tables only (research `spec/library-identity.md` §§3, 6;
-/// `SCOPE.md` §5 2026-11-30).
 @Suite("Entry and version tables")
 struct LibraryTablesTests {
     @Test("Migration backfills every stored row shape")
@@ -31,7 +27,6 @@ struct LibraryTablesTests {
                 """, arguments: [
                     documentID.uuidString, "https://example.com/a", "Live", 100.0, planJSON,
                 ])
-            // Two link rows under one canonical URL: one entry, two versions.
             try Self.insertPosition(
                 db, hash: "hash-old", documentID: documentID.uuidString,
                 title: "Old", word: 2, saved: false, markedDone: false,
@@ -42,13 +37,11 @@ struct LibraryTablesTests {
                 title: "New", word: 6, saved: true, markedDone: false,
                 url: "https://example.com/a", originalURL: nil, total: total,
                 extractor: 1, furthest: 6, updatedAt: 300.0)
-            // Released row: no document, no URL, only the pasted link.
             try Self.insertPosition(
                 db, hash: "hash-released", documentID: UUID().uuidString,
                 title: "Released", word: 1, saved: false, markedDone: false,
                 url: nil, originalURL: "HTTPS://EXAMPLE.COM/b?utm_source=x#frag",
                 total: total, extractor: 1, furthest: 1, updatedAt: 250.0)
-            // Pasted text: no URL at all, human done set.
             try Self.insertPosition(
                 db, hash: "hash-paste", documentID: UUID().uuidString,
                 title: "Pasted", word: 3, saved: false, markedDone: true,
@@ -63,8 +56,6 @@ struct LibraryTablesTests {
         ])
         #expect(entries.map(\.kind) == ["link", "link", "paste"])
 
-        // One link entry merges both rows: newest title, max saved, min
-        // created, max updated.
         let linked = try #require(entries.first)
         #expect(linked.title == "New")
         #expect(linked.saved == true)
@@ -76,22 +67,17 @@ struct LibraryTablesTests {
         #expect(versions.count == 4)
         let linkVersions = versions.filter { $0.entryKey == "https://example.com/a" }
         #expect(linkVersions.map(\.contentHash).sorted() == ["hash-new", "hash-old"])
-        // The flat furthest copies; the version total is the stored one.
         #expect(linkVersions.first { $0.contentHash == "hash-old" }?.furthest == 4)
         #expect(linkVersions.first { $0.contentHash == "hash-new" }?.wordIndex == 6)
         #expect(linkVersions.allSatisfy { $0.totalWords == total })
 
-        // Released row keeps link identity; pasted row keys on the hash.
         let released = try #require(entries.first { $0.entryKey == "https://example.com/b" })
         #expect(released.kind == "link")
-        // v9 moves the pasted link onto the entry as provenance.
         #expect(released.originalURL == "HTTPS://EXAMPLE.COM/b?utm_source=x#frag")
         let pasted = try #require(entries.first { $0.entryKey == "paste:hash-paste" })
         #expect(pasted.markedDone == true)
         #expect(pasted.createdAt == 400.0)
 
-        // Re-running the app is idempotent: no second migration pass, no
-        // duplicates.
         let reopened = try Store(databaseURL: databaseURL, device: "test-device", telemetry: TelemetryHub())
         #expect(try Self.entries(reopened).count == 3)
         #expect(try Self.versions(reopened).count == 4)
@@ -105,8 +91,6 @@ struct LibraryTablesTests {
         defer { removeTemporaryStore(at: upDir) }
         let upURL = upDir.appendingPathComponent("store.sqlite")
 
-        // A populated previous-schema store: one flat row and the identity
-        // rows v8 would have written beside it.
         let queue = try DatabaseQueue(path: upURL.path)
         try makeMigrator().migrate(queue, upTo: "v9_entry_original_url")
         try queue.write { db in
@@ -129,13 +113,11 @@ struct LibraryTablesTests {
         let upgraded = try Store(
             databaseURL: upURL, device: "test-device", telemetry: TelemetryHub())
 
-        // The place survives the drop; no query reads the flat row.
         let row = try #require(try storedVersion(upgraded, contentHash: "upgrade-hash"))
         #expect(row.entryKey == "https://example.com/upgrade")
         #expect(row.wordIndex == 4)
         #expect(row.saved == true)
 
-        // A fresh install runs the same chain and lands on the same schema.
         let freshDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ReadLaterStoreTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
@@ -190,7 +172,6 @@ struct LibraryTablesTests {
         #expect(version.furthest == 5)
         #expect(version.totalWords == SpokenWordNumbering(plan: document.plan).totalWords)
 
-        // The human flag reaches the entry and can be cleared again.
         try store.setSaved(entryKey: key, saved: true)
         #expect(try Self.entry(store, key: key)?.saved == true)
         try store.setSaved(entryKey: key, saved: false)
@@ -205,7 +186,6 @@ struct LibraryTablesTests {
         let document = makeSampleDocument()
         let page = RawPage(html: "<p>x</p>", status: 200,
                            finalURL: URL(string: "https://example.com/a")!)
-        // No save and no tick: the reader persists the page first.
         try store.saveRawPage(page, for: document)
 
         let key = LibraryIdentity.entryKey(for: document)
@@ -228,7 +208,6 @@ struct LibraryTablesTests {
         paste.id = UUID()
         paste.url = nil
         paste.originalURL = nil
-        // Same plan hash as the link: only the key namespace separates them.
         #expect(Store.resumeKey(for: paste) == Store.resumeKey(for: link))
         try store.save(document: paste)
 
@@ -238,8 +217,6 @@ struct LibraryTablesTests {
         #expect(try Self.entry(store, key: pasteKey)?.kind == "paste")
         #expect(try Self.versions(store).count == 2)
     }
-
-    // MARK: - Row helpers
 
     struct EntryRow {
         var entryKey: String
@@ -304,8 +281,6 @@ struct LibraryTablesTests {
         try versions(store).first { $0.entryKey == entryKey && $0.contentHash == contentHash }
     }
 
-    /// Every table, index and trigger with its exact CREATE SQL. A fresh
-    /// install and an upgrade must produce the same text.
     static func schema(_ databaseURL: URL) throws -> [String] {
         let queue = try DatabaseQueue(path: databaseURL.path)
         return try queue.read { db in

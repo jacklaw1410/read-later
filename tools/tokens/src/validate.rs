@@ -1,13 +1,7 @@
-//! Checks that run before any file is written.
-//!
-//! A bad reference must fail the build, not produce a file that a platform
-//! compiles into the wrong colour.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{ColorRef, Doc, Roles};
 
-/// Resolves a primitive reference, or names the role that broke.
 pub fn resolve<'a>(primitive: &'a Roles<String>, reference: &str) -> Result<&'a str, String> {
     primitive
         .get(reference)
@@ -19,8 +13,6 @@ pub fn resolve_color<'a>(doc: &'a Doc, value: &ColorRef) -> Result<&'a str, Stri
     resolve(&doc.primitive.color, value.primitive())
 }
 
-/// Roles marked `provisional`: a mock value that may ship but must not be
-/// forgotten. Every emitter marks them; `--check` prints this list.
 pub fn provisional(doc: &Doc) -> Vec<String> {
     let mut out = Vec::new();
     for (role, entry) in &doc.semantic.color {
@@ -322,7 +314,6 @@ mod tests {
                         "cubic": [0.42, 0.0, 0.58, 1.0] } } }"#;
         assert!(validate(&custom(BODY, points, RADIUS)).is_ok());
 
-        // y may overshoot: a spring needs no new shape.
         let overshoot = r#"{ "sheet": { "duration": 180, "curve": { "name": "easeOut",
                           "cubic": [0.2, 1.6, 0.4, 1.0] } } }"#;
         assert!(validate(&custom(BODY, overshoot, RADIUS)).is_ok());

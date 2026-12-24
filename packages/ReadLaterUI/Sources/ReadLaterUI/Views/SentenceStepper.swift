@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// Sentence stepping with block jumps on swipe. A tap moves one sentence;
-/// a horizontal swipe moves one spoken block. Tap-a-word stays
-/// lookup-only: it collides with lookup, so it is not a seek.
 public struct SentenceStepper: View {
     private let onStepUtterance: (Int) -> Void
     private let onStepBlock: (Int) -> Void
@@ -49,8 +46,6 @@ public struct SentenceStepper: View {
         }
     }
 
-    /// A swipe is the block jump. Long-press is deliberately not it: a
-    /// press that also fires the tap on release would step twice.
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 30)
             .onEnded { value in

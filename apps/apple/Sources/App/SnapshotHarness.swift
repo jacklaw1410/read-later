@@ -1,4 +1,4 @@
-#if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+#if (os(macOS) || os(iOS)) && DEVELOPER
 import Foundation
 import ReadLaterCore
 import ReadLaterUI
@@ -82,18 +82,8 @@ enum SnapshotError: Error, CustomStringConvertible {
     }
 }
 
-/// Writes PNGs of the running window so the surface can be inspected without a
-/// screen-recording permission.
-///
-/// Runs only when the app is launched with `--debug.snapshot=<dir>`. It drives
-/// the same session the reader drives, so what it captures is the real
-/// rendering, including the platform text views the wash lives in.
 @MainActor
 enum SnapshotHarness {
-    /// The appearance every snapshot uses. Modes select it through
-    /// `--debug.appearance=light|dark` after the e2e preset; unset or `system`
-    /// resolves to light so host settings cannot change pixels. Each mode owns
-    /// its platform and SwiftUI appearance here.
     nonisolated static var appearance: Appearance {
         switch DebugLaunch.options.appearance {
         case .dark: return .dark
@@ -127,13 +117,8 @@ enum SnapshotHarness {
 
         do {
             SnapshotCapture.configureAppearance()
-            // Start from no pack, so the offer is exercised and then resolved by
-            // the real installer rather than by whatever a past run left behind.
             registry.remove()
 
-            // Pin the window size before any capture. A restored frame from a
-            // past run changes the capture size, and a pixel comparison then
-            // fails for a reason that has nothing to do with the change.
             await SnapshotCapture.pinWindowSize()
             if let metrics = SnapshotCapture.windowMetrics() {
                 scale = metrics.scale
@@ -190,8 +175,6 @@ enum SnapshotHarness {
         SnapshotCapture.terminate()
     }
 
-    /// Every capture entry is one app state. Order matters where a case builds
-    /// on the state the previous case left; adding a state edits only this list.
     private static func makeCases() -> [SnapshotCase] {
         [
             SnapshotCase(
@@ -208,8 +191,6 @@ enum SnapshotHarness {
                     await waitUntil { SnapshotCapture.isSheetPresented() }
                 },
                 prepare: { context in
-                    // The two Tier 2 surfaces both hang off the entry screen.
-                    // Capture them here, before the reader covers the entry.
                     context.app.isLibraryPresented = true
                     await pause(1.0)
                 }
@@ -232,10 +213,6 @@ enum SnapshotHarness {
                 prepare: { context in
                     context.app.isSettingsPresented = false
                     await pause(0.6)
-                    // macOS presses the real button through the window's event
-                    // queue; the progress state lives between the press and the
-                    // open. iOS has no public in-process event injection, so its
-                    // adapter invokes the same sample-open path the button uses.
                     let since = context.telemetry.telemetryLog.tail(1).last?.t ?? 0
                     try await SnapshotCapture.triggerPrimaryAction(app: context.app, name: "02-entry-progress")
                     let ready = await waitUntil {
@@ -280,9 +257,6 @@ enum SnapshotHarness {
                 name: "05-playing-scrolled",
                 prepare: { context in
                     let session = try requireSession(context, "05-playing-scrolled")
-                    // The audio engine in this launch delivers no word boundaries,
-                    // so the wash is advanced here at the measured reference pace
-                    // (429 ms a word) instead of waiting for speech callbacks.
                     await advance(24, session: session)
                 }
             ),
@@ -308,9 +282,6 @@ enum SnapshotHarness {
                     session.endHold()
                     session.togglePlay()
                     await pause(0.4)
-                    // Cycle Hold once so the wash reveal settles on the same
-                    // scroll offset every run; coalesced SwiftUI updates can
-                    // otherwise skip the reveal after leaving hold.
                     session.holdFollowing()
                     await pause(0.2)
                     session.endHold()
@@ -334,8 +305,6 @@ enum SnapshotHarness {
                 name: "08-middle-blocks",
                 prepare: { context in
                     let session = try requireSession(context, "08-middle-blocks")
-                    // The block gallery: tables, code, figures, maths and notes all
-                    // live in the middle of the reader fixture.
                     session.scrub(toFraction: 0.62)
                     await pause(0.9)
                 }
@@ -395,13 +364,6 @@ enum SnapshotHarness {
                 },
                 prepare: { context in
                     let session = try requireSession(context, "13-wrapping-token")
-                    // The hit card covers the lower half and blocks
-                    // wash-following, so close it first. A scrub jump does not
-                    // scroll there either: only a visible block asks to be
-                    // revealed, and the fixture blocks sit at the end of the
-                    // document. Creep the wash forward word by word, as
-                    // `advance` does, so following carries the viewport to
-                    // them.
                     await closeCardIfNeeded(session)
                     if let slot = wrappingTokenSlot(in: context.app) {
                         await creep(to: slot, session: session)
@@ -433,10 +395,6 @@ enum SnapshotHarness {
                     return await waitUntil { session.washWordIndex >= slot.index }
                 },
                 prepare: { context in
-                    // R8: list markers. The demo's seeded lists sit near the
-                    // end. Creep the wash to the first item of each list so
-                    // following reveals the gutters: ordinals on the ordered
-                    // list, bullets on the unordered.
                     let session = try requireSession(context, "15-list-ordered")
                     await closeCardIfNeeded(session)
                     if let slot = listSlot(ordered: true, in: context.app) {
@@ -508,10 +466,6 @@ enum SnapshotHarness {
         await pause(0.6)
     }
 
-    /// Creeps the wash to `slot` word by word so the case captures once
-    /// following has revealed its block. Debug launches get no word boundaries,
-    /// so the harness steps the wash like `advance` and lets the reader's own
-    /// reveal carry the viewport to the target.
     private static func creep(to slot: WordSlot, session: ReaderSession) async {
         while session.washWordIndex < slot.index {
             session.simulateWash(toWord: min(slot.index, session.washWordIndex + 1))
@@ -520,11 +474,6 @@ enum SnapshotHarness {
         await pause(0.9)
     }
 
-    /// Moves the wash forward by `words`.
-    ///
-    /// Debug and Developer builds only, and only the wash: the run-loop and the
-    /// transport stay real. The pause after the loop is what the screenshots
-    /// need, so the platform text view can scroll the new word into place.
     private static func advance(_ words: Int, session: ReaderSession) async {
         for _ in 0 ..< words {
             session.simulateWash(toWord: session.washWordIndex + 1)

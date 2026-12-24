@@ -1,32 +1,16 @@
-//! The visual specimen: layers 1 and 2 as one HTML page, plus an index.
-//!
-//! The page reads `design/generated/tokens.css` through a link and CSS custom
-//! properties. Text takes its size, face, weight and line from one generated
-//! class per typography role, so the page never copies a type value. The page
-//! body holds no length literal and no hex; a reviewer opens it from a
-//! checkout with `file://`, so every same-repo link is relative. Research-repo
-//! links pin a commit, because two checkouts share no stable path.
-
 use crate::model::{Doc, ScalarRole};
 use crate::naming::kebab;
-
 
 /// Research-repo links pin this commit. A moving target would break `--check`.
 const RESEARCH_PIN: &str = "f3c1e36";
 const RESEARCH: &str = "https://github.com/jacklaw1410/read-later-research";
 
-/// `&`, `<`, `>` become entities. Descriptions are token words, not markup.
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-/// Page chrome. Colour, gap and radius read a token through `var()`. Rem and
-/// unitless numbers stay only where no token owns the value: the page width,
-/// hairline widths, the chip height multiplier and the outline width. The font
-/// stacks are the reference's stacks. No font stack is a token, so they live
-/// here and not in `tokens.css`, which stays token-only.
 const CHROME: &str = r#"
 :root{--font-serif:"Iowan Old Style",Palatino,Georgia,serif;--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",Arial,sans-serif;--font-mono:ui-monospace,Menlo,monospace}
 body{margin:0 auto;max-width:64rem;padding:var(--breathing-room) var(--screen-gutter);background:var(--page-paper);color:var(--text-body)}
@@ -93,7 +77,6 @@ figcaption span{color:var(--text-meta)}
 .wide{width:100%}
 "#;
 
-/// Weight names the validator allows, with the CSS number each one stands for.
 const WEIGHTS: [(&str, u16); 4] = [
     ("regular", 400),
     ("medium", 500),
@@ -109,8 +92,6 @@ fn weight_number(name: &str) -> Result<u16, String> {
         .ok_or_else(|| format!("unknown weight {name:?}"))
 }
 
-/// Family names select one of the stacks in `CHROME`. Any other name fails the
-/// build, so a new family cannot render in a fallback face without notice.
 fn check_family(family: &str) -> Result<(), String> {
     match family {
         "serif" | "sans" | "mono" => Ok(()),
@@ -118,9 +99,6 @@ fn check_family(family: &str) -> Result<(), String> {
     }
 }
 
-/// One class per typography role, generated from its token. The page styles
-/// text only through `class="t-<role>"`, so no size, face, weight or line is
-/// copied into the page.
 fn type_classes(doc: &Doc) -> Result<String, String> {
     let mut out = String::new();
     for (role, spec) in &doc.semantic.typography {
@@ -130,8 +108,6 @@ fn type_classes(doc: &Doc) -> Result<String, String> {
         let line = if spec.line.is_some() {
             format!("var(--type-{k}-line)")
         } else {
-            // No token owns a line for this role. A unitless ratio keeps the
-            // text from collapsing onto its own leading.
             "1.5".to_string()
         };
         out.push_str(&format!(
@@ -152,13 +128,10 @@ fn head(title: &str, types: &str) -> String {
     )
 }
 
-/// A `<code>` element that prints a token name in the mono role.
 fn code(name: &str) -> String {
     format!("<code class=\"t-code\">{}</code>", esc(name))
 }
 
-/// A colour chip that reads one semantic role. `theme` pins the mode the chip
-/// resolves in, so light and dark chips can sit side by side in one row.
 fn chip(var: &str, theme: Option<&str>) -> String {
     let attr = theme
         .map(|mode| format!(" data-theme=\"{mode}\""))
@@ -166,8 +139,6 @@ fn chip(var: &str, theme: Option<&str>) -> String {
     format!("<span class=\"chip\"{attr} style=\"background:var(--{var})\"></span>")
 }
 
-/// Section 1: each semantic role on one row, light and dark side by side, then
-/// the primitive chips. A primitive has no mode, so its chips never change.
 fn section_colour(doc: &Doc) -> String {
     let mut out = String::from(
         "<section>\n<h2>1 · Mode switch</h2>\n<p>Mode governs every semantic colour. Each row shows light and dark side by side.</p>\n<div class=\"scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Semantic colour roles\">\n<table>\n<thead><tr><th>Role</th><th>Light</th><th>Dark</th><th>Use</th></tr></thead>\n<tbody>\n",
@@ -195,8 +166,6 @@ fn section_colour(doc: &Doc) -> String {
     out
 }
 
-/// Section 2: paper, surface and raised as nested layers, then body text in
-/// the page's own roles.
 fn section_page() -> String {
     String::from(
         r#"<section>
@@ -218,7 +187,6 @@ fn section_page() -> String {
     )
 }
 
-/// Section 3: the spoken word, the tapped word, their overlap, the frozen wash.
 fn section_voice() -> String {
     String::from(
         r#"<section>
@@ -245,7 +213,6 @@ fn section_voice() -> String {
     .replace("{rule_ring}", &code("rule.ring"))
 }
 
-/// Section 4: controls after reading states. Saved marks are tier 2.
 fn section_actions() -> String {
     String::from(
         r#"<section>
@@ -282,7 +249,6 @@ fn section_actions() -> String {
     )
 }
 
-/// Section 6: every type role, shown with the values its class reads.
 fn section_type(doc: &Doc) -> Result<String, String> {
     let mut out = String::from(
         "<section>\n<h2>6 · Type ramp</h2>\n<p>Every role at its real size, face and weight. Each sample is the role's own generated class.</p>\n<div class=\"scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Type roles\">\n<table>\n<thead><tr><th>Role</th><th>Sample</th><th>Size</th><th>Face</th><th>Weight</th><th>Tracking</th><th>Use</th></tr></thead>\n<tbody>\n",
@@ -307,8 +273,6 @@ fn section_type(doc: &Doc) -> Result<String, String> {
     Ok(out)
 }
 
-/// A size step the page must show. A missing one fails the build, so the page
-/// never renders a guessed bar.
 fn size<'a>(doc: &'a Doc, role: &str) -> Result<&'a ScalarRole, String> {
     doc.semantic
         .size
@@ -316,8 +280,6 @@ fn size<'a>(doc: &'a Doc, role: &str) -> Result<&'a ScalarRole, String> {
         .ok_or_else(|| format!("size.{role} is required by the specimen"))
 }
 
-/// Section 7: each space step as a bar, plus the reading measure. The track
-/// behind each bar is the full extent, so a short bar reads as short.
 fn section_space(doc: &Doc) -> Result<String, String> {
     let mut out = String::from(
         "<section>\n<h2>7 · Space and measure</h2>\n<p>Each bar is the step itself, read from its CSS variable.</p>\n",
@@ -342,8 +304,6 @@ fn section_space(doc: &Doc) -> Result<String, String> {
     Ok(out)
 }
 
-/// Section 8: each radius on a token-sized square, then the three sizes as
-/// shapes at their own heights.
 fn section_radius(doc: &Doc) -> Result<String, String> {
     let mut out = String::from(
         "<section>\n<h2>8 · Radius and size</h2>\n<p>Shape beside scale. Each tile draws the token, not a copy of it.</p>\n<div class=\"tiles\">\n",
@@ -375,8 +335,6 @@ fn section_radius(doc: &Doc) -> Result<String, String> {
     Ok(out)
 }
 
-/// Section 9: four motions with duration, trigger and curve. The page sets no
-/// animation, so durations print as text and restate nothing.
 fn section_motion(doc: &Doc) -> String {
     let mut out = String::from(
         "<section>\n<h2>9 · Motion</h2>\n<p>Time after static form. The page sets no animation; the platforms read these values.</p>\n<div class=\"scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Motion roles\">\n<table>\n<thead><tr><th>Role</th><th>Duration</th><th>Curve</th><th>Trigger</th></tr></thead>\n<tbody>\n",
@@ -397,9 +355,6 @@ fn section_motion(doc: &Doc) -> String {
     out
 }
 
-/// Layers 1 and 2: sections 1–4 and 6–9, in the same order as before. Blocks
-/// and the boundary note are slice 3; the page must not show what the tokens
-/// cannot yet back.
 pub fn emit_specimen(doc: &Doc) -> Result<String, String> {
     let mut out = head("Calm Editorial specimen · layers 1–2", &type_classes(doc)?);
     out.push_str(&format!(
@@ -426,10 +381,6 @@ pub fn emit_specimen(doc: &Doc) -> Result<String, String> {
     Ok(out)
 }
 
-/// The colour-mode switch. `system` removes `data-theme`, so the page follows
-/// the operating system. `light` and `dark` set it on `<html>`, which the
-/// generated `tokens.css` reads for the whole document. The switch never
-/// names a value; it only chooses which token block applies.
 fn mode_switch() -> String {
     String::from(
         r#"<div class="mode" role="group" aria-label="Colour mode">
@@ -440,8 +391,6 @@ fn mode_switch() -> String {
     )
 }
 
-/// The one piece of behaviour on the page. It runs from `file://` with no
-/// network and no dependency.
 const MODE_SCRIPT: &str = r#"<script>
 (function () {
   var root = document.documentElement;
@@ -465,8 +414,6 @@ const MODE_SCRIPT: &str = r#"<script>
 </script>
 "#;
 
-/// The single entry point. Relative links stay inside one checkout; the
-/// research repo has no stable relative path, so those links pin a commit.
 pub fn emit_index(doc: &Doc) -> Result<String, String> {
     let mut out = head("Calm Editorial specimen · index", &type_classes(doc)?);
     out.push_str(&format!(
@@ -535,8 +482,6 @@ mod tests {
         Doc::parse(json).expect("fixture parses")
     }
 
-    /// The real `tokens.json`, not the fixture. The fixture lacks most roles,
-    /// so a test over it could not catch a typo in a page variable name.
     fn real_doc() -> Doc {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -547,10 +492,6 @@ mod tests {
         Doc::parse(&text).expect("tokens.json parses")
     }
 
-    /// A hex, an attached `pt` or an attached `dp` in the page means a value
-    /// was copied instead of read through `var()`. Prose from a token
-    /// description may name a unit with a space ("44 pt hit row"); the lint
-    /// targets machine-readable restatements (`44pt`), not quoted words.
     fn restated(html: &str) -> Vec<String> {
         let bytes = html.as_bytes();
         let mut out = Vec::new();
@@ -591,9 +532,6 @@ mod tests {
         assert_eq!(restated(&html), Vec::<String>::new());
     }
 
-    /// A primitive has no mode. If it slipped into a themed block, a swatch
-    /// would change colour with the system setting and the raw layer would
-    /// misreport its own value.
     #[test]
     fn a_primitive_never_follows_the_theme() {
         let css = crate::emit::css::emit(&fixture()).expect("css emits");
@@ -632,8 +570,6 @@ mod tests {
         assert!(!specimen.contains("Source design/tokens.json."));
     }
 
-    /// The switch names three modes. `system` is the default, so the page
-    /// starts with `aria-pressed` on it and no forced `data-theme`.
     #[test]
     fn the_specimen_offers_system_light_and_dark() {
         let html = emit_specimen(&real_doc()).expect("specimen emits");
@@ -644,7 +580,6 @@ mod tests {
         assert!(html.contains("document.documentElement"));
     }
 
-
     #[test]
     fn the_index_offers_the_same_mode_switch() {
         let html = emit_index(&real_doc()).expect("index emits");
@@ -654,8 +589,6 @@ mod tests {
         assert!(html.contains("document.documentElement"));
     }
 
-    /// Custom properties a stylesheet declares (`--name:`) and reads
-    /// (`var(--name`). A name is letters, digits and hyphens.
     fn declared_and_read(text: &str) -> (HashSet<String>, HashSet<String>) {
         let mut declared = HashSet::new();
         let mut read = HashSet::new();
@@ -694,9 +627,6 @@ mod tests {
         }
     }
 
-    /// A number written against a unit, such as `6rem` or `1px`. A unit with a
-    /// space before it, as in `44 pt hit row`, is prose and passes. The page
-    /// body may not hold a length; the `<style>` block may, for structure.
     fn length_literals(html: &str) -> Vec<String> {
         let body = match (html.find("<style>"), html.find("</style>")) {
             (Some(open), Some(close)) => format!("{}{}", &html[..open], &html[close..]),
@@ -747,8 +677,6 @@ mod tests {
         }
     }
 
-    /// Every typography role gets a class that reads its token. A role without
-    /// one would render in the body face, silently.
     #[test]
     fn every_typography_role_has_a_generated_class() {
         let doc = real_doc();
@@ -767,8 +695,6 @@ mod tests {
         assert!(check_family("display").is_err());
     }
 
-    /// The font stacks are not a token. Writing them into `tokens.css` would
-    /// let a platform value leak into the token-only artifact.
     #[test]
     fn the_font_stacks_stay_out_of_the_token_css() {
         let css = crate::emit::css::emit(&real_doc()).expect("css emits");

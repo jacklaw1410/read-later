@@ -3,7 +3,6 @@ import GRDB
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// A store on a fresh temp file, removed when the test finishes.
 func makeTemporaryStore(device: String = "test-device", telemetry: TelemetryHub = TelemetryHub()) throws -> (Store, URL) {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("ReadLaterStoreTests-\(UUID().uuidString)", isDirectory: true)
@@ -32,11 +31,6 @@ func makeSampleDocument() -> Document {
     Document(url: URL(string: "https://example.com/article"), title: "Sample", plan: makeSamplePlan())
 }
 
-/// One version by its content hash, newest first. Test-only: the library now
-/// lists entries, so production has no hash read. A test that holds a stored
-/// row after a retire or a re-save still needs the exact version, not the
-/// entry's newest one. Decodes like the entry projection so the row heals the
-/// same way.
 func storedVersion(_ store: Store, contentHash: String) throws -> ReadingPosition? {
     try store.dbQueue.read { db in
         let row = try Row.fetchOne(db, sql: """
@@ -58,9 +52,6 @@ func storedVersion(_ store: Store, contentHash: String) throws -> ReadingPositio
         guard let documentID = UUID(uuidString: documentString) else {
             throw StoreError.planDecodingFailed
         }
-        // A live document supplies its URL; a released link falls back to
-        // the entry key, and a paste stays URL-less. Same rule as the entry
-        // projection.
         let live: String? = row["document_present"]
         let documentURL: String? = live != nil ? row["document_url"] : nil
         let urlString: String?

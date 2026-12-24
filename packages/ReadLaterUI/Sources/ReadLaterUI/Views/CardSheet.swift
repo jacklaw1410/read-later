@@ -1,8 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// The bottom card container. A `ZStack` layer: scrim plus a card anchored
-/// above the player bar. Never a `.sheet` or a popover.
 public struct CardSheet<Content: View>: View {
     private let onDismiss: () -> Void
     private let content: Content

@@ -1,27 +1,3 @@
-//! benchmark: export XCTest performance metrics to a portable record, render
-//! that record as an XCTest baseline, and report the gate.
-//!
-//! ```text
-//! benchmark export --metrics <json> --manifest <json> --runner-image <id>
-//!                  --xcode <version> [--destination <json>] --summary <json>
-//!                  --out <json>
-//! benchmark render --record <json> --manifest <json>
-//!                  --project <ReadLater.xcodeproj> --target <name>
-//!                  [--destination <json>]
-//!                  [--max-percent-regression <percent>]
-//!                  [--max-regression-seconds <seconds>]
-//!                  [--max-relative-standard-deviation <percent>]
-//! benchmark report --current <json> [--baseline <json>] --outcome <value>
-//!                  [--classification <json>] [--retry-classification <json>]
-//!                  [--journey-classification <json>]
-//!                  [--journey-retry-classification <json>] [--markdown <file>]
-//! benchmark aggregate --records <a.json,b.json,c.json> --out <json>
-//! benchmark classify --current <json> --baseline <json> --out <json>
-//! benchmark baseline --records <a.json,b.json> --current <json>
-//!                  --out-baseline <json> --out-classification <json>
-//! benchmark history --record <json> --history <json> --out <json>
-//! ```
-
 mod args;
 mod baseline;
 mod gate;
@@ -134,13 +110,6 @@ fn command_export(raw: &[String]) -> Result<(), String> {
         return Err("the manifest has no rows".to_string());
     }
 
-    // Failed tests are excluded before any sample is read (#173 N3): a
-    // journey segment ends its interval before its assertion, so a failed
-    // run's samples sit in the metrics beside the passing ones. Excluding
-    // the test leaves it with no measurements, which fails the export as a
-    // missing measurement instead of publishing poisoned rows. The summary
-    // is required: an absent one must fail loudly, never silently skip the
-    // exclusion (round-1 review N2).
     let summary: serde_json::Value = read_json(Path::new(args.required("summary")?))?;
     let failed_tests = xcresult::failed_tests(&summary);
 
@@ -370,10 +339,6 @@ fn command_baseline(raw: &[String]) -> Result<(), String> {
         .map(str::trim)
         .filter(|path| !path.is_empty())
         .collect();
-    // An empty list is a suite with no recorded window yet (for example the
-    // interaction suite before its first main record). That is an
-    // inconclusive classification over a zero-run window, not an error: the
-    // current measurement can still be complete and trustworthy.
     let mut records = Vec::with_capacity(paths.len());
     for path in paths {
         records.push(read_json::<Record>(Path::new(path))?);

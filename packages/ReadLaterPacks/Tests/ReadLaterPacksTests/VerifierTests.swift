@@ -7,7 +7,6 @@ import Testing
 struct VerifierTests {
     @Test("sha256 of known bytes matches the real manifest digest shape")
     func knownVector() {
-        // "abc" is the standard SHA-256 test vector.
         let digest = Verifier.sha256Hex(of: Data("abc".utf8))
         #expect(digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     }

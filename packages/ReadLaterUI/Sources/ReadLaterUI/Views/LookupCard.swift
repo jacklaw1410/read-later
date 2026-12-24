@@ -1,8 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// The hit state: the tapped word resolved to a gloss. The card owns no
-/// playback; the caller supplies the flag and the word index.
 public struct LookupCard: View {
     private let telemetry: TelemetryHub
     private let result: LookupResult
@@ -10,9 +8,6 @@ public struct LookupCard: View {
     private let wordIndex: Int?
     private let isCurrentWashWord: Bool
     private let onPronounce: () -> Void
-    /// The link run's URL when the tapped word sits inside one. Nil shows
-    /// no chip (plain-word tap). The extractor's `href` mark and the
-    /// session's tap path both supply it.
     private let linkURL: URL?
     private let onOpenLink: (() -> Void)?
     private let onClose: () -> Void
@@ -50,7 +45,6 @@ public struct LookupCard: View {
                 IconButton(systemName: "speaker.wave.2", label: "Pronounce \(result.word)", action: onPronounce)
                     .equatable()
                     .accessibilityIdentifier(AccessibilityID.lookupPronounce)
-                    // The 44 pt box would grow the word row. These margins match the prototype's `.pronounce`.
                     .padding(.vertical, -10)
                     .padding(.leading, -2)
                     .padding(.trailing, -12)
@@ -112,15 +106,9 @@ public struct LookupCard: View {
         .padding(Theme.screenGutter)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-        // A container, so the card, the word and the gloss each answer to
-        // their own identifier. Without it SwiftUI copies the card identifier
-        // onto every child, and `lookup.word` and `lookup.gloss` stop existing.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.lookupCard)
         .onAppear {
-            // One main-loop turn past attach: past the current CATransaction
-            // commit, within one runloop of first pixels. init/body run
-            // before layout, so they would mark intent, not paint.
             DispatchQueue.main.async {
                 guard !didLogShown else { return }
                 didLogShown = true
