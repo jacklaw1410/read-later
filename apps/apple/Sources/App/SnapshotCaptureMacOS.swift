@@ -64,6 +64,7 @@ enum SnapshotCapture {
     }
 
     static func capture(name: String, surface: SnapshotSurface) async throws -> SnapshotCaptureResult {
+        await waitForScrollToSettle()
         guard let main = mainWindow() else {
             throw SnapshotError.missingWindow(name)
         }
@@ -129,12 +130,35 @@ enum SnapshotCapture {
         }
     }
 
+    private static func waitForScrollToSettle(timeout: Double = 3) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = scrollOffsetText()
+        var stable = 0
+        while Date() < deadline {
+            await SnapshotHarness.pause(0.05)
+            let now = scrollOffsetText()
+            if now == last {
+                stable += 1
+                if stable >= 3 { return }
+            } else {
+                stable = 0
+                last = now
+            }
+        }
+    }
+
     private static func scrollOffsetText() -> String {
         guard let window = mainWindow(),
               let scrollView = findScrollView(in: window.contentView)
         else { return "none" }
         let doc = scrollView.documentView?.frame.height ?? -1
-        return "offset=\(Int(scrollView.contentView.bounds.origin.y)) clip=\(Int(scrollView.contentSize.height)) doc=\(Int(doc)) count=\(scrollViewCount(in: window.contentView))"
+        return String(
+            format: "offset=%.3f clip=%.3f doc=%.3f count=%ld",
+            Double(scrollView.contentView.bounds.origin.y),
+            Double(scrollView.contentSize.height),
+            Double(doc),
+            scrollViewCount(in: window.contentView)
+        )
     }
 
     private static func scrollViewCount(in view: NSView?) -> Int {
