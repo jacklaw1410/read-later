@@ -432,9 +432,7 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     private func handleMeasuredHeights(_ heights: [ReaderSlotID: ReaderSlotMeasurement]) {
         guard var next = layout, viewport.width > 0, viewport.height > 0 else { return }
-        if next.scrollAnchor == nil || abs(viewport.offset - next.offset) <= 0.5 {
-            _ = next.setOffset(viewport.offset)
-        }
+        _ = next.setOffset(viewport.offset)
         let mounted = mounts.mountedIDs
         let filtered = heights.filter { mounted.contains($0.key) }
         guard !filtered.isEmpty else { return }

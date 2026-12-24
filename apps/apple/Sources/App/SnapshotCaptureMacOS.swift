@@ -130,16 +130,17 @@ enum SnapshotCapture {
         }
     }
 
-    private static func waitForScrollToSettle(timeout: Double = 3) async {
+    private static func waitForScrollToSettle(timeout: Double = 5) async {
         let deadline = Date().addingTimeInterval(timeout)
         var last = scrollOffsetText()
         var stable = 0
         while Date() < deadline {
             await SnapshotHarness.pause(0.05)
+            mainWindow()?.contentView?.layoutSubtreeIfNeeded()
             let now = scrollOffsetText()
             if now == last {
                 stable += 1
-                if stable >= 3 { return }
+                if stable >= 8 { return }
             } else {
                 stable = 0
                 last = now
