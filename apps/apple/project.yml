@@ -8,7 +8,6 @@ options:
     macOS: "14.0"
 
 configs:
-  Debug: debug
   Release: release
   # Release-optimized build for the `--debug.` launch surface. E2E, the
   # interaction measurement harness and signed phone builds use it; stage
@@ -70,11 +69,6 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
       configs:
-        Debug:
-          CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
-          CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
-          CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
-          CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
         Developer:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
           CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
@@ -231,44 +225,58 @@ schemes:
       targets:
         ReadLater: all
     run:
-      config: Debug
+      config: Developer
     test:
-      config: Debug
+      config: Developer
       gatherCoverageData: false
       targets:
         - ReadLaterE2ETests
+    analyze:
+      config: Developer
 
   ReadLater-Performance:
     build:
       targets:
         ReadLaterPerformanceTests: [test]
+    run:
+      config: Release
     test:
       config: Release
       gatherCoverageData: false
       targets:
         - ReadLaterPerformanceTests
+    analyze:
+      config: Release
 
   ReadLater-LaunchPerformance:
     build:
       targets:
         ReadLater: all
         ReadLaterLaunchPerformanceTests: [test]
+    run:
+      config: Release
     test:
       config: Release
       gatherCoverageData: false
       targets:
         - ReadLaterLaunchPerformanceTests
+    analyze:
+      config: Release
 
   ReadLater-InteractionPerformance:
     build:
       targets:
         ReadLater: all
         ReadLaterInteractionPerformanceTests: [test]
+    run:
+      config: Developer
     test:
       config: Developer
       gatherCoverageData: false
       targets:
         - ReadLaterInteractionPerformanceTests
+    analyze:
+      config: Developer
 
   ReadLater-Visual:
     build:
@@ -282,3 +290,5 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterVisualTests
+    analyze:
+      config: Developer

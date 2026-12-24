@@ -28,7 +28,7 @@ final class AppModel {
 
     @MainActor
     private static func makeSpeech(telemetry: TelemetryHub) -> SpeechController {
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         return DebugLaunch.makeSpeech(telemetry: telemetry)
         #else
         return AVSpeechController(telemetry: telemetry)

@@ -128,7 +128,7 @@ final class ReaderSession {
         telemetry.beginInteraction(speech.state == .speaking ? "pause" : "play")
         telemetry.record(speech.state == .speaking ? TelemetryName.tapPause : TelemetryName.tapPlay,
                                    fields: ["word": String(washState.wordIndex ?? -1)])
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteTap()
         #endif
         if speech.state == .speaking {
@@ -176,7 +176,7 @@ final class ReaderSession {
 
     func setSpeed(_ value: Float) {
         telemetry.beginInteraction("speed")
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteSpeedChange()
         #endif
         let from = playbackState.speed
@@ -184,7 +184,7 @@ final class ReaderSession {
         speedStore.save(value)
         telemetry.record(TelemetryName.speedChange, fields: ["from": String(from), "to": String(value)])
         speech.rate = value
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteSpeedApplied()
         #endif
         telemetry.endInteraction("speed")
@@ -231,7 +231,7 @@ final class ReaderSession {
     func beginScrubbing() {
         guard !playbackState.isScrubbing else { return }
         playbackState.isScrubbing = true
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteScrubBegan()
         #endif
         resumeAfterScrub = speech.state == .speaking
@@ -243,7 +243,7 @@ final class ReaderSession {
 
     func finishScrubbing() {
         playbackState.isScrubbing = false
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteScrubEnded()
         #endif
         resumeAfterScrub = false
@@ -378,7 +378,7 @@ final class ReaderSession {
         telemetry.record(TelemetryName.holdEnd, fields: ["outcome": outcome.rawValue])
     }
 
-    #if DEBUG || DEVELOPER
+    #if DEVELOPER
     var washWordIndex: Int { washState.wordIndex ?? 0 }
 
     func detachVoiceWashCallbacks() {
@@ -404,7 +404,7 @@ final class ReaderSession {
 
     private func speechStateChanged(_ state: SpeechState) {
         telemetry.record("speech.\(state)")
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugFrameMonitor.shared.noteStateChange()
         #endif
         switch state {

@@ -1017,7 +1017,7 @@ jobs:
   # simulator slice that never does. A generic iOS build produces that arm64
   # slice only, so the simulator's x86_64 slice is never compiled.
   # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
-  # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
+  # dSYM and index-store work. Neither changes the `#if DEVELOPER` condition, so
   # the build still proves the debug surface is compiled out.
   gate:
     name: gate (${{ matrix.suite }})

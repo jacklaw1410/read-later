@@ -7,7 +7,7 @@ import Darwin
 
 enum DiagnosticsExport {
     static var isEnabled: Bool {
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         return true
         #else
         return false
