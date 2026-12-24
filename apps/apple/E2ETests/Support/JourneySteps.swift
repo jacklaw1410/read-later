@@ -139,6 +139,9 @@ enum JourneySteps {
         field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         #else
         focus(app, field)
+        if !app.menuItems["Select All"].waitForExistence(timeout: 1) {
+            tap(app, field)
+        }
         selectAll(in: app)
         field.typeText(XCUIKeyboardKey.delete.rawValue)
         #endif

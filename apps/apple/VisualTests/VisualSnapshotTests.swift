@@ -353,7 +353,9 @@ final class VisualSnapshotTests: XCTestCase {
         )
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         app.launch()
-        defer { app.terminate() }
+        defer {
+            _ = app.wait(for: .notRunning, timeout: 10)
+        }
 
         guard let markerURL = waitForMarker(in: snapshots, timeout: 180) else {
             throw VisualHarnessError.timedOut(

@@ -53,13 +53,18 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             }
             XCTContext.runActivity(named: "When the figure placeholder is revealed") { _ in
                 let placeholder = app.buttons[AccessibilityID.figurePlaceholder]
-                scrollIntoView(app, element: placeholder)
+                scrollIntoViewSettled(app, element: placeholder)
                 XCTAssertTrue(placeholder.exists, "the figure placeholder button did not appear")
                 XCTAssertEqual(placeholder.label, enlargeLabel, "placeholder does not name the alt text")
                 let wash = app.scrollViews[AccessibilityID.readerWash]
                 let dragStart = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
                 let dragEnd = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-                dragStart.press(forDuration: 0.05, thenDragTo: dragEnd)
+                dragStart.press(
+                    forDuration: 0.05,
+                    thenDragTo: dragEnd,
+                    withVelocity: .slow,
+                    thenHoldForDuration: 0.4
+                )
                 Artefacts.capture(app, name: "ios-reader-presentation-figure", in: self)
             }
             XCTContext.runActivity(named: "Then the skip shells expose sentence-case labels") { _ in
@@ -79,7 +84,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                         "shell is not sentence case: \(label)"
                     )
                 }
-                scrollIntoView(app, element: shell(app, label: formulaShellLabel))
+                scrollIntoViewSettled(app, element: shell(app, label: formulaShellLabel))
                 Artefacts.capture(app, name: "ios-reader-presentation-shells", in: self)
             }
         }
@@ -289,7 +294,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             XCTContext.runActivity(named: "When the reader reaches the pull quote in the body") { _ in
                 XCTAssertFalse(shell.exists, "pull quote renders the skip shell; it reads where it stands")
 
-                scrollIntoView(app, element: quote)
+                scrollIntoViewSettled(app, element: quote, dragSpan: 0.35, maxDrags: 60)
             }
             XCTContext.runActivity(named: "Then the pull quote reads where it stands") { _ in
                 XCTAssertTrue(quote.exists && quote.isHittable, "the pull quote never surfaced")
@@ -529,6 +534,36 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             if element.exists, element.isHittable { return }
             wash.swipeUp()
         }
+    }
+
+    private func scrollIntoViewSettled(
+        _ app: XCUIApplication,
+        element: XCUIElement,
+        dragSpan: CGFloat = 0.14,
+        maxDrags: Int = 15
+    ) {
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+        let viewport = wash.frame
+        let startY = 0.65 + dragSpan / 2
+        let endY = 0.65 - dragSpan / 2
+        for _ in 0..<maxDrags {
+            if element.exists, element.isHittable {
+                let frame = element.frame
+                if frame.minY >= viewport.minY + 80, frame.maxY <= viewport.maxY - 80 {
+                    return
+                }
+            }
+            let start = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+            let end = wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: end,
+                withVelocity: .slow,
+                thenHoldForDuration: 0.4
+            )
+        }
+        XCTFail("could not settle \(element) in the reader viewport")
     }
 
     private func waitForEnabled(_ element: XCUIElement, enabled: Bool, timeout: TimeInterval) -> Bool {
