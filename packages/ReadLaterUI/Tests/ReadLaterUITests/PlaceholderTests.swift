@@ -8,8 +8,6 @@ import Foundation
     #expect(WashState().wordIndex == nil)
 }
 
-// MARK: - Image pixel filter (§4)
-
 @Test func normalImageURLFetches() {
     #expect(ArticleImageFilter.shouldFetch(url: "https://example.com/photo.jpg", alt: "A reader") == true)
 }
@@ -33,8 +31,6 @@ import Foundation
 }
 
 @Test func photoWordDoesNotTripPixelFilter() {
-    // "pixel" is a substring risk ("pixels"); the spec tokens are whole
-    // names — a plain photo URL must still fetch.
     #expect(ArticleImageFilter.shouldFetch(url: "https://example.com/photos/sunset.jpg", alt: nil) == true)
 }
 
@@ -77,8 +73,6 @@ import Foundation
         ) == true
     )
 }
-
-// MARK: - Image loader: cache, offline retry, pixel hint
 
 #if canImport(SwiftUI)
 
@@ -125,8 +119,6 @@ private func waitForImage(_ loader: ArticleImageLoader, spins: Int = 400) async 
     await waitForImage(loader)
     #expect(loader.imageData == nil)
 
-    // The failed attempt cleared its dedup mark, so a later appearance
-    // can serve bytes cached after the network returned.
     try cache.store(Data([7]), for: url)
     loader.load(url: url, alt: nil)
     await waitForImage(loader)

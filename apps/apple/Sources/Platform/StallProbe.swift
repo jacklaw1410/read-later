@@ -5,17 +5,6 @@ import ReadLaterCore
 import AVFoundation
 #endif
 
-/// Developer stall probe: the 1 Hz heartbeat and the marks that name a stall.
-///
-/// The voice reports events through `AVSpeechController.onProbe`; this type
-/// decides what to log. It owns its timer, its fields, and its `os` imports,
-/// so the controller carries no probe state and no Developer conditional.
-///
-/// Why a heartbeat: a stall reads `state == .speaking` while the synthesizer
-/// has stopped (`isSpeaking` false, `queued` zero, flat output volume). One
-/// sample per second proves that shape. See
-/// `docs/telemetry-and-sync-oplog.md` and
-/// `read-later-research/evidence/2026-11-18-stall-signposts-run1/`.
 @MainActor
 final class StallProbe {
     private let interval: UInt64
@@ -23,10 +12,6 @@ final class StallProbe {
     private let record: (String, [String: String]) -> Void
     private var heartbeat: Task<Void, Never>?
 
-    /// - Parameters:
-    ///   - interval: nanoseconds between samples. Tests shorten it.
-    ///   - sample: engine truth, normally `{ [weak speech] in speech?.health }`.
-    ///   - record: the telemetry sink. `TelemetryHub.record` in the app.
     init(
         interval: UInt64 = 1_000_000_000,
         sample: @escaping @MainActor () -> SpeechProbeSample?,
@@ -37,8 +22,6 @@ final class StallProbe {
         self.record = record
     }
 
-    /// One thing the voice did. Events that end sound stop the heartbeat at
-    /// once; the sample itself also ends it if the voice leaves `.speaking`.
     func note(_ event: SpeechProbeEvent) {
         switch event {
         case .utteranceStarted:
@@ -84,7 +67,6 @@ final class StallProbe {
 
     private func beat() {
         guard let sample = sample(), sample.state == .speaking else {
-            // The voice left `.speaking` without an event, or it is gone.
             stop()
             return
         }

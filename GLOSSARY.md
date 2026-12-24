@@ -12,7 +12,7 @@ _Avoid_: immersion, engagement, focus
 Any interruption to the act of reading: an unknown word, a lost place, a link, or an app switch.
 
 **MVP**:
-The smallest build that preserves flow. Saving and notes are excluded.
+The smallest build that preserves flow. Saving articles and footnote notes are included.
 _Avoid_: v1, first release, phase 1
 
 **Wash**:
@@ -32,7 +32,7 @@ The control that turns following on and off.
 _Avoid_: follow button
 
 **Hold**:
-The state where the page no longer follows the wash, so auto-scroll stops. Hold applies whether or not playback runs. The reader enters Hold by moving the page more than the tolerance from where the gesture began, or by turning following off, while playing or paused. Hold-by-scroll needs iOS 18 or macOS 15; below that, the follow dot still enters Hold. Hold ends by Resume, by the Hold resume control or the wash resume control when they are shown, or by turning following on. While in Hold, Play does not move the page.
+The state where the page no longer follows the wash, so auto-scroll stops. Hold applies whether or not playback runs. The reader enters Hold by moving the page more than `HoldRules.autoScrollTolerance` (140 points) from the gesture baseline while following and driving, or by turning following off, while playing or paused. Hold-by-scroll uses the platform scroll delegate (`willStartLiveScroll`/`didEndLiveScroll` on macOS, scroll-view drag and deceleration callbacks on iOS) and works on iOS 17 and macOS 14. Hold ends by Resume, by the Hold resume control or the wash resume control when they are shown, or by turning following on. While in Hold, Play does not move the page.
 _Avoid_: pause (that is audio), lock, detach
 
 **No-yank**:
@@ -85,11 +85,11 @@ One string handed to the speech engine, normally one sentence. The engine's unit
 _Avoid_: sentence (reserve that for text), chunk, phrase
 
 **Spoken plan**:
-The exact utterances handed to the speech engine for one document, with their offsets. The input to speech, as distinct from the extracted text.
+The exact utterances handed to the speech engine for one document, with their offsets. The first spoken sentence of an ordered-list item gets its ordinal prefix (for example `3. `), and the first sentence of a definition (`dd`) following a term (`dt`) gets the term as a prefix; the stored sentence remains an exact slice of the block. The reader's effective plan also resolves pull quotes to spoken sentences. The input to speech, as distinct from the extracted text.
 _Avoid_: utterance plan, script, transcript, segment list
 
 **Spoken plan invariant**:
-The load-time check that every utterance is an exact slice of its block's text. Zero failures is the pass condition.
+The check that every stored spoken sentence is an exact slice of its block's text. The builder records the violation count in `validation_failures`; `SpokenPlanInvariant.violations` exposes the check. Zero failures is the pass condition.
 _Avoid_: karaoke invariant, validator, sanity check
 
 **Drift**:
@@ -113,11 +113,11 @@ _Avoid_: tempo, rate, pace
 ## Text and extraction
 
 **Block**:
-A unit of extracted content with a kind (paragraph, code, table, image) and a confidence. The unit the reader renders and the speech queue consumes.
+A unit of extracted content with a kind (prose, heading, list, quote, CJK, code, table, image, figure, math, embed, navigation, pull quote, aside, footnote marker or footnote body) and a confidence. The unit the reader renders and the speech queue consumes.
 _Avoid_: node, element, chunk
 
 **Non-prose**:
-Content that is not read aloud: code, tables, images, math, embeds and pull quotes. Headings are spoken.
+Content that carries no body speech: code, table bodies (captions are spoken), images, figures, math, embeds, navigation, asides, and footnote markers and bodies. Headings and pull quotes are spoken.
 _Avoid_: junk, noise
 
 **Page chrome** (*chrome*):
@@ -266,7 +266,7 @@ The reading-menu control that sets the human finished signal. It is one item bes
 _Avoid_: done, complete, archive
 
 **Raw page**:
-The fetched HTML an article was planned from, gzipped with its status and final URL. Local only: it holds no headers or cookies, and it is deleted with the article. Nothing re-plans from it yet; it is kept for the parser-change path.
+The fetched HTML an article was planned from, gzipped with its status and final URL. Local only: it holds no headers or cookies, and it is deleted with the article. On reopen, if the stored extractor version is older than the current one and a raw page exists, the app extracts it again. A replacement plan is accepted only when extraction succeeds and the source SHA-256 matches; otherwise the stored plan remains.
 _Avoid_: snapshot, page cache
 
 **Extractor version**:

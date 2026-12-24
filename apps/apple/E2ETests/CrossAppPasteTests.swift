@@ -1,20 +1,9 @@
 import ReadLaterUI
 import XCTest
 
-/// Cross-app board source: a second installed app (BoardWriter) writes the
-/// board, then the entry paste line must fill the field. The in-app cut
-/// journey covers a board written by the app itself; this covers a board
-/// written by another process.
-///
-/// BoardWriter is an external fixture, not a repo target: bundle id
-/// `app.readlater.boardwriter`, one screen that writes a link to the
-/// board and shows "Board written". Install it on the simulator before
-/// running these tests.
 final class CrossAppPasteTests: XCTestCase {
     static let writerID = "app.readlater.boardwriter"
 
-    /// Sets "Paste from Other Apps" to Allow in Settings first, so the field
-    /// must fill whatever permission state ran before.
     func test_allowedBoardFillsField() throws {
         try XCTSkipIf(true, "Settings navigation adds about 60 s per test. Remove this line to run it.")
         Self.setPasteAccess(.allow)
@@ -34,8 +23,6 @@ final class CrossAppPasteTests: XCTestCase {
         let field = app.textViews[AccessibilityID.entryLinkField]
         XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
         JourneySteps.focus(app, field)
-        // Select all, then delete: clear the field without rewriting the
-        // board (Cut would overwrite the cross-app item with the sample).
         field.press(forDuration: 1.2)
         let selectAll = app.menuItems["Select All"]
         XCTAssertTrue(selectAll.waitForExistence(timeout: Waits.state), "no Select All menu")
@@ -73,8 +60,6 @@ final class CrossAppPasteTests: XCTestCase {
         case allow = "Allow"
     }
 
-    /// Sets ReadLater's "Paste from Other Apps" in Settings. XCUITest cannot
-    /// reset this permission: XCUIProtectedResource has no pasteboard case.
     private static func setPasteAccess(_ access: PasteAccess) {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
@@ -91,9 +76,6 @@ final class CrossAppPasteTests: XCTestCase {
         settings.terminate()
     }
 
-    /// Sets "Paste from Other Apps" to Deny in Settings first. iOS then fails
-    /// every read with PBErrorDomain 13 and never prompts again; the app must
-    /// surface that instead of reading as a dead button.
     func test_deniedBoardShowsNote() throws {
         try XCTSkipIf(true, "Settings navigation adds about 60 s per test. Remove this line to run it.")
         Self.setPasteAccess(.deny)

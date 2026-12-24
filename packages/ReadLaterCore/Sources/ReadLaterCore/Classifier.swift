@@ -1,7 +1,5 @@
 import Foundation
 
-/// The classifier's verdict for one block: the decided kind, the confidence
-/// (0...1), and the signal that decided it (element name, class, or heuristic).
 public struct Classification: Sendable {
     public var kind: BlockKind
     public var confidence: Double
@@ -14,13 +12,6 @@ public struct Classification: Sendable {
     }
 }
 
-/// Structural first, shape second, bias to speak.
-///
-/// Element identity decides. Class and role names only break ties between
-/// shape readings and never override identity. When nothing decides, the
-/// block is prose with low confidence (bias rule: false-speak costs one bad
-/// sentence, false-skip loses content). Source of truth:
-/// read-later-research/spec/non-prose-classification.md
 public enum Classifier {
     static let navClasses: Set<String> = [
         "nav", "navbar", "menu", "menus", "breadcrumb", "breadcrumbs", "footer",
@@ -35,29 +26,16 @@ public enum Classifier {
         "code", "pre", "hljs", "highlight", "syntax", "sourcecode",
     ]
 
-    /// One-word UI controls (plus the two two-word logins) that are never
-    /// article prose. A block whose whole normalised text is one of these is
-    /// chrome, not content. The list is fixed and reported with every sweep;
-    /// a wider list is not safer (`Comment` is already the riskiest entry).
     static let uiControls: Set<String> = [
         "save", "share", "listen", "subscribe", "follow", "print",
         "comment", "sign in", "log in", "close",
         "like", "bookmark", "download", "menu", "search", "sign up",
     ]
 
-    /// True when the block's whole normalised text is one fixed UI control.
     static func isUIControl(_ text: String) -> Bool {
         uiControls.contains(text.lowercased())
     }
 
-    /// - Parameters:
-    ///   - tag: Lowercased element name.
-    ///   - classNames: The element's class list.
-    ///   - role: The element's `role` attribute, if any.
-    ///   - text: The block's own normalised text.
-    ///   - linkTextChars: Characters of `text` that sit inside links.
-    ///   - lines: Optional pre-split lines (from unnormalised text) for the
-    ///     line-structure heuristics. Derived from `text` when absent.
     public static func classify(
         tag: String,
         classNames: [String] = [],
@@ -74,8 +52,6 @@ public enum Classifier {
         if role == "navigation" {
             return Classification(kind: .nav, confidence: 0.85, reason: "role=navigation")
         }
-        // Fidelity rebuild §6: role markup is a real table. Roles row/cell
-        // only arrive here for stray elements outside `processTable`.
         if role == "table" {
             return Classification(kind: .table, confidence: 0.9, reason: "role=table")
         }
@@ -84,8 +60,6 @@ public enum Classifier {
         {
             return Classification(kind: .table, confidence: 0.85, reason: "role=\(role)")
         }
-        // Fidelity rebuild §10: DPUB-ARIA roles classify directly. The
-        // href-plus-backlink pass reclassifies referenced bodies later.
         if role == "doc-footnote" || role == "doc-endnote" {
             return Classification(kind: .footnoteBody, confidence: 0.9, reason: "role=\(role)")
         }
@@ -154,8 +128,6 @@ public enum Classifier {
         }
     }
 
-    // MARK: - Shape heuristics (div-soup and unknown elements only)
-
     static func shape(
         tag: String,
         classes: Set<String>,
@@ -202,8 +174,6 @@ public enum Classifier {
         return Classification(kind: .prose, confidence: 0.6, reason: "shape-unsure")
     }
 
-    /// A `<p>` that genuinely wraps a code block has multiple lines or a
-    /// prompt prefix. A single line with inline code is prose.
     static func wrapsCode(_ text: String, lines: [String]?) -> Bool {
         let resolved = lines ?? splitLines(text)
         if hasPromptPrefix(resolved) { return true }
@@ -220,8 +190,6 @@ public enum Classifier {
             .filter { !$0.isEmpty }
     }
 
-    /// Any line starts with `>>>`, `...`, `def `, `class `, `SELECT `,
-    /// `function `, or `$ ` (dollar-space: `$5` is prose, not a prompt).
     static func hasPromptPrefix(_ lines: [String]) -> Bool {
         lines.contains { line in
             line.hasPrefix(">>>") || line.hasPrefix("...")
@@ -231,7 +199,6 @@ public enum Classifier {
         }
     }
 
-    /// Ratio and raw count of `{}();=<>:` characters over non-whitespace text.
     public static func symbolDensity(in text: String) -> (ratio: Double, count: Int) {
         let symbols: Set<Character> = ["{", "}", "(", ")", ";", "=", "<", ">", ":"]
         var count = 0
@@ -251,8 +218,6 @@ public enum Classifier {
         return Double(hit) / Double(lines.count)
     }
 
-    /// Stddev(line lengths) / mean. Ragged short lines over prose score low;
-    /// code with one long line among short ones scores high.
     static func lineLengthVariance(_ lines: [String]) -> Double {
         guard lines.count >= 3 else { return 0 }
         let lengths = lines.map { Double($0.count) }
@@ -262,8 +227,6 @@ public enum Classifier {
         return variance.squareRoot() / mean
     }
 
-    /// CJK characters over non-whitespace characters. Hiragana, katakana,
-    /// Han (all planes), and Hangul count; fullwidth Latin does not.
     public static func cjkRatio(in text: String) -> Double {
         var cjk = 0
         var total = 0
@@ -272,14 +235,14 @@ public enum Classifier {
             total += 1
             let v = scalar.value
             switch v {
-            case 0x3040...0x30FF, // hiragana + katakana
-                 0x3400...0x4DBF, // CJK extension A
-                 0x4E00...0x9FFF, // CJK unified
-                 0x20000...0x2A6DF, // CJK extension B
-                 0x2A6E0...0x2EBEF, // CJK extensions C-E
-                 0x30000...0x3134F, // CJK extensions G-I
-                 0x1100...0x11FF, // hangul jamo
-                 0xAC00...0xD7AF: // hangul syllables
+            case 0x3040...0x30FF,
+                 0x3400...0x4DBF,
+                 0x4E00...0x9FFF,
+                 0x20000...0x2A6DF,
+                 0x2A6E0...0x2EBEF,
+                 0x30000...0x3134F,
+                 0x1100...0x11FF,
+                 0xAC00...0xD7AF:
                 cjk += 1
             default:
                 break
@@ -289,7 +252,6 @@ public enum Classifier {
         return Double(cjk) / Double(total)
     }
 
-    /// Three or more short lines with no sentence-final punctuation.
     static func isShortLineList(_ lines: [String]) -> Bool {
         guard lines.count >= 3 else { return false }
         let sorted = lines.map { $0.count }.sorted()

@@ -2,8 +2,6 @@ import Testing
 @testable import ReadLaterUI
 import ReadLaterCore
 
-// MARK: - PasteLoader
-
 @Test func pastedParagraphsBecomeProseBlocks() {
     let text = "First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here."
     let document = PasteLoader.document(from: text, title: "T")
@@ -35,8 +33,6 @@ import ReadLaterCore
     )
     #expect(PasteLoader.derivedTitle(from: "just two") == "just two")
 }
-
-// MARK: - ArticleLibrary.demo
 
 @Test func demoHasEveryBlockKind() {
     let kinds = Set(ArticleLibrary.demo.readingOrder.map(\.kind))
@@ -71,8 +67,6 @@ import ReadLaterCore
     #expect(ids == ids.sorted())
 }
 
-// MARK: - EntryState stage table
-
 @Test func entryStagesRunInOrder() {
     #expect(EntryStage.allCases == [.fetching, .stripping, .ready])
     let labels = EntryStage.allCases.map(\.label)
@@ -91,9 +85,6 @@ import ReadLaterCore
     #expect(EntryCopy.emptyRefusalNoClipboard == "Nothing to open — copy a link or some text first.")
 }
 
-
-// MARK: - EntryRequest tap snapshot
-
 @Test func tapSnapshotTrimsBothFields() {
     let request = EntryRequest(linkText: "  https://example.com/a  ", rawText: "  hello  \n")
     #expect(request.link == "https://example.com/a")
@@ -104,8 +95,6 @@ import ReadLaterCore
 @Test func blankSnapshotRefuses() {
     #expect(EntryRequest(linkText: "  ", rawText: " \n ").isEmpty)
 }
-
-// MARK: - EntryMode segmented input
 
 @Test func linkIsFirstAndDefault() {
     #expect(EntryMode.allCases == [.link, .text])
@@ -120,7 +109,6 @@ import ReadLaterCore
     #expect(!EntryRequest(mode: .text, linkText: "", rawText: "a paragraph").isEmpty)
     #expect(EntryRequest(mode: .text, linkText: "https://example.com/a", rawText: "").isEmpty)
 }
-// MARK: - Library place line
 
 @Test func libraryPlaceLineStandsAlone() {
     #expect(LibraryCopy.placeLine(wordIndex: 11, totalWords: 300) == "word 12 of 300")
@@ -137,8 +125,6 @@ struct EntryCaptionTests {
         #expect(EntryCopy.linkHint(for: "https://example.com") == EntryCopy.linkHintEdited)
     }
 }
-
-// MARK: - Progressive Dock timing and copy
 
 @Test func loadlineTimingThresholdsAndCopy() {
     let hidden = EntryLoadlineTiming.presentation(stage: .fetching, elapsed: 0.29)
@@ -195,11 +181,7 @@ struct EntryCaptionTests {
     #expect(EntryCopy.loadlineCancelLabel == "Cancel opening")
 }
 
-// MARK: - Loadline visibility (#193 E2)
-
 @Test func loadlineShowsOnlyWhileLoading() {
-    // A refused Open must not leave Fetch / Clean / Ready frozen above
-    // the error: the loadline renders only mid-load.
     #expect(EntryState.idle.showsLoadline == false)
     #expect(EntryState.loading(stage: .fetching).showsLoadline)
     #expect(EntryState.loading(stage: .stripping).showsLoadline)

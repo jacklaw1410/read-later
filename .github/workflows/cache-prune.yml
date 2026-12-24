@@ -1,12 +1,5 @@
 name: cache-prune
 
-# Cache hygiene for the xcode-* families (#170). The intermediates keys in
-# apple.yml carry a per-run generation suffix (-gen-<run_id>); this prune
-# keeps the current generation plus one previous generation per family and
-# ref, deletes anything not accessed in 7 days, and fails when the total
-# Actions cache stays at or above 10 GB after pruning. A deleted cache is
-# only a miss: no job fails on a cache miss.
-
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -37,11 +30,6 @@ jobs:
           total_before="$(jq '[.[].sizeInBytes] | add // 0' "$caches")"
           cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
 
-          # Family = key with the -gen-<run_id> suffix and the trailing
-          # content hash removed, so generations of one cache family group
-          # together. Keep the newest two entries (current plus one
-          # previous generation) per family and ref; delete the rest, and
-          # delete any xcode-* entry not accessed within 7 days.
           delete_ids="$(
             jq -r --arg cutoff "$cutoff" '
               def fam: (.key
@@ -69,8 +57,6 @@ jobs:
             fi
           done
 
-          # The cache list can lag deletes; give it a moment before the
-          # total is measured, so a stale listing cannot fail the run.
           sleep 10
           gh cache list --repo "$GITHUB_REPOSITORY" --limit 1000 \
             --json sizeInBytes > "$caches"

@@ -1,17 +1,6 @@
 import SwiftUI
 
-/// Calm Editorial design tokens.
-///
-/// The values live in `design/tokens.json`. `readlater-tokens` turns
-/// that file into `Generated/ThemeTokens.swift` for this platform, and into
-/// CSS, Kotlin and XAML for the others. This file holds only the resolver the
-/// generated tokens call, plus the UIKit and AppKit adapters that a text engine
-/// needs before SwiftUI can resolve a colour.
-///
-/// A view reads a semantic name (`Theme.ink`, `Theme.screenGutter`). Never add
-/// a hex or a point here: change the JSON and regenerate.
 public enum Theme {
-    /// Resolves a light/dark pair at render time. Called by generated tokens.
     static func themedColor(light: UInt32, dark: UInt32) -> Color {
         #if canImport(UIKit)
         Color(uiColor: UIColor { trait in
@@ -42,8 +31,6 @@ private extension Color {
 import UIKit
 
 extension Theme {
-    /// Dynamic platform colors for layout-manager temporary attributes.
-    ///
     /// The text system needs a `UIColor` before SwiftUI resolves the colour, so
     /// these read the generated hex pairs rather than spelling a value.
     public static var platformInk: UIColor { uiColor(inkHex) }
@@ -58,7 +45,6 @@ extension Theme {
         return UIFont(descriptor: serif, size: bodySize)
     }
 
-    /// Builds a trait-aware `UIColor` from a generated light/dark pair.
     static func uiColor(_ pair: (light: UInt32, dark: UInt32)) -> UIColor {
         UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: pair.dark) : UIColor(hex: pair.light) }
     }
@@ -92,7 +78,6 @@ extension Theme {
         return NSFont(descriptor: serif, size: bodySize) ?? base
     }
 
-    /// Builds an appearance-aware `NSColor` from a generated light/dark pair.
     static func nsColor(_ pair: (light: UInt32, dark: UInt32)) -> NSColor {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua

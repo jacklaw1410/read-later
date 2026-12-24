@@ -1,20 +1,11 @@
 import SwiftUI
 
-/// The three icon button looks. Each one is a design decision, not a size.
 public enum IconButtonVariant: Sendable, Equatable {
-    /// No surface, text ink. Top bar, rows and settings.
     case quiet
-    /// Primary fill on a rounded square, the same pair as the primary button.
     case filled
-    /// Primary fill on a circle. The one exception: play.
     case circle
 }
 
-/// An icon and its box, with no action. Use it as a `Menu` label, where a
-/// `Button` would nest inside the menu.
-///
-/// The box is `Theme.minTarget` on each side and takes every tap. The glyph
-/// is `Theme.icon()`, so the size and weight come from `typography.icon`.
 public struct IconGlyph: View, Equatable {
     private let systemName: String
     private let variant: IconButtonVariant
@@ -52,8 +43,6 @@ public struct IconGlyph: View, Equatable {
     }
 }
 
-/// An icon-only action. The label is required, because a glyph has no text
-/// for VoiceOver to read.
 public struct IconButton: View, Equatable {
     private let systemName: String
     private let label: String
@@ -72,9 +61,6 @@ public struct IconButton: View, Equatable {
         self.action = action
     }
 
-    /// Data-only: the action closure is ignored in equality, so a parent that
-    /// re-evaluates for another reason does not re-run this control. Call sites
-    /// apply `.equatable()`.
     nonisolated public static func == (lhs: IconButton, rhs: IconButton) -> Bool {
         lhs.systemName == rhs.systemName
             && lhs.label == rhs.label
@@ -92,7 +78,6 @@ public struct IconButton: View, Equatable {
 }
 
 extension IconButtonVariant {
-    /// Quiet ink is `text.body`. The filled looks take the primary button pair.
     var ink: Color {
         switch self {
         case .quiet: Theme.ink
@@ -100,7 +85,6 @@ extension IconButtonVariant {
         }
     }
 
-    /// Matches `ButtonStyles.swift`: quiet dims to 0.7, filled to 0.82.
     var pressedOpacity: Double {
         switch self {
         case .quiet: 0.7
@@ -109,8 +93,6 @@ extension IconButtonVariant {
     }
 }
 
-/// Dims the glyph while the button is held. It adds no box of its own, so the
-/// glyph view keeps the single frame.
 struct IconButtonStyle: ButtonStyle {
     let variant: IconButtonVariant
 

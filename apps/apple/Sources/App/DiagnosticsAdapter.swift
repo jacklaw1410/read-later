@@ -2,8 +2,6 @@ import Foundation
 import ReadLaterCore
 import ReadLaterUI
 
-/// Feeds the diagnostics screen. It is the only place that reads the installed
-/// dictionary version, the reading pace, and the telemetry log.
 @MainActor
 final class DiagnosticsAdapter: DiagnosticsExporting {
     private let packs: any CapabilityPacks

@@ -1,9 +1,6 @@
 import Network
 import Observation
 
-/// The device's network path, shared by the whole app. The path says whether
-/// a route exists. It does not say whether a server answers, so callers act on
-/// the outcome of their own request and use this only to choose copy.
 @MainActor
 @Observable
 final class Connectivity {
@@ -20,7 +17,6 @@ final class Connectivity {
         self.status = status
     }
 
-    /// Starts the monitor. The first path callback replaces `.unknown`.
     func start() {
         monitor.pathUpdateHandler = { [weak self] path in
             let status = Self.status(for: path)
@@ -29,8 +25,6 @@ final class Connectivity {
         monitor.start(queue: .main)
     }
 
-    /// Reads the monitor's current path again. Call after a request fails for
-    /// a network reason, so the miss card matches the path the monitor holds.
     func refresh() {
         status = Self.status(for: monitor.currentPath)
     }

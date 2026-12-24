@@ -1,9 +1,3 @@
-//! Jetpack Compose tokens.
-//!
-//! Colours are semantic roles. Sizes are `dp`; type sizes are `sp`, so Android
-//! scales text with the user's font setting. The component layer is Compose.
-
-use super::HEADER;
 use crate::model::{ColorRef, Doc};
 use crate::naming::{camel, hex_bare};
 use crate::validate::resolve_color;
@@ -17,7 +11,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         .collect();
 
     let mut lines: Vec<String> = vec![
-        format!("// {HEADER}"),
         "package app.readlater.design".to_string(),
         String::new(),
         "import androidx.compose.foundation.isSystemInDarkTheme".to_string(),
@@ -30,7 +23,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         "import androidx.compose.ui.unit.em".to_string(),
         "import androidx.compose.ui.unit.sp".to_string(),
         String::new(),
-        "/** Semantic colours. The component layer is Compose; these are layer 2. */".to_string(),
         "interface ReadLaterTokens {".to_string(),
         format!("    {}", props.join(", ")),
         "}".to_string(),
@@ -38,7 +30,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         "object LightTokens : ReadLaterTokens {".to_string(),
     ];
     for (role, entry) in &doc.semantic.color {
-        push_marker(&mut lines, entry.status.as_deref(), role);
         lines.push(format!(
             "    override val {} = {}",
             camel(role),
@@ -49,7 +40,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
     lines.push(String::new());
     lines.push("object DarkTokens : ReadLaterTokens {".to_string());
     for (role, entry) in &doc.semantic.color {
-        push_marker(&mut lines, entry.status.as_deref(), role);
         lines.push(format!(
             "    override val {} = {}",
             camel(role),
@@ -64,36 +54,30 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         "fun tokens(): ReadLaterTokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens"
             .to_string(),
         String::new(),
-        "/** Layer 2 sizes. Android scales these with sp where text is involved. */".to_string(),
         "object Space {".to_string(),
     ]);
     for (role, spec) in &doc.semantic.space {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!("    val {role} = {}.dp", spec.value));
     }
     for (role, spec) in &doc.semantic.radius {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!("    val {role}Radius = {}.dp", spec.value));
     }
     for (role, spec) in &doc.semantic.size {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!("    val {role} = {}.dp", spec.value));
     }
     lines.extend([
         "}".to_string(),
         String::new(),
-        "/** Layer 2 type sizes. Compose builds its own TextStyle from these. */".to_string(),
         "object TypeScale {".to_string(),
     ]);
     for (role, spec) in &doc.semantic.typography {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!("    val {}Size = {}.sp", camel(role), spec.size));
         if let Some(line) = spec.line {
             lines.push(format!("    val {}Line = {line}.sp", camel(role)));
         }
         if let Some(tracking) = spec.tracking {
             lines.push(format!(
-                "    /** Tracking in em: multiply by the size. */\n    val {}Tracking = {}.em",
+                "    val {}Tracking = {}.em",
                 camel(role),
                 trim_float(tracking)
             ));
@@ -102,11 +86,9 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
     lines.extend([
         "}".to_string(),
         String::new(),
-        "/** Layer 2 motion: milliseconds plus the curve, not its name. */".to_string(),
         "object Motion {".to_string(),
     ]);
     for (role, spec) in &doc.semantic.motion {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!(
             "    const val {} = {}L",
             camel(role),
@@ -129,13 +111,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
     Ok(lines.join("\n") + "\n")
 }
 
-fn push_marker(lines: &mut Vec<String>, status: Option<&str>, role: &str) {
-    if status == Some("provisional") {
-        lines.push(format!("    // provisional: {role}"));
-    }
-}
-
-/// `0.42` prints as `0.42`, not `0.4200`.
 fn trim_float(value: f64) -> String {
     let text = format!("{value}");
     if text.contains('.') {

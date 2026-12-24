@@ -93,11 +93,6 @@ pub fn markdown_with(
     text
 }
 
-/// Report for the window-baseline gate (#127). The verdict and every
-/// statistic come from the `baseline` command's classification; this
-/// function only renders them next to the current rows. Per-row baseline,
-/// delta, and threshold come from the baseline record's per-row window
-/// statistics (the median of run medians), never from a fixed percentage.
 pub fn markdown_journey(
     current: &Record,
     baseline: Option<&Record>,
@@ -337,13 +332,6 @@ fn classification_line(label: &str, classification: &Classification) -> String {
     text
 }
 
-/// A pre-journey record carries no measured total, so the report derives one
-/// from the stage arm rows: component means summed, variances combined, so a
-/// change in any component moves the total. A journey record carries the
-/// clock-measured `total` rows themselves (#153/#173); deriving a second
-/// total beside them would double-count, so those fixtures are left alone.
-/// Journey segment rows share arm and fixture names with the stage arm rows,
-/// so components are the non-journey rows only.
 fn with_derived_totals(record: &Record) -> Vec<Row> {
     let mut rows = record.rows.clone();
     let fixtures: BTreeSet<String> = record
@@ -522,8 +510,6 @@ mod tests {
             journey_row("extract", "027-hn", 0.010, false),
             journey_row("library", "027-hn", 0.005, false),
         ];
-        // Stage arm rows for the same fixture must not feed a derived total
-        // or merge with the journey segment of the same name.
         for (arm, mean) in [
             ("extract", 0.011),
             ("plan", 0.002),
@@ -711,7 +697,6 @@ mod tests {
         assert!(text.contains("Delta: +30.000 ms"), "{text}");
         assert!(text.contains("Moved fixture(s): `027-hn`"), "{text}");
         assert!(!text.contains("095-sciencedaily` (+"), "{text}");
-        // Per-row: mean, median, n, baseline, delta, threshold, status.
         assert!(text.contains("| journey total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
         assert!(text.contains("| extract / 027-hn | reference | 50.000 ms | 50.000 ms | 2 | — | — | — | reference |"), "{text}");
     }

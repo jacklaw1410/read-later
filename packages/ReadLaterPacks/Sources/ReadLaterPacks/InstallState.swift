@@ -1,8 +1,5 @@
 import Foundation
 
-/// Pack install states.
-/// Source of truth: read-later-research/spec/dictionary-packs.md §3,
-/// repeated in read-later-research/spec/state-machines.md §9.
 public enum InstallState: Sendable, Equatable {
     case absent
     case offered
@@ -32,8 +29,6 @@ extension PackTransitionError: LocalizedError {
 }
 
 extension InstallState {
-    /// The only legal moves. Every state change must go through
-    /// `advance(to:)`; anything this returns false for cannot happen.
     public func canTransition(to next: InstallState) -> Bool {
         switch (self, next) {
         case (.absent, .offered):
@@ -83,9 +78,6 @@ extension InstallState {
         }
     }
 
-    /// The single choke point for state changes. Throws instead of moving
-    /// on an illegal transition, so illegal moves are inexpressible in code
-    /// that uses this API.
     public mutating func advance(to next: InstallState) throws {
         guard canTransition(to: next) else {
             throw PackTransitionError.illegal(from: self, to: next)
@@ -94,10 +86,6 @@ extension InstallState {
     }
 }
 
-// MARK: - Card copy
-
-/// Reader-facing action titles. Views use these raw values; no view invents
-/// its own string.
 public enum CardAction: String, Sendable, CaseIterable {
     case install = "Install"
     case notNow = "Not now"
@@ -105,24 +93,17 @@ public enum CardAction: String, Sendable, CaseIterable {
     case searchWeb = "Web search ↗"
 }
 
-/// Every reader-facing pack/miss string in one type.
-/// Source of truth: read-later-research/design/miss-state.md for miss and
-/// offer copy, read-later-research/spec/dictionary-packs.md §3 for failure
-/// copy. No view invents a string.
 public enum PackCardCopy {
-    // Failure messages (spec/dictionary-packs.md §3, failure table).
     public static let failedNetworkMessage = "Download stopped — no network."
     public static let failedRegistryMessage = "The dictionary list is unavailable."
     public static let failedDiskMessage = "Not enough space (needs 14.47 MiB)."
     public static let failedHashMessage = "Download corrupted — try again."
     public static let failedCorruptMessage = "Dictionary could not be read — try again."
 
-    // Miss-state copy (design/miss-state.md §2.1–§2.2).
     public static let notInDictionary = "Not in dictionary."
     public static let notAWord = "This doesn't look like a word."
     public static let offlineMissMessage = "No offline entry for this word."
 
-    // Pack offer (design/miss-state.md §2.1, §3).
     public static let offerTitle = "English–Chinese dictionary (Traditional)"
     public static let offerMeta = "14.47 MiB · downloads once · works offline"
     public static let offerWayBack = "You can add it later in Settings › Dictionaries."
@@ -146,9 +127,6 @@ public enum PackCardCopy {
         }
     }
 
-    /// Actions the card shows for a state. `failedRegistry` is permanent:
-    /// one `Close` action, no retry. The reader cannot repair a broken
-    /// deploy, so no retry is shown (spec/dictionary-packs.md §3 rule 6).
     public static func actions(for state: InstallState) -> [CardAction] {
         switch state {
         case .absent:

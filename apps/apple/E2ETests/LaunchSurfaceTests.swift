@@ -3,12 +3,6 @@ import Foundation
 import ReadLaterUI
 import XCTest
 
-/// `--debug.storeDir` is the only launch-surface key whose effect is a
-/// filesystem outcome, so launch it end to end: the seeded article must
-/// land in the requested store, the reset must clear a stale entry at
-/// the database path, and no other file in the directory may be deleted.
-/// Interaction counts are no longer launch flags (the XCUITest harness
-/// counts them), so nothing here drives the reader beyond opening it.
 final class LaunchSurfaceTests: XCTestCase {
     func test_storeDirSeedsAndOpensTheArticle() throws {
         let root = FileManager.default.temporaryDirectory
@@ -20,8 +14,6 @@ final class LaunchSurfaceTests: XCTestCase {
         let storeFile = store.appendingPathComponent("store.sqlite")
         let sentinel = store.appendingPathComponent("keep.txt")
         try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        // A stale entry at the database path. A skipped reset leaves it in
-        // place and the store cannot open.
         try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
         try Data().write(to: sentinel)
 
