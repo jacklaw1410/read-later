@@ -231,38 +231,52 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterE2ETests
+    analyze:
+      config: Developer
 
   ReadLater-Performance:
     build:
       targets:
         ReadLaterPerformanceTests: [test]
+    run:
+      config: Release
     test:
       config: Release
       gatherCoverageData: false
       targets:
         - ReadLaterPerformanceTests
+    analyze:
+      config: Release
 
   ReadLater-LaunchPerformance:
     build:
       targets:
         ReadLater: all
         ReadLaterLaunchPerformanceTests: [test]
+    run:
+      config: Release
     test:
       config: Release
       gatherCoverageData: false
       targets:
         - ReadLaterLaunchPerformanceTests
+    analyze:
+      config: Release
 
   ReadLater-InteractionPerformance:
     build:
       targets:
         ReadLater: all
         ReadLaterInteractionPerformanceTests: [test]
+    run:
+      config: Developer
     test:
       config: Developer
       gatherCoverageData: false
       targets:
         - ReadLaterInteractionPerformanceTests
+    analyze:
+      config: Developer
 
   ReadLater-Visual:
     build:
@@ -276,3 +290,5 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterVisualTests
+    analyze:
+      config: Developer
