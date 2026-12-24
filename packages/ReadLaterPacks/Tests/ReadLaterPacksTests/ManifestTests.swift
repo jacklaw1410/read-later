@@ -3,8 +3,6 @@ import Testing
 
 @testable import ReadLaterPacks
 
-/// The real lexical manifest, pasted verbatim from
-/// read-later-research/evidence/2026-11-10-pack-zh-hk/artifacts/dictionary.en-zh-HK.lexical.manifest.json
 let realManifestJSON = """
 {
   "id": "dictionary.en-zh-HK.lexical",
@@ -111,7 +109,6 @@ struct ManifestTests {
     @Test("missing licence fails naming the field")
     func missingLicenceNamesField() {
         var json = realManifestJSON
-        // Drop the whole licence object.
         json = json.replacingOccurrences(
             of: #""licence": {"#,
             with: #""licence_REMOVED": {"#
@@ -157,7 +154,7 @@ struct AllowlistTests {
 
     @Test("app below min_app_version is refused")
     func versionGate() throws {
-        let manifest = try decodeManifest(realManifestJSON) // min_app_version 0.1.0
+        let manifest = try decodeManifest(realManifestJSON)
         let gate = PackAllowlist.check(manifest, appVersion: "0.0.9")
         guard case .refused(let reason) = gate else {
             Issue.record("old app was not refused")
@@ -182,7 +179,6 @@ struct AllowlistTests {
         #expect(PackUpdate.isUpdateAvailable(installed: "2026-11-10.1", remote: "2026-11-10.2"))
         #expect(!PackUpdate.isUpdateAvailable(installed: "2026-11-10.2", remote: "2026-11-10.2"))
         #expect(!PackUpdate.isUpdateAvailable(installed: "2026-11-11.1", remote: "2026-11-10.2"))
-        // Numeric, not lexical: .10 beats .2.
         #expect(PackUpdate.isUpdateAvailable(installed: "2026-11-10.2", remote: "2026-11-10.10"))
         #expect(!PackUpdate.isUpdateAvailable(installed: "2026-11-10.10", remote: "2026-11-10.2"))
     }

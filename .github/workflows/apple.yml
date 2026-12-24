@@ -13,7 +13,6 @@ on:
       - ".github/workflows/apple.yml"
   push:
     branches: [main]
-    # A release tag runs the full e2e suite. Path filters do not apply to tags.
     tags: ["v*"]
     paths:
       - "apps/apple/**"
@@ -24,7 +23,6 @@ on:
       - "benchmarks/**"
       - ".github/actions/**"
       - ".github/workflows/apple.yml"
-  # One nightly run, 18:00 UTC. It runs the full suite on the iOS simulator.
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
@@ -38,18 +36,21 @@ on:
         type: boolean
         default: false
 
-# One concurrency group for the merged apple + benchmark workflow, keyed
-# by the head SHA a run measures. A newer push supersedes the older run.
 concurrency:
-  group: apple-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: >-
+    apple-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
+      github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) ||
+      github.event_name == 'schedule' && format('schedule-{0}', github.ref) ||
+      format('push-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
   actions: read
 
 env:
-  # Native benchmark gate settings, merged from the former benchmark.yml.
   # The `record` job is the only job that can write the R2 record prefix;
   # it reads its R2 credentials from its own environment, never here.
   BUCKET: read-later-dev
@@ -91,7 +92,7 @@ jobs:
             echo "shellcheck not installed on this runner; skipping."
           fi
       - name: actionlint
-        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca
       - name: privacy manifest
         run: |
           MANIFEST=apps/apple/Resources/PrivacyInfo.xcprivacy
@@ -194,10 +195,6 @@ jobs:
             fi
           done
 
-  # There is no separate invariant job. `swift test --filter Invariant`
-  # matched no Swift Testing names, so it only repeated the `unit` build.
-  # `unit` runs the invariant tests in every package already.
-
   # One Developer (Release-optimized, DEVELOPER) build per platform, built
   # once and handed to the test jobs as a run-scoped artifact. The
   # artifact carries the products folder only: the app, the UI-test bundle
@@ -205,9 +202,6 @@ jobs:
   # points at them. Consumers extract it back into the same derivedData
   # path the build used, so the absolute paths in the .xctestrun still
   # resolve on the same runner layout, then run test-without-building.
-  # Cache keys carry the `developer` marker: they never restore a
-  # Production (`release`) or Debug entry, and Production jobs never
-  # restore these.
   build-developer-macos:
     name: build-developer (macos)
     if: >-
@@ -243,12 +237,6 @@ jobs:
           path: |
             apps/apple/build/e2e/Build/Intermediates.noindex
             apps/apple/build/e2e/SourcePackages
-          # Generation suffix: one cache generation per workflow run (the
-          # saving run's run_id — main runs save on main, PR runs on the
-          # PR ref). Restore falls back first
-          # to the same content hash under an earlier generation, then to
-          # the stable family prefix. Stale generations are pruned by
-          # cache-prune.yml, which keeps one previous generation.
           key: xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
           restore-keys: |
             xcode-developer-macos-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
@@ -296,9 +284,6 @@ jobs:
       - name: build interaction bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
-          # Same derivedData as the E2E build above, so one artifact feeds
-          # both e2e-core and interaction. The app is shared; only the
-          # interaction test bundle and its runner are new work here.
           start=$(date +%s)
           timing_file="$(mktemp)"
           write_summary() {
@@ -340,9 +325,6 @@ jobs:
       - name: build visual bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
-          # Same derivedData as the E2E build above, so one artifact feeds
-          # e2e-core, visual-macos and interaction. The app is shared; only
-          # the visual test bundle and its runner are new work here.
           start=$(date +%s)
           timing_file="$(mktemp)"
           write_summary() {
@@ -550,10 +532,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Core holds the three journeys that prove the product loop. It runs on a pull
-  # request and on a push to main. A failure is a failure: no retries.
-  # The app under test is the Developer artifact from build-developer-macos;
-  # this job never builds it.
   e2e-core:
     name: e2e-core (${{ matrix.platform }})
     if: >-
@@ -571,16 +549,10 @@ jobs:
             destination: "platform=macOS"
     env:
       SUITE: core
-      # class:method count for the whole core suite. Every entry counts, even
-      # when its source file is missing, so a dropped class or method fails the
-      # guard instead of shrinking the expected total.
       E2E_CLASS_METHODS: "EntryTests:2 LaunchSurfaceTests:1 LookupTests:1 SnapshotCaptureTests:1"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
-      # Slim consumer: no xcodegen install, no project generation, no
-      # build caches. The producer ships the generated project in the
-      # artifact; this job selects Xcode, unzips, asserts, and tests.
       - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
@@ -597,9 +569,6 @@ jobs:
       - name: assert the deployment target
         working-directory: apps/apple
         run: |
-          # No deployment-target override is passed to the Developer build,
-          # so this reads project.yml's options.deploymentTarget.macOS on
-          # the downloaded artifact.
           PLIST="build/e2e/Build/Products/Developer/ReadLater.app/Contents/Info.plist"
           MIN="$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
           if [ "$MIN" != "14.0" ]; then
@@ -610,9 +579,6 @@ jobs:
       - name: run core journeys
         working-directory: apps/apple
         run: |
-          # One class per feature. A class that has not landed yet is left out,
-          # so the count guard reports a short suite instead of a bad
-          # identifier. The guard, not this list, decides pass or fail.
           ONLY=()
           for entry in $E2E_CLASS_METHODS; do
             cls=${entry%%:*}
@@ -634,7 +600,6 @@ jobs:
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: count guard and summary
-        # Always: a failed run still needs its table and its named Scenario.
         if: always()
         working-directory: apps/apple
         run: |
@@ -695,11 +660,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Runs the committed visual baselines against the Developer app built once
-  # by build-developer-macos. Both macOS modes run in one pass. Verify is the
-  # default: READ_LATER_UPDATE_SNAPSHOTS is not set, so a missing or changed
-  # capture fails and attaches the actual capture plus a diff image to the
-  # result bundle.
   visual-macos:
     name: visual (macos)
     if: >-
@@ -727,9 +687,6 @@ jobs:
             echo "|---|---|---|"
             echo "| $RUNNER_IMAGE | macOS $OS_VERSION | $XCODE_VERSION |"
           } >> "$GITHUB_STEP_SUMMARY"
-      # Slim consumer: no xcodegen install, no package resolution, no
-      # build caches. The producer ships the generated project in the
-      # artifact; this job selects Xcode, unzips, and runs the visual scheme.
       - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
@@ -798,11 +755,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Visual baselines for the iPhone 17 simulator in light and dark.
-  # Budget decision: separate from e2e-full. e2e-full measured 47m38s against
-  # its 60m timeout, and two simulator visual launches with 19 captures each
-  # do not leave safe headroom there. This job owns a 20-minute timeout so a
-  # visual timeout is never mistaken for a flaky E2E suite.
   visual-ios:
     name: visual (ios simulator)
     if: >-
@@ -851,9 +803,6 @@ jobs:
         timeout-minutes: 5
         working-directory: apps/apple
         run: |
-          # Boot once so test-without-building does not spend a cold boot
-          # while the test timeout is running. A boot failure is non-fatal:
-          # test-without-building waits for the destination itself.
           xcrun simctl boot "iPhone 17" || true
           xcrun simctl bootstatus "iPhone 17" -b || true
       - name: run visual suite (iPhone 17 light and dark)
@@ -912,11 +861,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Full runs every journey. Nightly, on demand, and on a release tag.
-  # Artefacts upload on every run so a green night is readable.
   # macOS is absent: its UI runner needs Automation permission that a hosted
   # runner cannot grant. The same suite runs on a Mac with that permission;
-  # see the research spec. Add the job back with a self-hosted label.
   e2e-full:
     name: e2e-full (${{ matrix.platform }})
     if: >-
@@ -925,10 +871,6 @@ jobs:
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     needs: build-developer-ios
     runs-on: xcode-27
-    # Measured 47m38s on the Xcode 27.2 toolchain with the 45-test budget.
-    # The nightly now owns iOS Debug coverage, so a cancelled run hides a
-    # compile break; keep an hour of headroom. iPhone visual baselines run
-    # in visual-ios with their own 20-minute timeout, not in this budget.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -939,19 +881,11 @@ jobs:
     env:
       SUITE: full
       MIN_TESTS: "3"
-      # 38 E2E methods minus 4 reviewed skips: the fixture journeys that
-      # cannot run on a stock simulator, plus the iOS 27 paste journey,
-      # currently quarantined on stock simulators. The device latency
-      # legs live in the interaction harness as manual device-destination
-      # runs, so they no longer skip here.
       MIN_PASSED: "31"
       EXPECTED_SKIPS: "4"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
-      # Slim consumer: no xcodegen install, no project generation, no
-      # build caches. The producer ships the generated project in the
-      # artifact; this job selects Xcode, unzips, asserts, and tests.
       - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
@@ -974,21 +908,13 @@ jobs:
         timeout-minutes: 5
         working-directory: apps/apple
         run: |
-          # Boot before the test run so the device is ready when the tests
-          # start. A boot failure is non-fatal: test-without-building waits
-          # for the destination, and the recorder step below still starts
-          # after the download.
           xcrun simctl boot "iPhone 17" || true
           xcrun simctl bootstatus "iPhone 17" -b || true
       - name: start simulator video
         working-directory: apps/apple
         run: |
-          # iOS simulator screen recording for e2e-full only. A recorder
-          # failure must never fail the tests, so every line tolerates one.
           mkdir -p artifacts || true
           xcrun simctl boot "iPhone 17" >/dev/null 2>&1 || true
-          # Record the iPhone 17 that the test destination uses, not whichever
-          # simulator happened to boot first.
           UDID=$(xcrun simctl list devices booted -j 2>/dev/null \
             | jq -r '[.devices[][] | select(.name == "iPhone 17") | .udid] | first // empty' || true)
           if [ -z "$UDID" ]; then
@@ -1023,7 +949,6 @@ jobs:
           fi
           ls -la artifacts/*.mp4 2>/dev/null || echo "no video recorded"
       - name: count guard and summary
-        # Always: a bad night still needs its table and its named Scenario.
         if: always()
         working-directory: apps/apple
         run: |
@@ -1094,29 +1019,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The debug surface is Debug and Developer only. A Production Release binary
-  # that still holds a developer token ships a back door, so every token in
-  # the release-guard job's token list must be absent from both shipped
-  # binaries (iOS device and macOS). The guard also proves the check bites
-  # (negative proof on an injected throwaway binary) and that launching
-  # Production with each handled `--debug.` key runs normally. Only the
-  # observed subset is asserted inert by runtime observation; the rest are
-  # covered by token absence in both binaries (table in the inert step).
-  #
   # The guard inspects the device slice, which is the one that ships, not a
   # simulator slice that never does. A generic iOS build produces that arm64
   # slice only, so the simulator's x86_64 slice is never compiled.
   # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
-  # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
+  # dSYM and index-store work. Neither changes the `#if DEVELOPER` condition, so
   # the build still proves the debug surface is compiled out.
-  # Native benchmark gate, merged from the former benchmark.yml. The gate
-  # jobs are enforced by default (#129): a regression or variance-after-
-  # retry verdict fails the job. Report-only survives only as the rollback
-  # opt-out (see ENFORCE_GATE in the gate job env and docs/benchmark.md
-  # "Enforcement"); `record` publishes baselines on main only, from its
-  # benchmark-write environment. A workflow_dispatch with `record_only` set
-  # skips the gate; the record job's own main-only condition still decides
-  # whether anything is recorded.
   gate:
     name: gate (${{ matrix.suite }})
     if: >-
@@ -1124,13 +1032,7 @@ jobs:
       github.event_name == 'workflow_dispatch') &&
       inputs.record_only != true
     runs-on: xcode-27
-    # 60: a variance verdict re-measures once, and the interaction
-    # suite's nine methods take ~20 min per run.
     timeout-minutes: 60
-    # The interaction leg consumes the producer's Developer artifact
-    # (test-without-building) instead of rebuilding it up to 3x per gate
-    # run. Job-level needs means stage/launch legs also wait for the
-    # producer (~2 min); that serialization is accepted.
     needs: build-developer-macos
     strategy:
       fail-fast: false
@@ -1146,14 +1048,6 @@ jobs:
             manifest: benchmarks/native/launch-rows.json
             result: ReadLaterLaunchPerformance.xcresult
             configuration: Release
-          # Interaction runs on Developer (the Release-optimized build
-          # carrying the `--debug.` surface), with fewer iterations in
-          # the gate because a variance retry measures twice; the main
-          # record job keeps the harness default (the manifest's declared
-          # count). Stage and launch ignore the iteration env var. The
-          # manifest iterations map declares arm counts for the record
-          # protocol; this gate-only override is a workflow probe deviation
-          # documented in docs/benchmark.md, not a regime input.
           - suite: interaction
             scheme: ReadLater-InteractionPerformance
             manifest: benchmarks/native/interaction-rows.json
@@ -1161,13 +1055,6 @@ jobs:
             configuration: Developer
             bench-iterations: "6"
     env:
-      # Enforcement (#129): on by default everywhere the gate runs. The
-      # switch is now only the rollback opt-out: enforced unless this
-      # dispatch sets report_only or the repo variable
-      # BENCHMARK_GATE_REPORT_ONLY is "true" (the persistent rollback,
-      # which also reaches pull-request runs). Either opt-out renders
-      # "false" and comparison verdicts warn instead of failing; see
-      # docs/benchmark.md "Enforcement".
       ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SUITE: ${{ matrix.suite }}
@@ -1176,11 +1063,6 @@ jobs:
       RESULT: ${{ matrix.result }}
       CONFIGURATION: ${{ matrix.configuration }}
       TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
-      # Frame-counter/telemetry outputs (interaction suite only in
-      # effect): the harness test copies them here before its telemetry
-      # directory is deleted; the runner-facts step recovers them from
-      # result-bundle attachments when the env copies never arrive.
-      # Diagnostics only: warn-only, never a gate.
       READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
       TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
@@ -1197,9 +1079,6 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
-      # Interaction leg consumes the producer artifact (see needs: above):
-      # the shipped project and products replace the generated ones so
-      # test-without-building runs the exact bundle the producer built.
       - name: download the Developer products (interaction)
         if: matrix.suite == 'interaction'
         uses: actions/download-artifact@v7
@@ -1217,10 +1096,6 @@ jobs:
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
           test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
           ls build/benchmark/Build/Products/*.xctestrun
-      # Window download: newest history keys first. The Rust
-      # `baseline` command regime-filters these records and keeps the
-      # newest 20 matching runs; downloading 40 leaves room for
-      # other-regime and legacy entries at the head of the history.
       - name: download the window records from R2
         id: window
         run: |
@@ -1303,10 +1178,6 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SUITE" = "interaction" ]; then
-            # Producer artifact already sits in build/benchmark; only the
-            # result bundle is cleared so the products survive. No build
-            # phase in this leg: the timing summary comes from the
-            # producer's build-for-testing steps in build-developer-macos.
             rm -rf "artifacts/benchmark/$RESULT"
             mkdir -p artifacts/benchmark
             xcodebuild test-without-building \
@@ -1324,8 +1195,6 @@ jobs:
             # Split build/test: Xcode 27.2 emits no build timing summary
             # for the `test` action, so build first for timing, then test
             # the built products.
-            # Build timing lands in the step summary; test time stays in
-            # the result-bundle report, separately attributable.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
             mkdir -p apps/apple/build artifacts/benchmark
             timing_file="$(mktemp)"
@@ -1369,22 +1238,11 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           fi
-      # Record the pinned-runner facts beside the tap/scrub frame
-      # counters the harness published before its telemetry directory
-      # was deleted. Everything here is diagnostic: warn-only, never a
-      # gate, never a failed run.
       - name: record runner OS for the frame-gate resolution
         if: always() && matrix.suite == 'interaction'
         run: |
           set -uo pipefail
           mkdir -p artifacts/benchmark
-          # Recovery is manifest-guided: the harness attaches
-          # frame-counters/interaction-telemetry snapshots after every
-          # method. Pick by suggestedHumanReadableName prefix in
-          # attachments/manifest.json, latest timestamp wins; never
-          # content-grep exported files, which can pick a different
-          # run's telemetry. The main telemetry ships under the
-          # explicit interaction-telemetry.jsonl name.
           if [ -d "artifacts/benchmark/$RESULT" ]; then
             xcrun xcresulttool export attachments \
               --path "artifacts/benchmark/$RESULT" \
@@ -1483,9 +1341,6 @@ jobs:
             echo "::notice::no current measurement to classify"
             exit 0
           fi
-          # The Rust command owns the regime-filtered window, the
-          # threshold, and the verdict. An empty records list is a
-          # zero-run window and classifies inconclusive.
           tools/benchmark/target/debug/benchmark baseline \
             --records "${{ steps.window.outputs.records }}" \
             --current artifacts/benchmark/current.json \
@@ -1517,8 +1372,6 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
-            # Split build/test as in the measured suite above: the `test`
-            # action emits no build timing summary in Xcode 27.2.
             rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
             mkdir -p apps/apple/build artifacts/benchmark
             timing_file="$(mktemp)"
@@ -1567,8 +1420,6 @@ jobs:
         if: always() && steps.classify.outputs.retry == 'true'
         run: |
           set -euo pipefail
-          # Drop the first measurement so a retry that produces nothing
-          # cannot be reclassified as if it were the retry's measurement.
           rm -f artifacts/benchmark/current.json
           if [ ! -d "artifacts/benchmark/$RESULT" ]; then
             echo "::warning::the retry produced no result bundle"
@@ -1655,16 +1506,6 @@ jobs:
             gate_outcome="${{ steps.retry-gate.outcome }}"
             classification=artifacts/benchmark/classification-2.json
           fi
-          # Hard failures: no measurement, a missing or malformed
-          # classification, a structural finding, a real measured-suite
-          # failure, and — by default, ENFORCE_GATE "true" — a regression
-          # or a variance after its retry. Report-only (ENFORCE_GATE
-          # "false") is the rollback opt-out only: the same verdicts warn
-          # and the job stays green. A recorded acceptance for HEAD_SHA
-          # (#128 mechanism, native or legacy record) unblocks that SHA
-          # under enforcement. An inconclusive verdict warns in both
-          # modes: with too small a window it carries no statistical
-          # basis to block on.
           if [ ! -f "$classification" ]; then
             echo "::error::the performance comparison produced no classification"
             exit 1
@@ -1682,12 +1523,6 @@ jobs:
               exit 1
               ;;
           esac
-          # The shape check above validates findings before this extraction,
-          # so a non-array findings value or a finding without a string
-          # kind/test/detail fails as malformed instead of being silently
-          # dropped here. Only these finding kinds describe the window
-          # comparison itself (a median regression, a variance retry, or
-          # too little window); anything else is structural and fails.
           structural="$(jq -r '
             [.findings[]?.kind
               | select(. != "median-regression")
@@ -1718,10 +1553,6 @@ jobs:
           case "$kind" in
             regression|variance)
               if [ "${ENFORCE_GATE:-true}" = "true" ]; then
-                # #128 acceptance: a recorded acceptance for this exact
-                # head SHA unblocks it. The native per-suite record is
-                # written by benchmark-accept.yml. Fail closed: a missing,
-                # unreachable, or mismatched record never unblocks.
                 accepted_key="$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json"
                 code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$accepted_key" || true)"
                 if [ "$code" = "200" ] \
@@ -1751,17 +1582,13 @@ jobs:
           path: artifacts/benchmark
           if-no-files-found: ignore
 
-
   record:
     name: record (${{ matrix.suite }})
     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
     timeout-minutes: 45
-    # build-developer-macos runs on the same push/dispatch events, so the
-    # interaction leg consumes its artifact here too.
     needs: build-developer-macos
     environment:
-      # The only place that can write the R2 record prefix.
       name: benchmark-write
     strategy:
       fail-fast: false
@@ -1823,9 +1650,6 @@ jobs:
           set -euo pipefail
           echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
           if [ "$SUITE" = "interaction" ]; then
-            # No build phase in this leg: test-without-building runs the
-            # producer artifact; its build timing summary comes from the
-            # producer's build-for-testing steps in build-developer-macos.
             rm -rf artifacts/benchmark
             mkdir -p artifacts/benchmark
             xcodebuild test-without-building \
@@ -1840,8 +1664,6 @@ jobs:
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
           else
-            # Split build/test as in the gate measured suite: the `test`
-            # action emits no build timing summary in Xcode 27.2.
             rm -rf apps/apple/build/benchmark artifacts/benchmark
             mkdir -p apps/apple/build artifacts/benchmark
             timing_file="$(mktemp)"
@@ -1940,7 +1762,6 @@ jobs:
           code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
           case "$code" in
             200)
-              # A rerun of one workflow run reuses that run's immutable record.
               curl -fsSL "$PUBLIC/$key" -o artifacts/benchmark/record.json
               if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$SUITE/"}" ]; then
                 echo "::error::$key holds a different record key"
@@ -2033,27 +1854,12 @@ jobs:
 
   release-guard:
     name: release-guard
+    # Nightly only: this is a post-merge release guard, not a required PR
+    # check, and a fresh Release build is expensive on every event.
+    if: github.event_name == 'schedule'
     runs-on: xcode-27
-    # 30 (was 20): the job now also builds the macOS Production binary and
-    # launches it once per developer flag for the inert-launch proof.
     timeout-minutes: 30
     env:
-      # Forbidden developer tokens, one per line, checked in both shipped
-      # binaries (iOS device arm64 and macOS arm64). `--debug.snapshot` is
-      # listed explicitly even though `--debug.` already covers it, and the
-      # bare words `benchmark` and `firstFrame` are deliberately absent:
-      # `launch.first_frame` is a legitimate Production telemetry name in
-      # ReadLaterCore. SnapshotHarness is a macOS-only harness; checking for
-      # it in the iOS binary is harmless.
-      # The type names after LaunchOptions are defence in depth: each names
-      # a whole-file `#if DEBUG || DEVELOPER` type in the app target, so a
-      # build that flips one probe branch on its own is still caught.
-      # (`FrameCounter` is deliberately not a token: ReadLaterCore has a
-      # legitimate Production `FrameCounter` type and the bare name
-      # false-positives; the iOS probe class of that name in DebugProbes
-      # is covered by the `DebugProbes` and `--debug.` tokens.) Scan
-      # scope is the main executable only (static linking, no embedded
-      # frameworks today; revisit if a framework is ever embedded).
       RELEASE_GUARD_TOKENS: |
         --debug.
         --debug.snapshot
@@ -2105,18 +1911,12 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('packages/*/Package.resolved') }}
           restore-keys: |
             swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
-      # Caching the intermediates and the package checkouts reuses dependency
-      # modules and unchanged object files. The products are not cached, so
-      # the guard always inspects a binary linked in this run.
       - name: cache Release build intermediates
         uses: actions/cache@v6
         with:
           path: |
             apps/apple/build/release/Build/Intermediates.noindex
             apps/apple/build/release/SourcePackages
-          # Generation suffix as in the Developer intermediates cache:
-          # one generation per workflow run, stable restore prefixes,
-          # stale generations pruned by cache-prune.yml.
           key: xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-${{ github.run_id }}
           restore-keys: |
             xcode-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/project.yml', 'packages/*/Package.swift', 'packages/*/Package.resolved') }}-gen-
@@ -2243,18 +2043,9 @@ jobs:
           check_binary "$IOS_BIN" "iOS device"
           check_binary "$MAC_BIN" "macOS"
           echo "positive proof passed: clean iOS device and macOS Release binaries accepted."
-          # Throwaway proof only: nothing is injected into any product or
-          # shipped binary. A compiled fixture carrying every token, and
-          # copies of the macOS binary with one token written over an
-          # existing string each, must all be rejected by the same
-          # check_binary function the guard runs above. The copies are
-          # never executed, so overwriting neighbouring bytes is harmless.
           INJECT_DIR="$RUNNER_TEMP/release-guard-injection"
           rm -rf "$INJECT_DIR"
           mkdir -p "$INJECT_DIR"
-          # Fixture text derives from the same env list the guard checks,
-          # so a token added there is injected here automatically. Tokens
-          # contain no quote or backslash, so plain interpolation is safe.
           joined_tokens=""
           while IFS= read -r token; do
             [ -n "$token" ] || continue
@@ -2273,7 +2064,6 @@ jobs:
               exit 1
             fi
           done <<< "$RELEASE_GUARD_TOKENS"
-          # Write each token over an existing string inside a copy.
           # Appending past the last Mach-O segment does not work: Apple
           # strings stops at the segment bounds, so an appended token is
           # invisible to the very check being proven. The needle is a line
@@ -2377,8 +2167,6 @@ jobs:
               echo "::error::app never started for $label"
               exit 1
             fi
-            # A live developer flag that exits or crashes would terminate
-            # the app inside this window; a normal launch stays up.
             sleep 3
             if ! pgrep -x ReadLater >/dev/null 2>&1; then
               echo "::error::app exited within 3s for $label; a developer flag was not inert"
@@ -2420,10 +2208,6 @@ jobs:
           else
             echo "::notice::no store.sqlite under $STORE_DIR after the baseline launch; inode sentinel disabled"
           fi
-          # Fail-closed handled-key derivation (see intro comment). Keys are
-          # extracted as whole quoted strings first, then validated, so a
-          # future key with unexpected characters (dot, slash, ...) fails
-          # loudly here instead of being silently dropped by the pattern.
           validate_key() {
             case "$1" in
               ""|*[!A-Za-z0-9_-]*)
@@ -2477,10 +2261,6 @@ jobs:
                 exit 1
                 ;;
             esac
-            # frames is a bare flag in DebugProbes (no =value) and its call
-            # site is iOS-only; the macOS launch proves nothing about it.
-            # It stays in the launch set for aliveness sanity and is
-            # covered by token absence in the iOS binary.
             flag_arg="--debug.$key=$value"
             if [ "$key" = "frames" ]; then
               flag_arg="--debug.frames"
@@ -2488,12 +2268,6 @@ jobs:
             launch "$flag_arg" "$flag_arg"
             assert_inert "$flag_arg"
             if [ "$key" = "marker" ]; then
-              # A live marker lands its first click 2s after launch and
-              # records marker.request; telemetry flushes within ~1s of
-              # recording. Wait past both, then require no marker.request
-              # ever reached the telemetry log. No telemetry directory at
-              # all also fails: the observable is unavailable, so inertness
-              # for this key would be unproven.
               sleep 3
               if [ ! -d "$TELEMETRY_DIR" ]; then
                 echo "::error::no telemetry directory at $TELEMETRY_DIR; cannot prove --debug.marker inert"
@@ -2516,4 +2290,3 @@ jobs:
             quit_app
           done
           echo "inert proof passed: baseline plus every handled --debug. key launched normally; observed-inert subset asserted (see step comment), token-only keys: voice voice-pace animations appearance locale autoplay frames."
-

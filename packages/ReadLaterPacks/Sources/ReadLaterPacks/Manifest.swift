@@ -1,9 +1,5 @@
 import Foundation
 
-/// One JSON manifest per pack, fetched from the pack registry.
-/// Source of truth: read-later-research/spec/dictionary-packs.md §2.
-/// Field names follow the real manifest at
-/// evidence/2026-11-10-pack-zh-hk/artifacts/dictionary.en-zh-HK.lexical.manifest.json.
 public struct PackManifest: Codable, Sendable, Equatable {
     public var id: String
     public var kind: String
@@ -129,13 +125,6 @@ extension PackManifestError: LocalizedError {
     }
 }
 
-// MARK: - Allowlist and version gate
-
-/// The installer allowlist. Exactly one kind is installable.
-/// Source of truth: read-later-research/spec/dictionary-packs.md §5.
-/// Note: §5 also names `model.llm.small` as a reserved future kind. It is
-/// reserved, not installable: this allowlist holds only what a surface may
-/// offer today, which is the one dictionary pack (F12).
 public enum PackAllowlist {
     public static let installableKinds: Set<String> = [
         "dictionary.en-zh-HK.lexical"
@@ -162,9 +151,6 @@ public enum PackGate: Sendable, Equatable {
     case refused(reason: String)
 }
 
-/// Numeric comparison for `YYYY-MM-DD.N` and semver-ish strings.
-/// Splits on every non-digit run and compares the integer components,
-/// zero-filling the shorter side.
 public enum VersionCompare {
     public static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
         let a = components(of: lhs)
@@ -184,8 +170,6 @@ public enum VersionCompare {
     }
 }
 
-/// Update detection: the registry version is newer than the installed one.
-/// Numeric, so `2026-11-10.10` beats `2026-11-10.2`.
 public enum PackUpdate {
     public static func isUpdateAvailable(installed: String, remote: String) -> Bool {
         VersionCompare.compare(remote, installed) == .orderedDescending

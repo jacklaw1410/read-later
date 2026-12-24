@@ -1,9 +1,5 @@
 import Foundation
 
-/// One line of the app's JSONL operation log.
-///
-/// `t` is monotonic seconds since process start. `iso` is the wall-clock
-/// time. `session` identifies the process. `fields` is a flat string map.
 public struct TelemetryEvent: Codable, Sendable, Hashable {
     public var t: Double
     public var iso: String
@@ -20,11 +16,6 @@ public struct TelemetryEvent: Codable, Sendable, Hashable {
     }
 }
 
-/// Event names. Every name is `<category>.<event>` with lower_snake_case segments,
-/// and the checkpoint names map one-to-one onto
-/// `read-later-research/spec/device-test-plan.md` so an Instruments trace and
-/// a telemetry export agree. The rest reuse the
-/// pilot vocabulary (`spec/pilot-instrument.md`) where it fits.
 public enum TelemetryName {
     public static let processStart = "launch.process_start"
     public static let entryReady = "launch.entry_ready"
@@ -43,42 +34,25 @@ public enum TelemetryName {
     public static let extractStart = "extract.start"
     public static let extractFailed = "extract.failed"
     public static let articleReady = "article.ready"
-    /// First committed frame of Reader. The end point of the Entry-to-Reader
-    /// timeline. `session` comes from the event; `source` names the ingress.
     public static let readerEntered = "reader.entered"
     public static let speechDidStart = "speech.did_start"
-    /// Per-utterance start mark for M4, logged from the synthesizer delegate
-    /// without an active-run gate (the seeded flow never starts one), in the
-    /// `card.shown` style. `speech.did_start` fires once per `speak`; this
-    /// fires for every utterance so scrub releases have a phone-side mark.
     public static let utteranceStart = "speech.utterance_start"
-    /// Close-request mark for M14, logged in `ReaderSession.closeCard`
-    /// before teardown: the near half of close-to-resume. No fields — one
-    /// card is open at a time, so session order joins it to `card.shown`.
     public static let cardClose = "card.close"
     public static let readerOpen = "reader.open"
     public static let playbackPlay = "playback.play"
     public static let playbackPause = "playback.pause"
     public static let playbackFinished = "playback.finished"
-    /// Human finished signal from the reading menu. `marked_at` carries the
-    /// timestamp the same write stored on the entry; the undo event sends an
-    /// empty one because undo clears the field. Learnings read these events
-    /// and `markedDone`, never mechanical `finished` or `reachedEnd`.
     public static let finishedMark = "finished.mark"
     public static let finishedUndo = "finished.undo"
     public static let lookupStart = "lookup.start"
     public static let lookupHit = "lookup.hit"
     public static let lookupMiss = "lookup.miss"
-    /// First commit of a lookup card (hit or miss) after `onAppear`, logged
-    /// from one main-loop turn later: the present-plus-paint mark for M14.
-    /// `lookup.hit` already covers resolve; this covers what the user sees.
     public static let cardShown = "card.shown"
     public static let speedChange = "playback.speed_change"
     public static let holdStart = "hold.start"
     public static let holdEnd = "hold.end"
     public static let appHide = "app.hide"
     public static let appReturn = "app.return"
-    /// Probe events for the device latency runs (device-verification-latency.md §5).
     public static let launchBuild = "launch.build"
     public static let tapPlay = "tap.play"
     public static let tapPause = "tap.pause"
@@ -88,8 +62,6 @@ public enum TelemetryName {
     public static let speechDidResume = "speech.did_resume"
     public static let speechEnqueue = "speech.enqueue"
     public static let speechDidFinish = "speech.did_finish"
-    /// Stall probes, Debug builds only (`StallProbe`). The device runs that
-    /// chase a stall use Debug; release builds do not write them.
     public static let speechWord = "speech.word"
     public static let speechHeartbeat = "speech.heartbeat"
     public static let speechDidCancel = "speech.did_cancel"
@@ -101,25 +73,9 @@ public enum TelemetryName {
     public static let frameScrubWindow = "frame.scrub_window"
     public static let frameSpeedWindow = "frame.speed_window"
     public static let framePlaybackWindow = "frame.playback_window"
-    /// First presented Reader frame: the first display-link tick after
-    /// `reader.entered`, so it marks paint and cannot precede the intent mark.
-    /// Reader open time is report-only, not gated.
     public static let readerFirstFrame = "reader.first_frame"
-    // The in-app interaction driver that wrote `benchmark.interaction`
-    // and `benchmark.done` rows is retired (#160), and the launch-exit
-    // `benchmark.failed` row is retired (#130). Historical logs keep those
-    // event strings; no production code emits them.
 }
 
-/// Append-only JSONL measurement log. The app writes it; the analyst takes it
-/// off the device. No analytics SDK, no network: local files only.
-///
-/// Threading: `record` never throws and never blocks the caller. It appends
-/// to a bounded in-memory buffer under a lock and schedules a write on a
-/// private queue. The reader path calls `record` and moves on.
-///
-/// Unchecked Sendable by design: every mutable field is guarded by `lock`
-/// (buffer, ring, schedule) or `writeLock` (file writes).
 public final class TelemetryLog: @unchecked Sendable {
     public static let defaultFileName = "telemetry.jsonl"
     public static let defaultMaxBytes = 1_048_576
@@ -134,8 +90,6 @@ public final class TelemetryLog: @unchecked Sendable {
     private let encoderLock = NSLock()
     private let queue = DispatchQueue(label: "app.readlater.telemetry", qos: .utility)
 
-    /// Created once per log, not once per event. `record` uses it under
-    /// `encoderLock`, so concurrent callers share one safe encoder.
     private let encoder = JSONEncoder()
     /// UTC, with fractional seconds, and no trailing `Z`. The trailing `Z`
     /// may be absent; parsers must not require it.
@@ -157,11 +111,6 @@ public final class TelemetryLog: @unchecked Sendable {
     private let wall: @Sendable () -> Date
     private let originUptime: TimeInterval
 
-    /// - Parameters:
-    ///   - directory: Where `telemetry.jsonl` lives. Nil keeps everything in
-    ///     memory (ring only); the app sets the real directory at launch.
-    ///   - clock: Monotonic seconds (uptime basis). Injected in tests.
-    ///   - wall: Wall-clock date. Injected in tests.
     public init(
         directory: URL? = nil,
         sessionID: String = String(UUID().uuidString.prefix(8)),
@@ -186,14 +135,11 @@ public final class TelemetryLog: @unchecked Sendable {
 
     public var session: String { sessionID }
 
-    /// The stock location: `Application Support/Telemetry/`.
     public static func defaultDirectory() -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("Telemetry", isDirectory: true)
     }
 
-    /// Sets the directory after init. The app calls this at launch; until
-    /// then the log is memory-only.
     public func setDirectory(_ url: URL?) {
         lock.withLock { directory = url }
     }
@@ -202,16 +148,12 @@ public final class TelemetryLog: @unchecked Sendable {
         lock.withLock { directory }
     }
 
-    /// True when the ring holds an event with this name at or after `t`.
-    /// Scans under the lock without copying, for pollers that run once per
-    /// main-loop turn.
     public func contains(event name: String, atOrAfter t: TimeInterval = 0) -> Bool {
         lock.withLock {
             ring.contains { $0.event == name && $0.t >= t }
         }
     }
 
-    /// Records one event. Never throws, never blocks.
     public func record(_ name: String, fields: [String: String] = [:]) {
         let event = TelemetryEvent(
             t: clock() - originUptime,
@@ -240,19 +182,14 @@ public final class TelemetryLog: @unchecked Sendable {
         }
     }
 
-    /// Events still in memory waiting for a write.
     public var pendingCount: Int {
         lock.withLock { pending.count }
     }
 
-    /// The last `n` events, oldest first. Survives a full disk: the ring is
-    /// memory-only, so a crash report or the Diagnostics screen can show it.
     public func tail(_ n: Int) -> [TelemetryEvent] {
         lock.withLock { Array(ring.suffix(max(0, n))) }
     }
 
-    /// Writes whatever is pending. Called on lifecycle hooks and by the
-    /// export. Never throws; a failure keeps the ring and drops the lines.
     public func flushNow() {
         let lines = lock.withLock { () -> [String] in
             deadline = nil
@@ -263,9 +200,6 @@ public final class TelemetryLog: @unchecked Sendable {
         write(lines: lines)
     }
 
-    /// Writes pending lines when the injected clock has passed the deadline.
-    /// The 1 s timer path calls this through the queue; tests drive it with
-    /// a fake clock, so no test waits on wall-clock time.
     public func flushIfDue() {
         let lines = lock.withLock { () -> [String] in
             guard let due = deadline, clock() >= due else { return [] }
@@ -278,7 +212,6 @@ public final class TelemetryLog: @unchecked Sendable {
         write(lines: lines)
     }
 
-    /// Log files on disk, current first. Empty when memory-only.
     public func logFiles() -> [URL] {
         guard let dir = lock.withLock({ directory }) else { return [] }
         var out: [URL] = []
@@ -338,9 +271,6 @@ public final class TelemetryLog: @unchecked Sendable {
         }
     }
 
-    /// Rotates before a write that would pass the cap. Keeps the newest
-    /// `maxFiles` files: `telemetry.jsonl` plus `telemetry.1.jsonl` (newest
-    /// rotated) through `telemetry.(maxFiles-1).jsonl`.
     private func rotateIfNeeded(current: URL, incomingBytes: Int) {
         let manager = FileManager.default
         let size = (try? manager.attributesOfItem(atPath: current.path)[.size] as? Int) ?? 0

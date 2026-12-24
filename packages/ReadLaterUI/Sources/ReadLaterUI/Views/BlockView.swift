@@ -1,9 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Renders one block. Spoken prose-family blocks wash; every other kind
-/// renders the skip shell. Words in skipped text stay tappable for lookup
-/// but carry no `WordSlot`, so the caller passes nil and the raw word.
 public struct BlockView: View {
     private let block: ReadLaterCore.Block
     private let washCursor: BlockWashState
@@ -14,13 +11,7 @@ public struct BlockView: View {
     private let autoScroll: Bool
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
-    /// Opens the embed's original page. Nil until the caller supplies an
-    /// opener: the shell then stays inert calm type. The caller passes a
-    /// closure only when the block carries an `embedURL`, so the button
-    /// never shows for a shell with nowhere to go.
     private let onOpenOriginal: (() -> Void)?
-    /// Table scroll hint. True only when the grid overflows its viewport,
-    /// measured by paired width preferences in `gridBody`.
     @State private var showsTableHint = false
 
     public init(
@@ -59,13 +50,8 @@ public struct BlockView: View {
         case .code:
             SkipShell(label: BlockKind.code.skipChipLabel) { codeBody }
         case .table:
-            // The grid scrolls in place with its caption below. No
-            // shell box and no chip — the scroll region's accessibility
-            // label carries the skipped-by-audio mark keeping order.
             tableBody
         case .figure, .image:
-            // Tracking pixels draw nothing at all. A real image gets the
-            // tappable placeholder with its caption below. No shell.
             if block.isTrackingPixel {
                 EmptyView()
             } else {
@@ -106,10 +92,6 @@ public struct BlockView: View {
         }
     }
 
-    /// Hanging indent for list items. The marker lives in a gutter outside
-    /// the spoken block text, so slot offsets and the spoken-slice invariant
-    /// stay untouched. Voice already speaks the ordinal and stays silent for
-    /// the bullet, so the marker is hidden from accessibility.
     private func listBody<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: Theme.inlineGap) {
             if let marker = listMarker(for: block) {
@@ -117,9 +99,6 @@ public struct BlockView: View {
                     .font(Theme.body())
                     .monospacedDigit()
                     .foregroundStyle(Theme.inkSecondary)
-                    // Bottom-align the marker in one body line box: the text
-                    // view puts the first prose baseline at the bottom of the
-                    // fixed line height, so centering lifts the marker.
                     .frame(
                         minWidth: ReaderMetrics.listMarkerGutter,
                         minHeight: ReaderMetrics.bodyLineHeight,
@@ -130,8 +109,6 @@ public struct BlockView: View {
             content()
         }
     }
-
-    // MARK: - Spoken bodies
 
     private var spokenSlots: [WordSlot] { slots }
 
@@ -193,8 +170,6 @@ public struct BlockView: View {
         }
     }
 
-    // MARK: - Skip shell bodies
-
     private var skippedProseBody: some View {
         WashableText(text: block.text, slots: [], washCursor: BlockWashState(), playback: PlaybackState(), tone: .skip) { _, word in
             tap(nil, word)
@@ -202,15 +177,6 @@ public struct BlockView: View {
     }
 
     private var codeBody: some View {
-        // Wrapped, not horizontally scrolled. A scroll view with hidden
-        // indicators hides code with no cue that more exists, and the reader
-        // is on a 430 pt window. Line breaks inside a string are visible; a
-        // line that is silently cut is not.
-        //
-        // reader presentation: label order: the label order (figcaption, then aria-label,
-        // then language class like "language-python" → "Python code", else
-        // the fallback "code block") is extractor business — no `Block`
-        // field carries the caption source today.
         Text(block.text)
             .font(Theme.code())
             .foregroundStyle(Theme.inkSecondary)
@@ -219,21 +185,12 @@ public struct BlockView: View {
     }
 
     private var tableBody: some View {
-        // The grid first, the caption below it and OUTSIDE the scroll
-        // area, so media meets the eye before the meta line. The caption
-        // ships inside the table text (slice invariant), so the grid would
-        // repeat it: `tableDisplay` prefers the `caption` field and drops
-        // the duplicate row. Figure captions keep the same contract in
-        // `figureBody`.
         let display = tableDisplay(caption: block.caption, rows: tableRows())
         return VStack(alignment: .leading, spacing: 8) {
             if !display.rows.isEmpty {
                 gridBody(rows: display.rows)
             }
             if let caption = display.caption {
-                // The plan maps caption sentences into block-text offsets.
-                // This view shows the caption alone, so the slots shift to
-                // caption coordinates; the wash and the tap stay correct.
                 let slots = captionSlots(spokenSlots, caption: caption, blockText: block.text)
                 WashableText(
                     text: caption,
@@ -252,9 +209,6 @@ public struct BlockView: View {
         .accessibilityLabel(BlockKind.table.skipChipLabel ?? "Table")
     }
 
-    /// Width keys for the trailing-edge scroll hint. The grid reports
-    /// its width, the viewport reports its own; the hint shows only when
-    /// the grid overflows.
     private struct TableWidths: PreferenceKey, Equatable {
         static var defaultValue: TableWidths { TableWidths() }
         var content: CGFloat?
@@ -267,10 +221,6 @@ public struct BlockView: View {
     }
 
     private func gridBody(rows: [[String]]) -> some View {
-        // Wide tables scroll INSIDE the reader, never enlarge (tables scroll, never enlarge). Cells keep a floor width so a wide grid
-        // overflows into the scroll view instead of crushing. The scroll
-        // view bleeds to the screen edges (negative gutter padding, content
-        // padding restored inside) and a trailing gradient hints at more.
         ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
@@ -360,9 +310,6 @@ public struct BlockView: View {
     }
 
     private var embedBody: some View {
-        // reader presentation keeps the calm type; the open-original action appears only
-        // once the extractor supplies an embed target URL through
-        // `onOpenOriginal` — no seam today.
         VStack(alignment: .leading, spacing: 8) {
             Text("\(block.text) · audio skips")
                 .font(Theme.caption())
@@ -389,9 +336,6 @@ public struct BlockView: View {
         }
     }
 
-    /// Pull quote under the read-twice policy: the quote visual (brand rule,
-    /// ink type), washed like a blockquote. Same shape as `quoteBody` minus
-    /// its own branch, so the two quote kinds cannot drift apart in feel.
     private var pullQuoteRead: some View {
         HStack(spacing: 0) {
             Rectangle()
@@ -418,25 +362,11 @@ public struct BlockView: View {
             .foregroundStyle(Theme.inkSecondary)
     }
 
-    // MARK: - Table rows
-
-    /// Spoken label for the grey placeholder. The alt text when the element
-    /// carried one, else the generic marker. The caption well below still
-    /// reads the block text; this only names the box to accessibility.
-    ///
-    /// Public for the unit tests: the alt-to-label contract is the whole
-    /// placeholder naming rule until the reader presentation revamp.
     public var accessibleImageLabel: String {
         guard let alt = block.alt, !alt.isEmpty else { return "Image" }
         return alt
     }
 
-    /// Splits table text into rows and cells. Child blocks are rows when
-    /// present; otherwise non-empty lines are rows. Cells split on tabs,
-    /// then on markdown pipes, then stay whole.
-    ///
-    /// Public for the unit tests: grid parsing is render logic, and the
-    /// extractor's comma-joined fallback must keep working through it.
     public func tableRows() -> [[String]] {
         let sources: [String]
         if block.children.isEmpty {
@@ -462,10 +392,6 @@ public struct BlockView: View {
     }
 }
 
-/// A skip shell: transparent ghost indent, not a box. One solid 2 pt hairline
-/// on the leading edge, content 16 pt in, and a 20 pt stroked mute badge
-/// sitting on the hairline that carries the skip — so the text stays clean
-/// with no uppercase chip. The `label` names the skip to accessibility.
 struct SkipShell<Content: View>: View {
     var label: String?
     @ViewBuilder var content: () -> Content

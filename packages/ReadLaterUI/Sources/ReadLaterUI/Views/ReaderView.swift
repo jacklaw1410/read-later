@@ -1,9 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Height reports from the mounted slots inside the fixed-height canvas.
-/// Preferences cannot cross the hosting-view boundary, so the canvas reads
-/// these and hands the batch to the Reader.
 struct ReaderSlotHeightKey: PreferenceKey {
     static let defaultValue: [ReaderSlotID: ReaderSlotMeasurement] = [:]
 
@@ -15,33 +12,19 @@ struct ReaderSlotHeightKey: PreferenceKey {
     }
 }
 
-/// Reads a document in order. The body renders `input.blocks`; notes
-/// render in a `Notes` section at the end. The caller owns the player and any
-/// overlay: the player sits below the scroll view, the overlay layers on top.
 public struct ReaderView<Player: View, Overlay: View>: View {
-    /// Article-wide data and one input per block. Built once when the document
-    /// opens. It holds no document-wide wash model, so a wash tick cannot
-    /// invalidate this view.
     private let input: ReaderInput
     private let playback: PlaybackState
     private let selectedWordIndex: Int?
     private let autoScroll: Bool
     private let isScrubbing: Bool
-    /// Bumped by the caller to scroll back to the wash block. Leaving Hold
-    /// writes it, so play alone never yanks.
     private let returnToken: Int
-    /// Telemetry and ingress name for the one Reader-entry event.
     private let telemetry: TelemetryHub
     private let source: EntrySource
     private let onTapWord: (Int, WordSlot?, String) -> Void
     private let onTapNote: (Int) -> Void
-    /// Opens an external URL (link chip is separate; this is the embed
-    /// open-original action). Nil keeps embed shells inert.
     private let onOpenExternal: ((URL) -> Void)?
-    /// Fired when the reader's own scroll trips the hold detector. The caller
-    /// sets held state; programmatic reveals never reach here.
     private let onHold: () -> Void
-    /// Fired when the wash block enters or leaves the viewport.
     private let onWashVisibilityChanged: (Bool) -> Void
     /// Closes the open card or note. AppKit's scroll surface sees Escape first
     /// when focus is inside the reader, so it needs the same action SwiftUI's
@@ -50,30 +33,20 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     private let player: () -> Player
     private let overlay: () -> Overlay
 
-    /// Viewport metrics written by the platform scroll coordinator on every
-    /// tick without invalidating SwiftUI state.
     @State private var viewport = ReaderViewportState()
-    /// Pure slot geometry and prepared window. Nil until the real viewport
-    /// size arrives, so opening never lays out the whole document.
     @State private var layout: ReaderLayout?
-    /// Slots actually handed to SwiftUI. Prepared slots enter in bounded
-    /// main-actor chunks ahead of the visible edge rather than all at once.
     @State private var mounts = ReaderMountState()
     @State private var mountTurn = 0
     @State private var scrollDirection: ReaderScrollDirection = .forward
     @State private var scrollRequest: ReaderScrollRequest?
     @State private var scrollToken = 0
-    /// Coalesced Scrub destination state. Newly mounted preview slots render a
-    /// lightweight placeholder until the drag dwells there or commits.
     @State private var scrubCoalescer = ReaderScrubCoalescer()
     @State private var scrubPlaceholderIDs: Set<ReaderSlotID> = []
     @State private var scrubDwelledTarget: ReaderSlotID?
     @State private var scrubDwellToken = 0
     @State private var scrubActiveTarget: ReaderSlotID?
-    /// Accessibility focus drives on-demand mounting for off-screen slots.
     @AccessibilityFocusState private var accessibilityFocus: ReaderSlotID?
     @State private var didMarkEntered = false
-    /// One per open: records `reader.first_frame` on the first presented frame.
     @State private var firstFrameProbe: ReaderFirstFrameProbe?
     @State private var firstFrameProbeStarted = false
 
@@ -115,22 +88,14 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     private var metaLine: String {
         let host = input.document.url?.host() ?? "pasted text"
-        // Short enough for one line at the narrowest window. The counts are
-        // the voice's own numbers, so the subhead cannot claim a word the
-        // reader will not hear.
         return "\(host) · \(input.blockRoles.spokenWordCount) words · \(input.blockRoles.skippedRegionCount) skipped"
     }
 
-    /// The embed open-original action for one block. Nil unless the caller
-    /// supplies an opener and the block carries a target, so the shell
-    /// stays inert calm type until both halves land.
     private func openOriginalAction(for block: ReadLaterCore.Block) -> (() -> Void)? {
         guard let opener = onOpenExternal, let target = block.embedTargetURL else { return nil }
         return { opener(target) }
     }
 
-    /// The block holding the wash word, for the return scroll. Per-block
-    /// `scrollTo` is the accepted grain: SwiftUI cannot address a word.
     private var washBlockID: Int? {
         input.blocks.first { $0.washCursor.containsWash }?.id
     }
@@ -145,9 +110,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         washBlockID.flatMap { scrubSlotID(for: $0) }
     }
 
-    /// Open around a saved word deep in the article, but leave the first word
-    /// at the top so a fresh open shows the header as before. A saved word at
-    /// the first position of a later block still anchors to that block.
     private var initialAnchorSlotID: ReaderSlotID? {
         guard let blockID = washBlockID,
               let item = input.blocks.first(where: { $0.id == blockID }),
@@ -175,7 +137,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             startFirstFrameProbeIfReady()
         }
         .onDisappear {
-            // Closing before the first tick must not report a paint.
             firstFrameProbe?.stop()
         }
         .onChange(of: layout != nil) {
@@ -206,8 +167,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
             handleAccessibilityFocusChange()
         }
     }
-
-    // MARK: - Reader surface
 
     /// Both platforms draw the same document inside a platform scroll view
     /// that owns the real frames. SwiftUI's `ScrollView` only repositions its
@@ -245,9 +204,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         }
     }
 
-    /// Fixed-height canvas: unmounted slots are lightweight placeholders that
-    /// reserve their layout height and create no Block content or platform
-    /// text control. Only mounted slots create real Block views.
     private func readerCanvas(_ layout: ReaderLayout) -> some View {
         let mounted = mounts.mountedIDs
         return ZStack(alignment: .topLeading) {
@@ -264,9 +220,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
                     } else {
                         slotContent(for: slot)
                             .frame(width: layout.columnWidth, alignment: .leading)
-                            // The ZStack proposes the whole canvas height to each
-                            // child. Fix vertical size to the slot's own ideal
-                            // height so flexible content cannot stretch.
                             .fixedSize(horizontal: false, vertical: true)
                             .background {
                                 GeometryReader { geo in
@@ -373,8 +326,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         }
     }
 
-    // MARK: - Layout and scroll state
-
     private var layoutMetrics: ReaderLayout.Metrics {
         ReaderLayout.Metrics(
             maxLineWidth: Theme.maxLineWidth,
@@ -427,9 +378,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
     }
 
     private func requestScroll(to offset: CGFloat, animated: Bool) {
-        // Keep the out-of-band viewport offset in step with the requested
-        // target so a measurement callback that lands before the platform
-        // scroll view reports its new bounds still anchors to the target.
         viewport.offset = offset
         scrollToken = scrollToken + 1
         scrollRequest = ReaderScrollRequest(
@@ -484,9 +432,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
 
     private func handleMeasuredHeights(_ heights: [ReaderSlotID: ReaderSlotMeasurement]) {
         guard var next = layout, viewport.width > 0, viewport.height > 0 else { return }
-        // The coordinator tracks the live offset locally between window
-        // crossings; sync it before anchor correction so the correction is
-        // relative to the real viewport top.
         _ = next.setOffset(viewport.offset)
         let mounted = mounts.mountedIDs
         let filtered = heights.filter { mounted.contains($0.key) }
@@ -538,7 +483,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         var coalescer = scrubCoalescer
         let shouldSchedule = coalescer.submit(target)
         scrubCoalescer = coalescer
-        // A new destination invalidates pending mount chunks for the old one.
         mountTurn += 1
         guard shouldSchedule else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) {
@@ -626,8 +570,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         requestScroll(to: target, animated: true)
     }
 
-    /// Mounts the slot accessibility focus targets, plus its immediate
-    /// neighbours, before focus can move past the prepared window.
     private func handleAccessibilityFocusChange() {
         guard let id = accessibilityFocus, var next = layout else { return }
         let previousOffset = next.offset
@@ -694,10 +636,6 @@ public struct ReaderView<Player: View, Overlay: View>: View {
         return .forward
     }
 
-    /// Reconciles the real mounted set with the prepared window, mounts the
-    /// first bounded chunk synchronously (including every visible slot), then
-    /// lets later chunks prepare ahead of the visible edge on later main-
-    /// actor turns.
     private func reconcileMounts(with target: ReaderLayout? = nil, anchor: ReaderSlotID? = nil) {
         mountTurn += 1
         let previousMounted = mounts.mountedIDs

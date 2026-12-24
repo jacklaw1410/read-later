@@ -2,12 +2,6 @@ import Foundation
 import ReadLaterCore
 import SwiftUI
 
-/// One platform text view for a block of reader text.
-///
-/// The wash draws with temporary attributes plus a painted chip (macOS), or
-/// with an ink-only attributed-string swap plus a painted chip (iOS). The
-/// base string is built once per text change. The wash never changes layout:
-/// no font change, no padding, no baseline shift.
 public struct WashableText: View {
     private var text: String
     private var slots: [WordSlot]
@@ -16,7 +10,6 @@ public struct WashableText: View {
     private var selectedWordIndex: Int?
     private var style: WashableTextStyle
     private var tone: WashableTextTone
-    /// Paragraph alignment. Table cells centre; running text keeps natural.
     private var alignment: NSTextAlignment
     /// A footnote marker drawn as a superscript at the end of the text. It
     /// never enters `Block.text`, so the wash ranges and the spoken plan
@@ -114,14 +107,10 @@ extension Theme {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xF59E0B) : NSColor.washHex(0xB45309) }
     }
 
-    /// Link and marker ink. The light value is the brand slate; the dark value
-    /// is the lifted blue, so the marker stays visible on the dark page.
     static var platformBrandInk: NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0x7FB3D5) : NSColor.washHex(0x334E68) }
     }
 
-    /// The footnote marker's tile. Sits on the page, so it is a surface plus
-    /// a hint of blue, never a second brand fill.
     static var platformMarkerFill: NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0x2A3138) : NSColor.washHex(0xEEF3F8) }
     }
@@ -130,14 +119,10 @@ extension Theme {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xC9CDD2) : NSColor.washHex(0x191C1F) }
     }
 
-    /// Secondary ink for meta lines (figure and table captions). Reads the
-    /// generated `inkSecondary` pair so dark mode cannot be forgotten.
     static var platformMetaInk: NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.washHex(0xA8B0B8) : NSColor.washHex(0x5B6570) }
     }
 
-    /// Base ink for a wash tone: spoken ink, reduced skip ink, or secondary
-    /// meta ink. One switch so a new tone cannot silently render as ink.
     static func platformBaseInk(for tone: WashableTextTone) -> NSColor {
         switch tone {
         case .skip: return platformSkipInk
@@ -164,14 +149,7 @@ extension Theme {
     }
 }
 
-/// Temporary attributes for one emphasis. Temporary attributes change display
-/// only, so the layout computed for the base string stays valid.
 func temporaryAttributes(for emphasis: WordEmphasis) -> [NSAttributedString.Key: Any] {
-    // Only the ink changes here. The wash itself is painted as a chip in
-    // `_WashedTextView.drawBackground(in:)`, because a text background
-    // attribute fills the whole 31 pt line box and turns a 19 pt word into a
-    // slab. Temporary attributes must never change layout, and this set does
-    // not.
     switch emphasis {
     case .current:
         return [.foregroundColor: Theme.platformWashForeground]
@@ -180,15 +158,11 @@ func temporaryAttributes(for emphasis: WordEmphasis) -> [NSAttributedString.Key:
     }
 }
 
-/// The chip behind one word: fill, and an inset ring when the state has one.
-/// Source: prototype `.kw` rules (`background` plus `box-shadow: inset`).
-/// The four states are told apart by fill and ring, never by alpha alone.
 func washChip(for emphasis: WordEmphasis) -> (fill: NSColor, ring: NSColor?, ringWidth: CGFloat)? {
     switch emphasis {
     case .current:
         return (Theme.platformWashBackground, nil, 0)
     case .paused:
-        // The prototype's grey amber with a 1.5 pt inset ring.
         return (Theme.platformPausedWash, Theme.platformPausedRing, 1.5)
     case .selected:
         return (Theme.platformSelectionWash, nil, 0)
@@ -199,23 +173,13 @@ func washChip(for emphasis: WordEmphasis) -> (fill: NSColor, ring: NSColor?, rin
     }
 }
 
-/// Keeps the wash word inside the enclosing scroll view. Free function so the
-/// representable can call it without owning the subclass type.
 @MainActor
 func revealWash(in textView: NSTextView) {
     (textView as? _WashedTextView)?.revealWash()
 }
 
-/// An `NSTextView` that paints the wash itself.
-///
-/// TextKit's background attribute covers the full line fragment, so a 31 pt
-/// line box gives a 31 pt highlight around a 19 pt word. Drawing the chip from
-/// the glyph bounding rect gives the prototype's shape, keeps the layout
-/// untouched, and lets the paused and coincidence states carry an edge rule.
 final class _WashedTextView: NSTextView {
     weak var coordinator: _WashableTextView.Coordinator?
-    /// Opens the footnote attached to the marker run. The pinned button uses
-    /// it, and so does the text view's own click handling.
     var onTapMarker: (() -> Void)? {
         didSet { updateMarkerButton() }
     }
@@ -233,10 +197,6 @@ final class _WashedTextView: NSTextView {
         updateMarkerButton()
     }
 
-    /// `NSTextView` reports its text as the accessible content and ignores
-    /// subviews. The marker control must still reach the accessibility tree, so
-    /// append it explicitly. Mouse input stays with the text view, which owns
-    /// the marker hit test; the control exists for accessibility activation.
     override func accessibilityChildren() -> [Any]? {
         var children = super.accessibilityChildren() ?? []
         guard let markerButton else { return children }
@@ -245,23 +205,12 @@ final class _WashedTextView: NSTextView {
         }
         return children
     }
-    /// UTF-16 length of the block text. Anything past it is the footnote
-    /// marker run, which is a target, not a word.
     var bodyLength = 0 {
         didSet { if bodyLength != oldValue { needsDisplay = true } }
     }
 
     var washMarkList: [WashMark] = []
 
-    /// Replaces the marks and asks for a redraw only when they changed.
-    ///
-    /// This is a method, not a `didSet`, on purpose. Comparing the new list
-    /// with the captured `oldValue` inside a `didSet` on an `NSTextView`
-    /// subclass read a corrupt array buffer (`_ArrayBuffer.count`, address
-    /// `0x10`) and killed the app. The same comparison in a plain `NSObject`
-    /// subclass is fine, so the trap is the `oldValue` capture in an
-    /// Objective-C subclass, not the comparison. A signature avoids the
-    /// captured array and keeps the redraw guard.
     func setWashMarks(_ marks: [WashMark]) {
         var hasher = Hasher()
         for mark in marks { hasher.combine(mark) }
@@ -274,7 +223,6 @@ final class _WashedTextView: NSTextView {
 
     private var washMarkSignature = 0
 
-    /// Rect of the footnote marker run, in this view's coordinates.
     func markerRect() -> NSRect? {
         guard bodyLength > 0, bodyLength < (textStorage?.length ?? 0),
               let layoutManager, let container = textContainer, let storage = textStorage
@@ -289,7 +237,6 @@ final class _WashedTextView: NSTextView {
         return box
     }
 
-    /// The prototype's 44 pt target around the drawn run, not the glyph box.
     func markerHitRect() -> NSRect? {
         guard let hit = markerRect() else { return nil }
         return hit.insetBy(
@@ -298,9 +245,6 @@ final class _WashedTextView: NSTextView {
         )
     }
 
-    /// Keeps the marker's 44 pt control over the drawn run. The button must be
-    /// an AppKit subview: a SwiftUI overlay is hit-tested against the scrolled
-    /// content's transform, which never reaches this view's real frame.
     func updateMarkerButton() {
         guard onTapMarker != nil, let rect = markerHitRect() else {
             markerButton?.removeFromSuperview()
@@ -329,9 +273,6 @@ final class _WashedTextView: NSTextView {
         onTapMarker?()
     }
 
-    /// Scrolls the enclosing scroll view so the wash word sits about 40 % down
-    /// the viewport. Called from the block that currently holds the word, so
-    /// only the visible block ever asks, and only when the reader is following.
     func revealWash(anchorFraction: CGFloat = 0.5) {
         guard let mark = washMarkList.first(where: { $0.emphasis == .current || $0.emphasis == .paused }),
               let layoutManager, let container = textContainer,
@@ -339,15 +280,9 @@ final class _WashedTextView: NSTextView {
               let document = scrollView.documentView
         else { return }
 
-        // The enclosing scroll view can still carry the previous frame size
-        // until AppKit runs the pending SwiftUI layout pass. Settle it here so
-        // the anchor fraction and dead band measure the viewport that is
-        // actually on screen.
         scrollView.window?.contentView?.layoutSubtreeIfNeeded()
 
         let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-        // First fragment, not the union box: a wrapping mark's union midY
-        // sits between lines. Revealing its first row is enough.
         layoutManager.ensureLayout(for: container)
         guard var box = lineFragmentGlyphBoxes(
             for: glyphRange,
@@ -363,31 +298,21 @@ final class _WashedTextView: NSTextView {
         let target = inDocument.midY - clip.height * anchorFraction
         let y = min(max(target, 0), maxOffset)
 
-        // A small dead band stops the page twitching on every word while the
-        // wash moves inside the comfortable middle of the viewport.
         guard abs(y - clip.origin.y) > 32 else { return }
         scrollView.contentView.scroll(to: NSPoint(x: clip.origin.x, y: y))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    /// The chips go under the text. `drawBackground` runs after the glyphs on
-    /// a non-editable `NSTextView`, so painting there hid the washed word under
-    /// its own chip; overriding `draw` puts the wash behind the ink.
     override func draw(_ dirtyRect: NSRect) {
         drawWashChips(in: dirtyRect)
         super.draw(dirtyRect)
     }
 
-    /// A width change re-lays the paragraph, and the chip is drawn from glyph
-    /// rects. Without a repaint the wash keeps the box it computed at the old
-    /// width, which is how a chip ends up beside its word.
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         needsDisplay = true
     }
 
-    /// Glyph boxes, in container coordinates, one per line fragment the
-    /// glyph range touches. `washFragmentGlyphRanges` owns the split.
     private func lineFragmentGlyphBoxes(
         for glyphRange: NSRange,
         manager: NSLayoutManager,
@@ -408,8 +333,6 @@ final class _WashedTextView: NSTextView {
 
     private func drawWashChips(in rect: NSRect) {
         guard let layoutManager, let container = textContainer, let storage = textStorage else { return }
-        // Geometry queries below read the layout manager. Mid-scroll it can be
-        // partially invalid, so force the paragraph out first.
         layoutManager.ensureLayout(for: container)
         let origin = textContainerOrigin
 
@@ -420,9 +343,6 @@ final class _WashedTextView: NSTextView {
             else { continue }
 
             let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-            // One chip per line fragment the mark touches. A wrapping slot's
-            // whole-range bounding rect is the union of its lines and lands
-            // between them; per-fragment boxes sit on the glyphs in every row.
             let glyphBoxes = lineFragmentGlyphBoxes(
                 for: glyphRange,
                 manager: layoutManager,
@@ -432,15 +352,6 @@ final class _WashedTextView: NSTextView {
 
             let font = storage.attribute(.font, at: mark.range.location, effectiveRange: nil) as? NSFont
                 ?? NSFont.systemFont(ofSize: 17)
-            // The inline box, not the line box. A washed word is drawn from the
-            // type's own ascent and descent, so a 19 pt word on a 31 pt line
-            // gets a 23 pt chip. The line box would give a slab.
-            //
-            // The y comes from the glyph box because
-            // `location(forGlyphAt:)` reports the baseline inside the line
-            // fragment, not inside the container: on the fifth line it still
-            // says 26, which put every chip on the first line. `washChipBox`
-            // owns the nudge that puts the chip on the type box.
             for glyphBox in glyphBoxes {
                 let box = washChipBox(
                     glyphBox: glyphBox,
@@ -454,9 +365,6 @@ final class _WashedTextView: NSTextView {
                 path.fill()
 
                 if let ring = chip.ring {
-                    // An inset ring, as the prototype draws it: a shape cue that
-                    // survives greyscale, so which word holds the voice never
-                    // depends on telling amber from grey amber.
                     let width = chip.ringWidth
                     let inner = NSBezierPath(
                         roundedRect: box.insetBy(dx: width / 2, dy: width / 2),
@@ -482,9 +390,6 @@ final class _WashedTextView: NSTextView {
         drawMarkerChip(layoutManager: layoutManager, container: container, storage: storage)
     }
 
-    /// The footnote marker's chip, drawn under the superscript run that
-    /// follows the block text. The prototype gives the marker its own 26 pt
-    /// tile (`fnmark`), so the reader can see a target without aiming.
     private func drawMarkerChip(layoutManager: NSLayoutManager, container: NSTextContainer, storage: NSTextStorage) {
         guard bodyLength > 0, bodyLength < storage.length else { return }
         let range = NSRange(location: bodyLength, length: storage.length - bodyLength)
@@ -502,8 +407,6 @@ final class _WashedTextView: NSTextView {
         NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
     }
 
-    /// The paused state's second non-colour cue, in place of a text underline
-    /// attribute: a dotted rule under the word.
     private func drawDottedUnderline(in box: NSRect, colour: NSColor, baseline: CGFloat) {
         colour.setFill()
         let y = baseline - 1
@@ -515,7 +418,6 @@ final class _WashedTextView: NSTextView {
     }
 }
 
-/// One paragraph in a non-editable NSTextView (TextKit 1).
 struct _WashableTextView: NSViewRepresentable {
     var text: String
     var slots: [WordSlot]
@@ -580,8 +482,6 @@ struct _WashableTextView: NSViewRepresentable {
             context.coordinator.lastTone = tone
             context.coordinator.lastAlignment = alignment
             context.coordinator.lastMarks = []
-            // The marker run moved even when the block kept its height, so a
-            // size change alone cannot be trusted to reposition the control.
             (textView as? _WashedTextView)?.updateMarkerButton()
         }
         context.coordinator.applyMarks(marks, to: textView)
@@ -591,8 +491,6 @@ struct _WashableTextView: NSViewRepresentable {
                 DispatchQueue.main.async { revealWash(in: textView) }
             }
         } else {
-            // Losing the wash and later regaining it at the same word must
-            // reveal again; keeping the old marks would skip the scroll.
             context.coordinator.lastRevealedMarks = []
         }
     }
@@ -606,7 +504,6 @@ struct _WashableTextView: NSViewRepresentable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
         if style == .body {
-        // Fixed 31 pt line box, no extra line spacing on top of it.
         paragraph.lineSpacing = 0
         paragraph.minimumLineHeight = ReaderMetrics.bodyLineHeight
         paragraph.maximumLineHeight = ReaderMetrics.bodyLineHeight
@@ -619,8 +516,6 @@ struct _WashableTextView: NSViewRepresentable {
         ]
         let built = NSMutableAttributedString(string: text, attributes: attributes)
         if let marker, !marker.isEmpty {
-            // A thin space keeps the superscript off the final full stop
-            // without changing the word before it.
             let superscript: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: max(10, ReaderMetrics.bodySize - 8), weight: .semibold),
                 .foregroundColor: Theme.platformBrandInk,
@@ -636,7 +531,6 @@ struct _WashableTextView: NSViewRepresentable {
     final class Coordinator: NSObject {
         var onTapWord: ((WordSlot?, String) -> Void)?
         var onTapMarker: (() -> Void)?
-        /// UTF-16 length of the block text, without the marker suffix.
         var bodyLength = 0
         var slots: [WordSlot] = []
         var lastText: String?
@@ -656,9 +550,6 @@ struct _WashableTextView: NSViewRepresentable {
                   let container = view.textContainer
             else { return }
             let index = layoutManager.characterIndex(for: point, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-            // The marker is a target, not a word, and the prototype grows it to
-            // 44 pt for the finger. A tap inside that grown rect counts even
-            // when it lands on the character before the marker.
             if onTapMarker != nil {
                 let hit = (view as? _WashedTextView)?.markerRect() ?? .zero
                 let grown = hit.insetBy(
@@ -674,8 +565,6 @@ struct _WashableTextView: NSViewRepresentable {
                 if onTapMarker != nil { onTapMarker?() }
                 return
             }
-            // Below the drawn text the layout manager clamps to the last
-            // character, so an empty-area click would report the last word.
             let used = layoutManager.usedRect(for: container)
                 .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
             guard used.contains(point) else { return }
@@ -684,13 +573,6 @@ struct _WashableTextView: NSViewRepresentable {
             onTapWord?(slotAt(slots: slots, utf16Index: index), word)
         }
 
-        /// Clears and reapplies the whole ink set.
-        ///
-        /// An incremental diff left the previous word amber whenever two
-        /// updates arrived in one run-loop turn, because the "which marks went
-        /// away" test compared against a list that had already moved on. A
-        /// paragraph is a few hundred characters, so a full reset costs nothing
-        /// and cannot go stale.
         func applyMarks(_ marks: [WashMark], to view: NSTextView) {
             guard marks != lastMarks,
                   let layoutManager = view.layoutManager,
@@ -769,13 +651,10 @@ extension Theme {
         UIColor { $0.userInterfaceStyle == .dark ? UIColor.washHex(0xC9CDD2) : UIColor.washHex(0x191C1F) }
     }
 
-    /// Secondary ink for meta lines (figure and table captions).
     static var platformMetaInk: UIColor {
         UIColor { $0.userInterfaceStyle == .dark ? UIColor.washHex(0xA8B0B8) : UIColor.washHex(0x5B6570) }
     }
 
-    /// Base ink for a wash tone: spoken ink, reduced skip ink, or secondary
-    /// meta ink. One switch so a new tone cannot silently render as ink.
     static func platformBaseInk(for tone: WashableTextTone) -> UIColor {
         switch tone {
         case .skip: return platformSkipInk
@@ -802,9 +681,6 @@ extension Theme {
     }
 }
 
-/// Attributes for one emphasis. Ink only: the wash itself is painted as a
-/// chip in `_WashedTextView.draw(_:)`, because a text background attribute
-/// fills the whole 31 pt line box and turns a 19 pt word into a slab.
 func washAttributes(for emphasis: WordEmphasis) -> [NSAttributedString.Key: Any] {
     switch emphasis {
     case .none:
@@ -827,9 +703,6 @@ func washAttributes(for emphasis: WordEmphasis) -> [NSAttributedString.Key: Any]
     }
 }
 
-/// The chip behind one word: fill, and an inset ring when the state has one.
-/// Mirrors the macOS `washChip`. The four states are told apart by fill and
-/// ring, never by alpha alone.
 func washChip(for emphasis: WordEmphasis) -> (fill: UIColor, ring: UIColor?, ringWidth: CGFloat)? {
     switch emphasis {
     case .current:
@@ -845,26 +718,12 @@ func washChip(for emphasis: WordEmphasis) -> (fill: UIColor, ring: UIColor?, rin
     }
 }
 
-/// Keeps the wash word inside the enclosing scroll view. Free function so the
-/// representable can call it without owning the subclass type.
 @MainActor
 func revealWash(in textView: UITextView, anchorFraction: CGFloat = 0.5) {
     (textView as? _WashedTextView)?.revealWash(anchorFraction: anchorFraction)
 }
 
-/// A `UITextView` that knows its wash marks and can scroll its enclosing
-/// scroll view to them. Mirrors the macOS `_WashedTextView.revealWash`:
-/// per-tick, glyph-rect based, with a 32 pt dead band.
 final class _WashedTextView: UITextView {
-    /// Builds the view on a TextKit 1 stack.
-    ///
-    /// Do not build it with `init(usingTextLayoutManager:)`. That initializer
-    /// leaves this subclass's stored properties zeroed: `washMarkList` holds no
-    /// array buffer and `bodyLength` holds no value. Reading either one traps.
-    /// That was the reader open crash on device: `_ArrayBuffer.count` on
-    /// address `0x10`, SIGSEGV, on the first mark assignment. The frame and
-    /// container initializer is a designated initializer, so the Swift defaults
-    /// do run, and the wash chip needs TextKit 1 glyph rects anyway.
     static func makeWashView() -> _WashedTextView {
         let storage = NSTextStorage()
         let layoutManager = NSLayoutManager()
@@ -874,21 +733,10 @@ final class _WashedTextView: UITextView {
         return _WashedTextView(frame: .zero, textContainer: container)
     }
 
-    /// UTF-16 length of the block text. Anything past it is the footnote
-    /// marker run, which is a target, not a word.
     var bodyLength = 0
 
     var washMarkList: [WashMark] = []
 
-    /// Replaces the marks and asks for a redraw only when they changed.
-    ///
-    /// A method, not a `didSet`, for the reason proven by the crash on device:
-    /// `Array.==` against the captured `oldValue` inside a `didSet` on a
-    /// `UITextView` subclass read a corrupt buffer (`_ArrayBuffer.count` at
-    /// address `0x10`, SIGSEGV) on the first assignment, so every reader open
-    /// died. The same comparison in an `NSObject` subclass passes, so the trap
-    /// is the `oldValue` capture in an Objective-C subclass. A signature keeps
-    /// the redraw guard without the captured array.
     func setWashMarks(_ marks: [WashMark]) {
         var hasher = Hasher()
         for mark in marks { hasher.combine(mark) }
@@ -901,11 +749,8 @@ final class _WashedTextView: UITextView {
 
     private var washMarkSignature = 0
 
-    /// Opens the footnote attached to the marker run.
     var onTapMarker: (() -> Void)?
 
-    /// The marker's real control. A SwiftUI overlay cannot be used: it is hit
-    /// tested in the scroll transform's space, not this view's frame.
     private var markerButton: UIButton?
 
     override func layoutSubviews() {
@@ -939,9 +784,6 @@ final class _WashedTextView: UITextView {
         onTapMarker?()
     }
 
-    /// `UITextView` exposes its text and drops its subviews from the tree. The
-    /// marker control must still reach VoiceOver, so add it explicitly without
-    /// replacing the text elements.
     override var accessibilityElements: [Any]? {
         get {
             var elements = super.accessibilityElements ?? []
@@ -953,7 +795,6 @@ final class _WashedTextView: UITextView {
         set { super.accessibilityElements = newValue }
     }
 
-    /// Rect of the footnote marker run, in this view's coordinates.
     func markerRect() -> CGRect? {
         guard bodyLength > 0, bodyLength < textStorage.length else { return nil }
         layoutManager.ensureLayout(for: textContainer)
@@ -966,7 +807,6 @@ final class _WashedTextView: UITextView {
         return box
     }
 
-    /// The prototype's 44 pt target around the drawn run, not the glyph box.
     func markerHitRect() -> CGRect? {
         guard let hit = markerRect() else { return nil }
         return hit.insetBy(
@@ -975,10 +815,6 @@ final class _WashedTextView: UITextView {
         )
     }
 
-    /// Scrolls the enclosing scroll view so the wash word sits at
-    /// `anchorFraction` of the viewport. Called from the block that currently
-    /// holds the word, so only the visible block ever asks, and only when the
-    /// reader is following.
     func revealWash(anchorFraction: CGFloat = 0.5) {
         guard let mark = washMarkList.first(where: { $0.emphasis == .current || $0.emphasis == .paused }),
               mark.range.length > 0,
@@ -986,7 +822,6 @@ final class _WashedTextView: UITextView {
         else { return }
 
         let glyphRange = layoutManager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-        // First fragment, not the union box, as on macOS.
         textContainer.layoutManager?.ensureLayout(for: textContainer)
         guard var box = lineFragmentGlyphBoxes(
             for: glyphRange,
@@ -1017,15 +852,11 @@ final class _WashedTextView: UITextView {
         return nil
     }
 
-    /// The chips go under the text. Painting here runs before the text
-    /// system draws the glyphs, so the wash sits behind the ink it marks.
     override func draw(_ rect: CGRect) {
         drawWashChips(in: rect)
         super.draw(rect)
     }
 
-    /// Glyph boxes, in container coordinates, one per line fragment the
-    /// glyph range touches. `washFragmentGlyphRanges` owns the split.
     private func lineFragmentGlyphBoxes(
         for glyphRange: NSRange,
         manager: NSLayoutManager,
@@ -1058,8 +889,6 @@ final class _WashedTextView: UITextView {
             else { continue }
 
             let glyphRange = manager.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-            // One chip per line fragment the mark touches, as on macOS: the
-            // whole-range union box lands between lines for a wrapping slot.
             let glyphBoxes = lineFragmentGlyphBoxes(
                 for: glyphRange,
                 manager: manager,
@@ -1083,9 +912,6 @@ final class _WashedTextView: UITextView {
                 path.fill()
 
                 if let ring = chip.ring {
-                    // An inset ring, as the prototype draws it: a shape cue that
-                    // survives greyscale, so which word holds the voice never
-                    // depends on telling amber from grey amber.
                     let inner = UIBezierPath(
                         roundedRect: box.insetBy(dx: chip.ringWidth / 2, dy: chip.ringWidth / 2),
                         cornerRadius: Theme.chipRadius
@@ -1109,9 +935,6 @@ final class _WashedTextView: UITextView {
         drawMarkerChip(manager: manager, container: container, storage: storage)
     }
 
-    /// The footnote marker's chip, drawn under the superscript run that
-    /// follows the block text. The prototype gives the marker its own 26 pt
-    /// tile, so the reader can see a target without aiming.
     private func drawMarkerChip(manager: NSLayoutManager, container: NSTextContainer, storage: NSTextStorage) {
         guard bodyLength > 0, bodyLength < storage.length else { return }
         let range = NSRange(location: bodyLength, length: storage.length - bodyLength)
@@ -1129,8 +952,6 @@ final class _WashedTextView: UITextView {
         UIBezierPath(roundedRect: box, cornerRadius: 6).fill()
     }
 
-    /// The paused state's second non-colour cue, in place of a text underline
-    /// attribute: a dotted rule under the word.
     private func drawDottedUnderline(in box: CGRect, colour: UIColor, baseline: CGFloat) {
         colour.setFill()
         let y = baseline - 1
@@ -1142,7 +963,6 @@ final class _WashedTextView: UITextView {
     }
 }
 
-/// One paragraph in a non-editable UITextView (TextKit 1).
 struct _WashableTextView: UIViewRepresentable {
     var text: String
     var slots: [WordSlot]
@@ -1205,8 +1025,6 @@ struct _WashableTextView: UIViewRepresentable {
         context.coordinator.applyMarks(marks)
         (textView as? _WashedTextView)?.setWashMarks(marks)
         if marker != nil, let washed = textView as? _WashedTextView {
-            // Layout may not run again when only the marker changed, so place
-            // the control once after this update as well.
             DispatchQueue.main.async { washed.setNeedsLayout() }
         }
         if followsWash, marks != context.coordinator.lastRevealedMarks {
@@ -1218,9 +1036,6 @@ struct _WashableTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context _: Context) -> CGSize? {
         let width = proposal.width ?? Theme.maxLineWidth
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        // The intrinsic height is the laid-out text. No artificial floor:
-        // a small-text row must not carry slack below the glyphs, or the
-        // text sits high inside its row (table cells).
         return CGSize(width: width, height: ceil(size.height))
     }
 
@@ -1229,7 +1044,6 @@ struct _WashableTextView: UIViewRepresentable {
         weak var view: UITextView?
         var onTapWord: ((WordSlot?, String) -> Void)?
         var onTapMarker: (() -> Void)?
-        /// UTF-16 length of the block text, without the marker suffix.
         var bodyLength = 0
         var slots: [WordSlot] = []
         var baseText = NSAttributedString(string: "")
@@ -1252,10 +1066,6 @@ struct _WashableTextView: UIViewRepresentable {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = alignment
             if style == .body {
-            // The line box is fixed at 31 pt, so the leading is the
-            // difference between the type size and that box. Setting
-            // `lineSpacing` as well would add it on top and open the
-            // paragraph to 43 pt, which is not the prototype's rhythm.
             paragraph.lineSpacing = 0
             paragraph.minimumLineHeight = ReaderMetrics.bodyLineHeight
             paragraph.maximumLineHeight = ReaderMetrics.bodyLineHeight
@@ -1285,8 +1095,6 @@ struct _WashableTextView: UIViewRepresentable {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let view else { return }
             let point = gesture.location(in: view)
-            // The marker's 44 pt target sits over the drawn superscript, and a
-            // tap there must open the note rather than look up the last word.
             if let marker = (view as? _WashedTextView)?.markerHitRect(), marker.contains(point) {
                 onTapMarker?()
                 return
@@ -1303,8 +1111,6 @@ struct _WashableTextView: UIViewRepresentable {
             onTapWord?(slotAt(slots: slots, utf16Index: index), word)
         }
 
-        /// Restores the changed-away ranges to the cached base, then applies
-        /// the new marks. Untouched ranges keep their laid-out storage.
         func applyMarks(_ marks: [WashMark]) {
             guard let view, marks != lastMarks else { return }
             let storage = view.textStorage

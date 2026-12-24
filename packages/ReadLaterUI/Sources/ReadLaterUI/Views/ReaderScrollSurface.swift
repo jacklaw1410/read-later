@@ -5,17 +5,12 @@ import UIKit
 #endif
 import SwiftUI
 
-/// A request to set the platform scroll view's content offset. The token lets
-/// the surface tell a new request from the previous one.
 struct ReaderScrollRequest: Equatable {
     var token: Int
     var offset: CGFloat
     var animated: Bool
 }
 
-/// Viewport metrics shared with the Reader's main-actor closures. The scroll
-/// coordinator writes these on every scroll tick; mutating them never
-/// invalidates SwiftUI state.
 final class ReaderViewportState: @unchecked Sendable {
     var width: CGFloat = 0
     var height: CGFloat = 0
@@ -46,21 +41,14 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ReaderScrollView {
         let scrollView = ReaderScrollView()
-        // Hide the vertical scroller: the rail thumb and clock carry position.
-        // Wide tables keep their own horizontal scroll indicator.
         scrollView.hasVerticalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.contentView.postsBoundsChangedNotifications = true
-        // The reader body is one scrolling text element for the UI journeys:
-        // a word tap is a coordinate tap inside this frame, so the tests need
-        // a stable box to aim at.
         scrollView.setAccessibilityIdentifier(AccessibilityID.readerWash)
 
         let host = NSHostingView(rootView: content)
-        // The canvas already has the layout's fixed height. Do not ask the
-        // hosting view to measure the whole document intrinsically.
         host.sizingOptions = []
         host.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = host
@@ -146,9 +134,6 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
                 name: NSScrollView.didEndLiveScrollNotification,
                 object: scrollView
             )
-            // Escape closes the open card or note wherever focus sits in the
-            // reader. Clicking the text view moves AppKit's first responder, so
-            // the scroll view's own `keyDown` cannot be the only path.
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, event.keyCode == 53 else { return event }
                 self.parent.onEscape()
@@ -319,19 +304,12 @@ struct ReaderScrollSurface<Content: View>: NSViewRepresentable {
     }
 }
 
-/// The AppKit scroll view the reader lives in. Escape closes the open card or
-/// note when focus sits inside the reader surface.
 final class ReaderScrollView: NSScrollView {
     var onLayout: (() -> Void)?
     var onEscape: (() -> Void)?
 
-    /// The scroll view owns the reader's keyboard focus so Escape reaches
-    /// `keyDown` while the reader is open.
     override var acceptsFirstResponder: Bool { true }
 
-    /// Report the surface's real window rect. AppKit's default scroll-area
-    /// frame can arrive empty when the document view is taller than the clip
-    /// view, which leaves coordinate taps with no usable target.
     override func accessibilityFrame() -> NSRect {
         guard let window else { return super.accessibilityFrame() }
         return window.convertToScreen(convert(bounds, to: nil))
@@ -365,10 +343,6 @@ final class ReaderScrollView: NSScrollView {
     }
 }
 #else
-/// One `UIScrollView` owns the reader surface, exactly as AppKit owns it on
-/// macOS. The document is a SwiftUI hosting controller sized to a fixed-height
-/// canvas, so scrolling moves real frames; hit testing, accessibility frames
-/// and drawing stay in one coordinate space on both platforms.
 struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     var content: Content
     var layout: ReaderLayout?
@@ -388,16 +362,9 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     func makeUIView(context: Context) -> ReaderScrollView {
         let scrollView = ReaderScrollView()
         scrollView.alwaysBounceVertical = true
-        // Hide the vertical indicator: the rail thumb and clock carry position.
-        // Wide tables keep their own horizontal scroll indicator.
         scrollView.showsVerticalScrollIndicator = false
         scrollView.backgroundColor = .clear
-        // SwiftUI already places the surface inside the safe area; automatic
-        // adjustment would add a second inset and shift the document.
         scrollView.contentInsetAdjustmentBehavior = .never
-        // The reader body is one scrolling text element for the UI journeys:
-        // a word tap is a coordinate tap inside this frame, so the tests need
-        // a stable box to aim at.
         scrollView.accessibilityIdentifier = AccessibilityID.readerWash
         context.coordinator.install(scrollView: scrollView)
         return scrollView
@@ -620,14 +587,10 @@ struct ReaderScrollSurface<Content: View>: UIViewRepresentable {
     }
 }
 
-/// The UIKit scroll view the reader lives in. Escape closes the open card or
-/// note when a hardware keyboard sends it.
 final class ReaderScrollView: UIScrollView {
     var onLayout: (() -> Void)?
     var onEscape: (() -> Void)?
 
-    /// The scroll view owns the reader's keyboard focus so the Escape key
-    /// command reaches the reader while it is open.
     override var canBecomeFirstResponder: Bool { true }
 
     override var keyCommands: [UIKeyCommand]? {

@@ -1,5 +1,3 @@
-//! Microphone capture and WAV I/O. The only module that touches the audio device.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -8,12 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 
-/// Records `seconds` from the input device, keeping the first channel only.
-/// Writes a 32-bit float mono WAV and a JSON sidecar next to it. Returns the
-/// Mac's wall clock, in seconds since 1970, taken when the stream started.
-///
-/// The recording's own clock is the sample count from the first sample. The
-/// wall-clock start anchors that clock to the phone's `iso` stamps.
 pub fn record(seconds: f64, out: &Path, device_name: Option<&str>) -> Result<f64, String> {
     let host = cpal::default_host();
     let device = match device_name {
@@ -82,8 +74,6 @@ pub fn record(seconds: f64, out: &Path, device_name: Option<&str>) -> Result<f64
     Ok(started)
 }
 
-/// Appends the first channel of each frame. The callback holds the lock for
-/// one short append per buffer.
 fn push(sink: &Arc<Mutex<Vec<f32>>>, interleaved: impl Iterator<Item = f32>, channels: usize) {
     if let Ok(mut buffer) = sink.lock() {
         for (i, sample) in interleaved.enumerate() {
@@ -108,7 +98,6 @@ pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<(), String> 
     writer.finalize().map_err(|e| e.to_string())
 }
 
-/// Reads a WAV as mono `f32` samples. Multi-channel files are reduced to the first channel.
 pub fn read_wav(path: &Path) -> Result<(Vec<f32>, f64), String> {
     let mut reader = hound::WavReader::open(path).map_err(|e| e.to_string())?;
     let spec = reader.spec();

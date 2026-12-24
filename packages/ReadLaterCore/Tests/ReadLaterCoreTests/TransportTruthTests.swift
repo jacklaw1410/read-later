@@ -2,7 +2,6 @@ import Testing
 
 @testable import ReadLaterCore
 
-/// The reconcile rule (F19 1.4): speaking requires live utterances.
 @Test func speakingWithNothingLiveNeedsReconcile() {
     #expect(TransportTruth.needsReconcile(state: .speaking, hasLiveUtterances: false))
 }

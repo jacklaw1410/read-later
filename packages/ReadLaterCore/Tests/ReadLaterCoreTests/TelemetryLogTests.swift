@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import ReadLaterCore
 
-/// A clock the test drives. No test waits on wall-clock time: `now` moves
-/// only when the test moves it, and `today` never moves.
 private final class FakeClock: @unchecked Sendable {
     private let lock = NSLock()
     private var nowValue: TimeInterval
@@ -50,7 +48,6 @@ private func allEvents(_ log: TelemetryLog) throws -> [TelemetryEvent] {
     try log.logFiles().reversed().flatMap { try readLines($0) }
 }
 
-/// Fractional milliseconds from either stamp shape, with or without a `Z`.
 private func fractionMillis(_ iso: String) -> Int? {
     let core = iso.hasSuffix("Z") ? String(iso.dropLast()) : iso
     guard let fraction = core.split(separator: ".").last,
@@ -202,9 +199,6 @@ struct TelemetryLogTests {
         let expected = Date.ISO8601FormatStyle.iso8601
             .year().month().day().time(includingFractionalSeconds: true)
             .format(date)
-        // On Swift 6.4.2 this is "2023-11-14T22:13:20.122" — no trailing Z.
-        // The old formatter writes "2023-11-14T22:13:20.123Z": fractional
-        // milliseconds differ by at most 1 ms, and the trailing Z can be absent.
         #expect(event.iso == expected)
 
         let old = ISO8601DateFormatter()

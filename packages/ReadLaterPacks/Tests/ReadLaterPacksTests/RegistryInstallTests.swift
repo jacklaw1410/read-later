@@ -3,7 +3,6 @@ import Testing
 
 @testable import ReadLaterPacks
 
-/// Sendable box for one value reported from the installer actor.
 final class LockedValue<T: Sendable>: @unchecked Sendable {
     private var storage: T
     private let lock = NSLock()
@@ -30,8 +29,6 @@ func packTestManifest(data: Data, kind: String = "dictionary.en-zh-HK.lexical") 
     return manifest
 }
 
-/// Copies bytes to the destination, honouring the resume offset the
-/// installer passes in. Reports (total, total) once.
 func passthroughDownload(
     _ data: Data,
     offsetSeen: LockedValue<Int>? = nil,
@@ -53,7 +50,6 @@ func passthroughDownload(
     }
 }
 
-/// The lexical TSV layout: word, phonetic, pos, gloss.
 func syntheticLexicalTSV() -> String {
     [
         "serendipity\t,serәn'dipiti\tn.\t偶然發現珍寶的運氣",

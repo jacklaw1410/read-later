@@ -1,13 +1,6 @@
 import Foundation
 import ReadLaterCore
 
-/// How one word is drawn. Four states, and the combination of two of them.
-///
-/// - `current`: the word the voice is saying, amber.
-/// - `paused`: the word where playback stopped, grey-amber with a ring. Never
-///   only a colour change: a paused wash must survive a screenshot in greyscale.
-/// - `selected`: the word the reader tapped, blue.
-/// - `coincide`: tapped and currently spoken, blue fill with an amber ring.
 public enum WordEmphasis: Sendable, Hashable {
     case none
     case current
@@ -18,16 +11,7 @@ public enum WordEmphasis: Sendable, Hashable {
     public var isMarked: Bool { self != .none }
 }
 
-
-
-
-// MARK: - Block presentation
-
 public extension BlockKind {
-    /// The label on a reduced-ink block. Nil when the block speaks.
-    /// Sentence case, never shouted: the reader presentation revamp retired the all-caps
-    /// chip, so this string doubles as the shell's accessibility label —
-    /// the mute badge on the hairline carries the skip visually.
     var skipChipLabel: String? {
         switch self {
         case .heading: return nil
@@ -35,7 +19,6 @@ public extension BlockKind {
         case .table: return "Table · skipped by audio"
         case .image: return "Image · skipped by audio"
         case .figure: return "Image · skipped by audio"
-        // Spec §12 names the shell FORMULA, not MATH.
         case .math: return "Formula · skipped by audio"
         case .embed: return "Embed · skipped by audio"
         case .pullQuote: return "Pull quote · skipped by audio"
@@ -49,28 +32,18 @@ public extension BlockKind {
 }
 
 public extension Block {
-    /// A block is skipped when it has no utterances. That is the same
-    /// test the voice uses, so the ink and the audio cannot disagree.
-    /// A pull quote resolves to its own text, so it never draws the shell.
     var isSkippedByAudio: Bool {
         resolvedSpokenSentences.isEmpty && kind != .footnoteMarker && kind != .footnoteBody
     }
 
-    /// Notes render below the body, never inline.
     var isNote: Bool { kind == .footnoteBody }
 
-    /// A tracking/beacon image. The reader draws nothing for it: no
-    /// placeholder, no caption, no tap target.
     var isTrackingPixel: Bool {
         ArticleImageFilter.isTrackingPixel(url: imageURL, alt: alt, pixelHint: pixelHint)
     }
 }
 
-// MARK: - Reading order with notes removed
-
 public extension Document {
-    /// Blocks that appear in the scrolling body, in order. Notes are lifted
-    /// out because the reader shows them in a section at the end.
     var bodyBlocks: [Block] {
         readingOrder.filter { !$0.isNote }
     }
@@ -79,20 +52,13 @@ public extension Document {
         readingOrder.filter { $0.isNote }
     }
 
-    /// Word count the voice will speak. Used by the reader subhead.
-    /// Pull-quote words count, matching the wash.
     var spokenWordCount: Int {
         effectiveBlocks(readingOrder).reduce(0) { total, block in
             total + block.spoken.reduce(0) { $0 + SpokenWordNumbering.wordRanges(in: $1.text, base: 0).count }
         }
     }
 
-    /// Number of reduced-ink blocks, excluding notes and markers.
     var skippedRegionCount: Int {
-        // Count top-level body blocks only: a table's row and cell children
-        // are one visual region, not one skipped region each. A caption
-        // table still counts as skipped by audio even though its caption
-        // speaks (`spec/inline-content-rules.md` §4: M counts tables).
         let audioSkipped: Set<BlockKind> = [.code, .table, .image, .figure, .math, .embed, .nav]
         return effectiveBlocks(plan.blocks).filter { block in
             guard block.kind != .footnoteMarker, block.kind != .footnoteBody else { return false }
@@ -102,39 +68,22 @@ public extension Document {
     }
 }
 
-// MARK: - reader presentation figure and table helpers (compact table, fixed-height enlarge dialog)
-
-/// Accessibility label for a tappable figure placeholder. Names the enlarge
-/// action and the alt text, so the zoom affordance survives VoiceOver.
 public func figureEnlargeLabel(alt: String?) -> String {
     guard let alt, !alt.isEmpty else { return "Enlarge image" }
     return "Enlarge image: \(alt)"
 }
 
-/// Fixed height of the figure enlarge dialog: the viewport's 88%, capped
-/// at 700 pt. Pure so the unit tests pin the prototype's `min(88vh,700px)`.
 public func figureDialogHeight(viewportHeight: CGFloat) -> CGFloat {
     min(viewportHeight * 0.88, 700)
 }
 
-/// True when a table grid is wider than its viewport, so the trailing-edge
-/// scroll hint shows. One point of tolerance for rounding.
 public func tableContentOverflows(contentWidth: CGFloat, viewportWidth: CGFloat) -> Bool {
     contentWidth > viewportWidth + 1
 }
 
-// MARK: - Reader metrics
-
-/// What each block does while reading, and the counts the reader shows, for one
-/// document. Computed once when the document opens. The owner of the document
-/// builds it and passes it to `ReaderView`, so a view body re-run (a wash tick,
-/// a scroll) reads these instead of recomputing them.
 public struct BlockRoles: Sendable {
-    /// Body blocks the reader lays out, without footnote markers.
     public let readableBlocks: [Block]
-    /// Note bodies, in reading order. Paired with markers by order.
     public let noteBlocks: [Block]
-    /// Body block ID to the marker attached to it. A block with no marker is absent.
     public let footnotes: [Int: FootnoteAttachment]
     public let spokenWordCount: Int
     public let skippedRegionCount: Int
@@ -163,24 +112,12 @@ public struct BlockRoles: Sendable {
     }
 }
 
-// MARK: - Reader seed
-
-/// What a reader session starts from for one document: the spoken word order,
-/// the block roles, and the word to start at. Built once per open, from the
-/// stored plan and the saved word index.
 public struct ReaderSeed: Sendable {
     public let document: Document
     public let spoken: SpokenWordNumbering
     public let blockRoles: BlockRoles
-    /// Word to start at, clamped to the spoken words. Nil when there is no
-    /// saved place or no spoken word, so the wash stays empty.
     public let startWord: Int?
-    /// The entry this document belongs to: canonical URL for a link, or
-    /// `paste:<content_hash>` for pasted text. Empty when no entry was
-    /// stored. The finished write needs it, so the seed carries identity.
     public let entryKey: String
-    /// The human finished flag read from the entry at open. Seeded here with
-    /// the key, so a session starts from one row, not two sources.
     public let markedDone: Bool
 
     public init(

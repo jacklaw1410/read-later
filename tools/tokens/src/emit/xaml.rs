@@ -1,17 +1,9 @@
-//! WinUI 3 resource dictionaries.
-//!
-//! Colours live in theme dictionaries, so WinUI picks the mode. Sizes are
-//! doubles in effective pixels: 44 is 44 epx at 100 percent scaling, and the
-//! view must scale it with the system text scale.
-
-use super::HEADER;
 use crate::model::{ColorRef, Doc};
 use crate::naming::{hex_bare, pascal};
 use crate::validate::resolve_color;
 
 pub fn emit(doc: &Doc) -> Result<String, String> {
     let mut lines: Vec<String> = vec![
-        format!("<!-- {HEADER} -->"),
         "<ResourceDictionary".to_string(),
         "    xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"".to_string(),
         "    xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">".to_string(),
@@ -30,7 +22,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
     lines.push("    </ResourceDictionary.ThemeDictionaries>".to_string());
 
     for (role, spec) in &doc.semantic.space {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!(
             "    <x:Double x:Key=\"Space{}\">{}</x:Double>",
             pascal(role),
@@ -38,7 +29,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         ));
     }
     for (role, spec) in &doc.semantic.radius {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!(
             "    <x:Double x:Key=\"Radius{}\">{}</x:Double>",
             pascal(role),
@@ -46,7 +36,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         ));
     }
     for (role, spec) in &doc.semantic.size {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!(
             "    <x:Double x:Key=\"Size{}\">{}</x:Double>",
             pascal(role),
@@ -54,7 +43,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         ));
     }
     for (role, spec) in &doc.semantic.typography {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!(
             "    <x:Double x:Key=\"Type{}Size\">{}</x:Double>",
             pascal(role),
@@ -76,7 +64,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
         }
     }
     for (role, spec) in &doc.semantic.motion {
-        push_marker(&mut lines, spec.status.as_deref(), role);
         lines.push(format!(
             "    <x:Int32 x:Key=\"Motion{}\">{}</x:Int32>",
             pascal(role),
@@ -99,13 +86,6 @@ pub fn emit(doc: &Doc) -> Result<String, String> {
     Ok(lines.join("\n") + "\n")
 }
 
-fn push_marker(lines: &mut Vec<String>, status: Option<&str>, role: &str) {
-    if status == Some("provisional") {
-        lines.push(format!("    <!-- provisional: {role} -->"));
-    }
-}
-
-/// `0.42` prints as `0.42`, not `0.4200`.
 fn trim_float(value: f64) -> String {
     let text = format!("{value}");
     if text.contains('.') {

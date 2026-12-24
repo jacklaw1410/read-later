@@ -50,7 +50,6 @@ struct RawPageTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Same bytes, two ids: a re-fetch mints a new document row.
         let first = makeSampleDocument()
         let second = makeSampleDocument()
         try store.save(document: first)
@@ -77,9 +76,6 @@ struct RawPageTests {
         try store.saveRawPage(page, for: document)
         let key = Store.resumeKey(for: document)
 
-        // Row already gone (double-tap release, retried refetch): the hash
-        // lookup finds nothing, but the raw page filed under this id still
-        // sweeps when no sibling reads the bytes.
         try store.dbQueue.write { db in
             try db.execute(sql: "DELETE FROM document WHERE id = ?", arguments: [document.id.uuidString])
         }
@@ -93,9 +89,6 @@ struct RawPageTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // The migration backfills source_sha256 = NULL when plan_json will not parse.
-        // The delete falls back to `doc:<id>` for the hash scope, but the
-        // id-scoped orphan sweep still finds the page filed under this id.
         let document = makeSampleDocument()
         try store.save(document: document)
         let page = RawPage(html: "<p>x</p>", status: 200, finalURL: URL(string: "https://example.com/a")!)
@@ -115,9 +108,6 @@ struct RawPageTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Same id, mutated plan: the API permits it, and the raw page keys
-        // the new hash while the stored row still carries the old one. Only
-        // the id filing finds it on delete.
         let document = makeSampleDocument()
         try store.save(document: document)
         var plan2 = makeSamplePlan()
@@ -137,10 +127,6 @@ struct RawPageTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Old article with its raw page, plus a second raw page keyed by a
-        // mutated plan filed under the same document id. Supersede retires
-        // the old document row, so both pages must go — the hash-scoped
-        // delete alone would strand the mismatched one.
         let document = makeSampleDocument()
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 2)
@@ -171,9 +157,6 @@ struct RawPageTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Same id re-saved with changed bytes, then retired: the document
-        // row is live (must survive), the old-hash page must go, the new
-        // page stays.
         let document = makeSampleDocument()
         try store.save(document: document)
         try store.recordPosition(of: document, wordIndex: 2)
@@ -192,9 +175,6 @@ struct RawPageTests {
         #expect(newKey != oldKey)
 
         let oldRow = try #require(try storedVersion(store, contentHash: oldKey))
-        // Save-before-supersede ordering (production: openAtPlace → open()
-        // saves synchronously): the mutated row is live, so the sibling
-        // guard keeps the new page while sweeping the old one.
         try store.supersedeOnRefetch(oldRow: oldRow, newDocument: mutated, startWord: 1)
 
         #expect(try store.rawPage(contentHash: oldKey) == nil)
@@ -230,8 +210,6 @@ struct RawPageTests {
         let key = Store.resumeKey(for: document)
 
         let recorder = PositionRecorder(store: store)
-        // A tick carrying the dead link lands first, the clear last: FIFO
-        // keeps the row cleared without blocking the caller.
         recorder.record(document: document, wordIndex: 2, source: "test")
         recorder.clearOriginalURL(contentHash: key)
         recorder.wait()

@@ -1,9 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// Centred card for one footnote body. The note text stays tappable for
-/// lookup; the caller supplies the pause line so the card never owns
-/// playback state.
 public struct FootnoteOverlay: View {
     private let marker: String
     private let text: String
@@ -49,8 +46,6 @@ public struct FootnoteOverlay: View {
         .frame(maxWidth: 400)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-        // Keep the card as one group while the Close button keeps its own
-        // identifier. A plain container identifier would overwrite it.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.readerFootnote)
     }

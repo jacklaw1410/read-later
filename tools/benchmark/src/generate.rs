@@ -1,29 +1,14 @@
-//! Emit the XCTest method stubs from the reviewed benchmark manifest.
-//!
-//! XCTest keys a performance baseline by class and method, so each manifest
-//! row needs its own method. The manifest is the matrix; this file is the
-//! generated enumeration.
-
 use std::collections::BTreeSet;
 
 use crate::model::Manifest;
 
-const HEADER: &str = "\
-// Generated from {manifest} by tools/benchmark. Do not edit.
-import XCTest
-";
-
-/// One test method and every manifest row that measures through it. A stage
-/// test group has one row; a journey test group has the gated clock total
-/// (`arm: "total"`) plus one reference row per segment, all measured by the
-/// single journey method.
 struct Group<'a> {
     class: &'a str,
     method: &'a str,
     rows: Vec<&'a crate::model::ManifestRow>,
 }
 
-pub fn source(manifest: &Manifest, manifest_path: &str) -> Result<String, String> {
+pub fn source(manifest: &Manifest, _manifest_path: &str) -> Result<String, String> {
     let mut groups: Vec<Group> = Vec::new();
     for row in &manifest.rows {
         let (class, method) = split_test(&row.test)?;
@@ -49,7 +34,6 @@ pub fn source(manifest: &Manifest, manifest_path: &str) -> Result<String, String
         return Err("the manifest has no rows".to_string());
     }
 
-    // Classes in first-appearance order, each derived from its harness.
     let mut classes: Vec<&str> = Vec::new();
     for group in &groups {
         if !classes.contains(&group.class) {
@@ -57,8 +41,7 @@ pub fn source(manifest: &Manifest, manifest_path: &str) -> Result<String, String
         }
     }
 
-    let header = HEADER.replace("{manifest}", &escape_path(manifest_path));
-    let mut text = format!("{header}\n");
+    let mut text = "import XCTest\n\n".to_string();
     for (index, class) in classes.iter().enumerate() {
         let base = class
             .strip_suffix("Tests")
@@ -93,8 +76,6 @@ pub fn source(manifest: &Manifest, manifest_path: &str) -> Result<String, String
     Ok(text)
 }
 
-/// The harness call for one test group, with the arm and aggregate flag the
-/// spacing between methods keys on.
 fn method_call<'a>(group: &Group<'a>) -> Result<(String, &'a str, bool), String> {
     let journey_total = group.rows.iter().find(|row| row.arm == "total");
     if let Some(total) = journey_total {
@@ -175,10 +156,6 @@ fn validate_identifier(value: &str, kind: &str) -> Result<(), String> {
 
 fn escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-fn escape_path(value: &str) -> String {
-    value.replace('\\', "\\\\")
 }
 
 #[cfg(test)]

@@ -5,8 +5,6 @@ import SwiftUI
 
 @main
 struct ReadLaterApp: App {
-    /// One pack registry and one diagnostics adapter. The reader window and the
-    /// macOS Settings scene receive these same instances.
     private let registry: PackRegistry
     private let connectivity: Connectivity
     private let speedStore: SpeedStore
@@ -14,17 +12,12 @@ struct ReadLaterApp: App {
     private let telemetry: TelemetryHub
 
     init() {
-        #if DEBUG || DEVELOPER
-        // Prepare first: a reset must clear defaults and the store before any
-        // state reads them, or the process keeps the pre-reset values.
+        #if DEVELOPER
         DebugLaunch.prepare()
         #endif
         let telemetry = TelemetryHub.shared
-        // Configure in every build. A debug launch may point the log elsewhere
-        // afterwards; the last call wins, so this needs no configuration
-        // switch of its own.
         telemetry.configure()
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         DebugProbes.start()
         DebugLaunch.configureTelemetry(telemetry)
         #endif
@@ -44,8 +37,6 @@ struct ReadLaterApp: App {
         telemetry.record(TelemetryName.launchBuild, fields: Self.buildFields)
     }
 
-    /// Ties every run to a build: the git SHA stamped by the post-build phase,
-    /// the configuration, the hardware model, and the OS version.
     private static var buildFields: [String: String] {
         let sha = Bundle.main.url(forResource: "GitSHA", withExtension: "txt")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
@@ -55,7 +46,7 @@ struct ReadLaterApp: App {
         let machine = withUnsafeBytes(of: &info.machine) { raw in
             String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
         }
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         let configuration = "debug"
         #else
         let configuration = "release"

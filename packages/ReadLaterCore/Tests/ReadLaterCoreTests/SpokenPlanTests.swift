@@ -146,7 +146,6 @@ private func slicesAreExact(_ text: String, _ sentences: [Sentence]) -> Bool {
     let plan = SpokenPlanBuilder.build(blocks: [table], source: "test", sourceSHA256: "abc")
     #expect(plan.blocks[0].spoken.map(\.text) == ["Quarterly sales"])
     #expect(plan.blocks[0].children.allSatisfy { $0.spoken.isEmpty })
-    // Rows keep their skipped marks; the speaking parent does not.
     #expect(plan.skipped.count == 2)
     #expect(plan.validationFailures == 0)
 }
@@ -160,7 +159,6 @@ private func slicesAreExact(_ text: String, _ sentences: [Sentence]) -> Bool {
                       ])
     let plan = SpokenPlanBuilder.build(blocks: [table], source: "test", sourceSHA256: "abc")
     #expect(plan.blocks[0].spoken.isEmpty)
-    // Parent plus its one row child each keep a skipped mark.
     #expect(plan.skipped.count == 2)
     #expect(plan.skipped.contains { $0.blockID == 0 })
 }
@@ -174,7 +172,6 @@ private func slicesAreExact(_ text: String, _ sentences: [Sentence]) -> Bool {
     #expect(plan.diagnostics?["footnote-orphan-body"] == 2)
 }
 
-// MARK: - Voice gaps on extracted pages
 private func gapPage(_ body: String) -> String {
     """
     <html><head><title>Test</title></head><body>\(body)</body></html>
@@ -185,8 +182,6 @@ private func gapLong(_ subject: String) -> String {
     "\(subject) is a sentence that is long enough to score as an article paragraph, "
         + "with commas, clauses, and enough words for the extractor to read it as prose."
 }
-
-// MARK: - Gap 1: plaintext bare URLs speak the short domain
 
 @Test func plaintextBareURLShortensSpokenKeepsFullURL() throws {
     let html = gapPage(
@@ -219,8 +214,6 @@ private func gapLong(_ subject: String) -> String {
     #expect(plan.validationFailures == 0)
 }
 
-// MARK: - Gap 2: dt/dd voice join keeps blocks separate
-
 @Test func definitionListVoiceJoinsTermDefinition() throws {
     let html = gapPage(
         """
@@ -232,7 +225,6 @@ private func gapLong(_ subject: String) -> String {
         """
     )
     let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
-    // Blocks stay separate: one per dt/dd item.
     let terms = result.blocks.filter { $0.reason == "dt" }
     let defs = result.blocks.filter { $0.reason == "dd" }
     #expect(terms.count == 1)
@@ -243,15 +235,12 @@ private func gapLong(_ subject: String) -> String {
     let dt = try #require(plan.blocks.first { $0.reason == "dt" })
     let dd = try #require(plan.blocks.first { $0.reason == "dd" })
     let first = try #require(dd.spoken.first)
-    // Voice joins at utterance time only; the stored slice stays verbatim.
     #expect(SpokenPlanBuilder.utteranceText(block: dd, sentence: first, previous: dt) == "Latte: " + first.text)
     #expect(SpokenPlanBuilder.utteranceText(block: dd, sentence: first) == first.text)
     #expect(SpokenPlanBuilder.definitionPrefix(for: dd, previous: dt) == "Latte: ")
     #expect(SpokenPlanBuilder.definitionPrefix(for: dd, previous: nil) == nil)
     #expect(SpokenPlanInvariant.violations(in: plan.blocks).isEmpty)
 }
-
-// MARK: - Gap 3: pixel hints + embed target are additive and populated
 
 @Test func pixelHintAndEmbedURLPopulateAndRoundTrip() throws {
     let html = gapPage(
@@ -272,12 +261,10 @@ private func gapLong(_ subject: String) -> String {
     #expect(image.pixelHint?.ariaHidden == true)
     let media = try #require(result.blocks.first { $0.kind == .embed })
     #expect(media.embedURL == "https://example.com/clip.mp4")
-    // Voice untouched: shells stay silent.
     let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
     #expect(plan.validationFailures == 0)
     #expect(plan.blocks.first { $0.kind == .figure }?.spoken.isEmpty == true)
     #expect(plan.blocks.first { $0.kind == .embed }?.spoken.isEmpty == true)
-    // Round trip keeps the additive fields; old plans without them decode nil.
     let data = try JSONEncoder().encode(plan)
     let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let blocks = try #require(object["blocks"] as? [[String: Any]])
@@ -299,8 +286,6 @@ private func gapLong(_ subject: String) -> String {
     #expect(old.blocks[0].embedURL == nil)
 }
 
-// MARK: - Gap 4: aria-label caption stays an exact slice
-
 @Test func ariaLabelCaptionInvariantHolds() throws {
     let html = gapPage(
         """
@@ -311,7 +296,6 @@ private func gapLong(_ subject: String) -> String {
     )
     let result = try SwiftSoupExtractor().extract(html: html, source: "test", httpStatus: 200)
     let table = try #require(result.blocks.first { $0.kind == .table && $0.caption == "Sales by year" })
-    // Prepended caption is findable as an exact slice of the block text.
     #expect(table.text.hasPrefix("Sales by year"))
     #expect(table.text.range(of: "Sales by year") != nil)
     let plan = SpokenPlanBuilder.build(blocks: result.blocks, source: "test", sourceSHA256: "abc")
