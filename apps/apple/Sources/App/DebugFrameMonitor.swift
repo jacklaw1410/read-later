@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import QuartzCore
 import ReadLaterCore

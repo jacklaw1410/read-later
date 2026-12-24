@@ -1017,7 +1017,7 @@ jobs:
   # simulator slice that never does. A generic iOS build produces that arm64
   # slice only, so the simulator's x86_64 slice is never compiled.
   # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
-  # dSYM and index-store work. Neither changes the `#if DEBUG` condition, so
+  # dSYM and index-store work. Neither changes the `#if DEVELOPER` condition, so
   # the build still proves the debug surface is compiled out.
   gate:
     name: gate (${{ matrix.suite }})
@@ -1848,6 +1848,9 @@ jobs:
 
   release-guard:
     name: release-guard
+    # Nightly only: this is a post-merge release guard, not a required PR
+    # check, and a fresh Release build is expensive on every event.
+    if: github.event_name == 'schedule'
     runs-on: xcode-27
     timeout-minutes: 30
     env:

@@ -70,7 +70,7 @@ Those inserts use `SyncOplog.insert(in:device:op:payload:at:)` inside `Store.tim
 
 ## Diagnostics export
 
-`apps/apple/Sources/App/DiagnosticsExport.swift` copies the telemetry JSONL files into a temporary diagnostics folder and writes `summary.json` with schema `rl-diagnostics-2`. `DiagnosticsAdapter` supplies the source path, file count, pending count and pull command to the Settings Diagnostics panel. The panel is available in `Debug` and `Developer` builds. See `apps/apple/README.md`.
+`apps/apple/Sources/App/DiagnosticsExport.swift` copies the telemetry JSONL files into a temporary diagnostics folder and writes `summary.json` with schema `rl-diagnostics-2`. `DiagnosticsAdapter` supplies the source path, file count, pending count and pull command to the Settings Diagnostics panel. The panel is available in `Developer` builds. See `apps/apple/README.md`.
 
 ## Reading the logs
 

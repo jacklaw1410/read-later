@@ -354,8 +354,6 @@ final class VisualSnapshotTests: XCTestCase {
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
         app.launch()
         defer {
-            // The snapshot harness exits itself after writing its terminal
-            // marker. Wait for that exit instead of racing it with terminate().
             _ = app.wait(for: .notRunning, timeout: 10)
         }
 

@@ -1,4 +1,4 @@
-#if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+#if (os(macOS) || os(iOS)) && DEVELOPER
 import Foundation
 import ReadLaterCore
 import ReadLaterUI

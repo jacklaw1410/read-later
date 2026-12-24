@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import AVFoundation
 import Foundation
 import QuartzCore

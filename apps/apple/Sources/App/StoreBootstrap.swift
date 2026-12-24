@@ -5,7 +5,7 @@ import ReadLaterUI
 
 enum StoreBootstrap {
     nonisolated static var storeDirectory: URL? {
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         if let directory = DebugLaunch.options.storeDirectory {
             return URL(fileURLWithPath: directory, isDirectory: true)
         }
@@ -27,7 +27,7 @@ enum StoreBootstrap {
 
     @MainActor
     static func seedIfRequested(store: ReadLaterStore.Store?, telemetry: TelemetryHub) {
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         guard let store else { return }
         if let fixture = DebugLaunch.options.articleFixture {
             let document: ReadLaterCore.Document?

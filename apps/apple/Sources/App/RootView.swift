@@ -62,7 +62,7 @@ struct RootView: View {
 #if os(macOS)
         .frame(minWidth: 380, minHeight: 560)
         .onAppear {
-            #if DEBUG || DEVELOPER
+            #if DEVELOPER
             let options = LaunchOptions()
             if options.isActive {
                 DispatchQueue.main.async {
@@ -124,7 +124,7 @@ struct RootView: View {
                 break
             }
         }
-        #if os(iOS) && (DEBUG || DEVELOPER)
+        #if os(iOS) && DEVELOPER
         .task { @MainActor in
             guard let delay = DebugLaunch.options.autoPlayAfterMs else { return }
             do {
@@ -141,7 +141,7 @@ struct RootView: View {
             }
         }
         #endif
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         .task {
             if SnapshotHarness.isEnabled {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
@@ -151,10 +151,10 @@ struct RootView: View {
     }
 
     private var debugAppearance: Appearance? {
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         if SnapshotHarness.isEnabled { return SnapshotHarness.appearance }
         #endif
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         return DebugLaunch.options.appearance
         #else
         return nil
@@ -162,10 +162,10 @@ struct RootView: View {
     }
 
     private var debugLocale: Locale? {
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         if SnapshotHarness.isEnabled { return Locale(identifier: "en") }
         #endif
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         return DebugLaunch.options.locale.map(Locale.init(identifier:))
         #else
         return nil
@@ -173,10 +173,10 @@ struct RootView: View {
     }
 
     private var debugDisablesMotion: Bool {
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         if SnapshotHarness.isEnabled { return true }
         #endif
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         let options = DebugLaunch.options
         return options.isActive && !options.animations
         #else

@@ -16,6 +16,7 @@ Work in `apps/apple`:
 
 ```bash
 cd apps/apple
+cp Config/Developer.xcconfig.example Config/Developer.xcconfig  # once; set your team for device builds
 xcodegen generate
 ```
 
@@ -24,9 +25,9 @@ Build and open on macOS:
 ```bash
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
-open -n ./build/Build/Products/Debug/ReadLater.app
+open -n ./build/Build/Products/Developer/ReadLater.app
 ```
 
 Build and launch on the iOS simulator:
@@ -34,10 +35,10 @@ Build and launch on the iOS simulator:
 ```bash
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGNING_ALLOWED=NO build
 open -a Simulator
-xcrun simctl install booted ./build/Build/Products/Debug-iphonesimulator/ReadLater.app
+xcrun simctl install booted ./build/Build/Products/Developer-iphonesimulator/ReadLater.app
 xcrun simctl launch booted app.readlater.reader
 ```
 

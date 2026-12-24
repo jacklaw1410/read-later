@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import CoreGraphics
 import Foundation
 import ImageIO

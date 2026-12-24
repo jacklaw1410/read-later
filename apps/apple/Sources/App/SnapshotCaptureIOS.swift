@@ -1,4 +1,4 @@
-#if os(iOS) && (DEBUG || DEVELOPER)
+#if os(iOS) && DEVELOPER
 import Darwin
 import Foundation
 import ReadLaterCore

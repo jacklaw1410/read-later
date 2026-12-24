@@ -1,4 +1,4 @@
-#if os(macOS) && (DEBUG || DEVELOPER)
+#if os(macOS) && DEVELOPER
 import AppKit
 import Foundation
 import ReadLaterCore

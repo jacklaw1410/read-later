@@ -8,12 +8,12 @@ Deployment targets are iOS 17.0 and macOS 14.0. Hold-by-scroll uses platform scr
 
 - Xcode 27.2 (27B52). CI runs on the `xcode-27` runner.
 - XcodeGen 2.46.0. CI installs this version.
-- For a physical iPhone, an Apple Development team and an Apple Developer account that can register `app.readlater.reader`. Put the team in the ignored `Config/Developer.xcconfig`:
+- Copy the ignored `Config/Developer.xcconfig.example` to `Config/Developer.xcconfig` once. A physical iPhone also needs an Apple Development team and an Apple Developer account that can register `app.readlater.reader`; set the team in `Config/Developer.xcconfig`:
 
 ```bash
 cd apps/apple
 cp Config/Developer.xcconfig.example Config/Developer.xcconfig
-# set DEVELOPMENT_TEAM in Config/Developer.xcconfig
+# set DEVELOPMENT_TEAM in Config/Developer.xcconfig for a device build
 xcodegen generate
 ```
 
@@ -31,12 +31,12 @@ xcodegen generate
 ```bash
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=macOS' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
-open -n ./build/Build/Products/Debug/ReadLater.app
+open -n ./build/Build/Products/Developer/ReadLater.app
 ```
 
-The app lands at `apps/apple/build/Build/Products/Debug/ReadLater.app`. The Debug configuration signs macOS builds ad-hoc and disables signing for the simulator.
+The app lands at `apps/apple/build/Build/Products/Developer/ReadLater.app`. The Developer configuration signs macOS builds ad-hoc and disables signing for the simulator.
 
 ## iOS simulator
 
@@ -51,7 +51,7 @@ Build for the simulator:
 ```bash
 xcodebuild -project ReadLater.xcodeproj -scheme ReadLater \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -derivedDataPath build -configuration Debug \
+  -derivedDataPath build -configuration Developer \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
@@ -60,7 +60,7 @@ Boot a simulator, install and launch:
 ```bash
 xcrun simctl boot 'iPhone 17'
 open -a Simulator
-xcrun simctl install booted ./build/Build/Products/Debug-iphonesimulator/ReadLater.app
+xcrun simctl install booted ./build/Build/Products/Developer-iphonesimulator/ReadLater.app
 xcrun simctl launch booted app.readlater.reader
 ```
 
@@ -113,7 +113,7 @@ On macOS, use `-destination 'platform=macOS'` with `CODE_SIGN_IDENTITY="-" CODE_
 
 ### Debug launch surface
 
-The debug launch parser compiles only when `DEBUG` or `DEVELOPER` is set, in the app target. No flag gives production behavior. An unknown key or bad value is ignored with a warning. Release builds must not contain the `--debug.` marker; the release-guard job checks that.
+The debug launch parser compiles only when `DEVELOPER` is set, in the app target. No flag gives production behavior. An unknown key or bad value is ignored with a warning. Release builds must not contain the `--debug.` marker; the release-guard job checks that.
 
 `--debug.preset=e2e` resets the store and defaults, selects the scripted voice, turns animations off, pins light appearance and English locale. The available flags are:
 
@@ -133,7 +133,7 @@ The debug launch parser compiles only when `DEBUG` or `DEVELOPER` is set, in the
 | `--debug.seedPasteboard` | seed pasteboard text |
 | `--debug.autoplay` | delay in milliseconds, 0 to 600000 |
 | `--debug.frames` | iOS only: starts the frame counter |
-| `--debug.marker` | click-marker count (compiles in Debug/Developer and is inert in Release) |
+| `--debug.marker` | click-marker count (compiles in Developer and is inert in Production Release) |
 
 Reset deletes only `store.sqlite`, `store.sqlite-wal` and `store.sqlite-shm`, not the store directory or sibling files.
 
@@ -169,7 +169,7 @@ Record baselines only with `TEST_RUNNER_READ_LATER_UPDATE_SNAPSHOTS=1` (or bare 
 
 ## Diagnostics export
 
-In `Debug` and `Developer` builds, the Settings screen shows a `Diagnostics` row and panel. The panel reports the telemetry source path, file count, pending event count, latest event names and the pull command. One action stages a temporary folder containing the telemetry JSONL files and a `summary.json` with schema `rl-diagnostics-2`: build SHA, bundle id, app version, build number, OS, device model, pace, dictionary version, export timestamp, session id, telemetry source and file names. iOS opens a share sheet; macOS opens a save panel.
+In `Developer` builds, the Settings screen shows a `Diagnostics` row and panel. The panel reports the telemetry source path, file count, pending event count, latest event names and the pull command. One action stages a temporary folder containing the telemetry JSONL files and a `summary.json` with schema `rl-diagnostics-2`: build SHA, bundle id, app version, build number, OS, device model, pace, dictionary version, export timestamp, session id, telemetry source and file names. iOS opens a share sheet; macOS opens a save panel.
 
 `DiagnosticsExport.buildSHA()` reads `GitSHA.txt` from the app bundle first. `project.yml`'s post-build script writes the short Git SHA there and adds a fallback `GitSHA` Info.plist key.
 
