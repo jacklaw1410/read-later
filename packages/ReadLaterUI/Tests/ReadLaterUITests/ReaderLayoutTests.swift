@@ -514,6 +514,33 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertEqual(layout.slot(for: target)!.minY - layout.offset, screenBefore, accuracy: 0.5)
     }
 
+    func testFollowingScrollKeepsTargetCenteredAcrossHeightCorrection() {
+        let scrollMetrics = metrics(
+            bodyLineHeight: 300,
+            preparedOverscanFraction: 0,
+            hysteresisFraction: 0,
+            minimumOverscan: 0,
+            minimumHysteresis: 0
+        )
+        let all = items(blockCount: 40) { _ in "one line" }
+        var layout = ReaderLayout(
+            items: all,
+            metrics: scrollMetrics,
+            viewportWidth: 800,
+            viewportHeight: 400,
+            anchor: .block(2)
+        )
+        let target = ReaderSlotID.block(20)
+        XCTAssertNotNil(layout.scroll(to: target))
+        let centerBefore = layout.slot(for: target)!.midY - layout.offset
+        let change = layout.recordMeasuredHeights([
+            target: ReaderSlotMeasurement(height: layout.slot(for: target)!.height + 180, width: layout.columnWidth),
+        ])
+        XCTAssertTrue(change.changed)
+        XCTAssertGreaterThan(change.offsetCorrection, 0)
+        XCTAssertEqual(layout.slot(for: target)!.midY - layout.offset, centerBefore, accuracy: 0.5)
+    }
+
     func testScrubFarJumpDropsOldStickyRange() {
         let scrubMetrics = metrics(
             bodyLineHeight: 300,

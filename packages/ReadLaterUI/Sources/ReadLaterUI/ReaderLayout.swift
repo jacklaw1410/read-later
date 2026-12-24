@@ -130,6 +130,7 @@ struct ReaderLayout: Equatable, Sendable {
         rebuildSlots()
         if let anchor, let target = scrollTarget(for: anchor) {
             self.offset = target
+            self.scrollAnchor = anchor
         } else {
             self.offset = clampedOffset(max(0, offset))
         }
@@ -306,12 +307,15 @@ struct ReaderLayout: Equatable, Sendable {
         }
 
         let oldOffset = offset
-        let oldAnchor = scrollAnchor.flatMap { slot(for: $0) } ?? topVisibleSlot(at: offset)
-        let oldAnchorMinY = oldAnchor?.minY
+        let anchorSlot = scrollAnchor.flatMap { slot(for: $0) }
+        let oldAnchor = anchorSlot ?? topVisibleSlot(at: offset)
+        let preservesCenter = anchorSlot != nil
+        let oldAnchorReference = oldAnchor.map { preservesCenter ? $0.midY : $0.minY }
         rebuildSlots()
 
-        if let oldAnchor, let oldAnchorMinY, let newAnchor = slot(for: oldAnchor.id) {
-            let correction = newAnchor.minY - oldAnchorMinY
+        if let oldAnchor, let oldAnchorReference, let newAnchor = slot(for: oldAnchor.id) {
+            let newAnchorReference = preservesCenter ? newAnchor.midY : newAnchor.minY
+            let correction = newAnchorReference - oldAnchorReference
             let desired = offset + correction
             offset = clampedOffset(desired)
         } else {
@@ -325,9 +329,7 @@ struct ReaderLayout: Equatable, Sendable {
     @discardableResult
     mutating func scroll(to id: ReaderSlotID) -> CGFloat? {
         guard let target = scrollTarget(for: id) else { return nil }
-        if scrollAnchor != id {
-            scrollAnchor = nil
-        }
+        scrollAnchor = id
         offset = target
         refreshRanges(force: true, preserveMounted: false)
         return target
@@ -369,6 +371,7 @@ struct ReaderLayout: Equatable, Sendable {
         rebuildSlots()
         if let anchor, let target = scrollTarget(for: anchor) {
             offset = target
+            scrollAnchor = anchor
         } else {
             offset = 0
         }
