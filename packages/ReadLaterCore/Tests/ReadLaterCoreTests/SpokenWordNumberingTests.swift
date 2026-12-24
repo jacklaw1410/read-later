@@ -3,8 +3,6 @@ import Testing
 
 @testable import ReadLaterCore
 
-/// Builds a document from block texts, filling `spoken` with the real splitter
-/// so the fixture cannot disagree with the engine.
 private func makeDocument(_ texts: [(BlockKind, String)]) -> Document {
     var blocks: [Block] = []
     for (id, entry) in texts.enumerated() {
@@ -66,7 +64,6 @@ private let twoParagraphs: [(BlockKind, String)] = [
     #expect(index.utteranceIndex(forWord: 1) == 1)
     #expect(index.utteranceIndex(forWord: 3) == 2)
     #expect(index.utteranceIndex(forWord: 5) == 2)
-    // Past the end clamps to the last sentence rather than trapping.
     #expect(index.utteranceIndex(forWord: 99) == 2)
     #expect(index.utteranceIndex(forWord: -4) == 0)
 }
@@ -80,7 +77,6 @@ private let twoParagraphs: [(BlockKind, String)] = [
     #expect(first.text == "Attention")
     #expect(index.word(inBlock: blockID, atUTF16Index: 3) == first)
 
-    // Index 9 is the character just past "Attention", which is the space.
     #expect(index.word(inBlock: blockID, atUTF16Index: 9) == nil)
     #expect(index.word(inBlock: 42, atUTF16Index: 0) == nil)
 }
@@ -89,14 +85,10 @@ private let twoParagraphs: [(BlockKind, String)] = [
     let document = makeDocument([(.prose, "Attention.")])
     let index = SpokenWordNumbering(plan: document.plan)
 
-    // The token runs to the end of the whitespace-delimited token, so the
-    // full stop belongs to it. The lookup layer trims punctuation later.
     #expect(index.word(inBlock: 0, atUTF16Index: 8)?.text == "Attention.")
 }
 
 @Test func graphemeOffsetsConvertToUTF16() {
-    // An emoji before the sentence pushes the Character count and the UTF-16
-    // count apart, which is the case the conversion exists for.
     let text = "🎧 Attention is a practice."
     let characterOffset = text.distance(from: text.startIndex, to: text.firstIndex(of: "A")!)
     #expect(characterOffset == 2)
@@ -132,8 +124,6 @@ private let twoParagraphs: [(BlockKind, String)] = [
     #expect(index.word(at: 0) == nil)
     #expect(index.utteranceIndex(forWord: 0) == 0)
 }
-
-// MARK: - Pace
 
 @Test func secondsRemainingScalesWithSpeed() {
     #expect(Pace.secondsRemaining(wordsLeft: 0, speed: 1) == 0)

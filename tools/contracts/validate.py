@@ -42,11 +42,9 @@ SCHEMAS = {
 
 failures: list[str] = []
 
-
 def pointer(error: jsonschema.ValidationError) -> str:
     parts = [str(p) for p in error.absolute_path]
     return "/" + "/".join(parts) if parts else "/"
-
 
 def load_json(path: Path):
     try:
@@ -56,7 +54,6 @@ def load_json(path: Path):
     except OSError as e:
         return None, f"{path}: unreadable: {e}"
 
-
 def check_valid(schema_name: str, path: Path, validator: Draft202012Validator) -> None:
     doc, err = load_json(path)
     if err:
@@ -64,7 +61,6 @@ def check_valid(schema_name: str, path: Path, validator: Draft202012Validator) -
         return
     for error in validator.iter_errors(doc):
         failures.append(f"{path}: {pointer(error)}: {error.message}")
-
 
 def check_invalid(schema_name: str, path: Path, validator: Draft202012Validator) -> None:
     doc, err = load_json(path)
@@ -74,7 +70,6 @@ def check_invalid(schema_name: str, path: Path, validator: Draft202012Validator)
     errors = list(validator.iter_errors(doc))
     if not errors:
         failures.append(f"{path}: invalid fixture PASSED validation; it must be rejected")
-
 
 def main() -> int:
     validators = {}
@@ -90,7 +85,6 @@ def main() -> int:
 
     fixture_dir = CONTRACTS_DIR / "fixtures"
     for path in sorted(fixture_dir.glob("*.json")):
-        # Match "<contract>.<label>.json" against the contract prefix.
         matched = next((c for c in SCHEMAS if path.stem == c or path.stem.startswith(c + ".")), None)
         if matched is None:
             failures.append(f"{path}: no schema matches this fixture name")
@@ -106,8 +100,6 @@ def main() -> int:
                 continue
             check_invalid(matched, path, validators[matched])
 
-    # Sibling block plans beside the committed pages. Absence is fine:
-    # plans land with the extractor, which is not implemented yet.
     pages_dir = FIXTURES_DIR / "pages"
     block_validator = validators.get("block-plan")
     for html_path in sorted(pages_dir.glob("*.html")):
@@ -131,7 +123,6 @@ def main() -> int:
                 f"{plan_path}: /source_sha256: digest does not match {html_path.name}"
             )
 
-    # The pages manifest must describe exactly what is on disk.
     manifest_path = FIXTURES_DIR / "manifest.json"
     manifest, err = load_json(manifest_path)
     if err:
@@ -150,7 +141,6 @@ def main() -> int:
 
     return report()
 
-
 def report() -> int:
     if failures:
         print(f"{len(failures)} validation failure(s):")
@@ -159,7 +149,6 @@ def report() -> int:
         return 1
     print("contracts OK")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

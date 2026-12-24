@@ -1,8 +1,5 @@
 import Foundation
 
-/// One call the app makes: gate the manifest, then run the file-backed
-/// installer. An allowlist refusal never touches the network; a broken
-/// deploy reads as `failedRegistry`, the one failure with no retry.
 public enum PackService {
     public static func install(
         manifest: PackManifest,

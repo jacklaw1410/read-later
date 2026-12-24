@@ -2,8 +2,6 @@ import Testing
 
 @testable import ReadLaterCore
 
-/// One restart per gesture: bursts collapse to the last push, and a take
-/// without a new push yields nothing.
 @Test func burstCollapsesToTheLastPush() {
     var settler = RateSettler()
     settler.push(1.1)

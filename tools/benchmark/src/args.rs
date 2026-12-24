@@ -1,6 +1,3 @@
-//! Small argument reader. Every value is `--key value` or `--key=value`, every
-//! bare key is a flag.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]

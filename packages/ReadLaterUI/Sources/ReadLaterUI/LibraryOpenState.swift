@@ -2,8 +2,6 @@ import Foundation
 import Observation
 import ReadLaterCore
 
-/// Tracks the single Library open in flight and reveals the row indicator only
-/// after the threshold, so fast opens stay clean.
 @Observable
 @MainActor
 public final class LibraryOpenState {
@@ -23,7 +21,6 @@ public final class LibraryOpenState {
         indicatorRowID == row.id
     }
 
-    /// Starts one open. A busy state never starts a second open.
     public func open(
         _ row: LibraryRow,
         perform: @escaping @MainActor () async -> Bool

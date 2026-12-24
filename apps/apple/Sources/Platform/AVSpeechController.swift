@@ -7,36 +7,15 @@ import ReadLaterUI
 /// `speechSynthesizer(_:willSpeakRangeOfSpeechString:utterance:)`, which
 /// delivers an NSRange into the utterance string; `SpeechQueue` maps it back
 /// to a block-text range, so the reported range addresses the block.
-///
-/// Where the four scaffold defects (HANDOFF-TO-BUILD §3) are fixed:
-/// 1. The delegate signature is `willSpeakRangeOfSpeechString:utterance:`
-///    (NSRange) on the bridge below. The scaffold form did not compile.
-/// 2. Two-utterance prefetch: `speak` fills the window and `didFinish`
-///    enqueues one more while `SpeechQueue.shouldEnqueueNext` holds.
-///    Nothing speaks one-at-a-time.
-/// 3. The lookup owner decides when to pause and resume. `resume()` continues
-///    the queue only from `.paused`, so a card never starts audio that was
-///    already paused.
-/// 4. The tick gate (`!scrubbing`, auto-scroll hold) lives in the session,
-///    not here: `ReaderSession.handleWord` in RootView.swift drops
-///    boundaries while scrubbing and ReaderView gates auto-scroll. This
-///    controller delivers every boundary.
 @MainActor
 public final class AVSpeechController: NSObject, SpeechController {
     private var bridge: SpeechDelegateBridge?
     public var onWord: ((SpokenWordRange) -> Void)?
     public var onStateChange: ((SpeechState) -> Void)?
-    /// Debug and Developer stall probe. Nil in Production Release, so every call is one optional
-    /// check. The probe owns its timer and its log lines; this class only
-    /// reports what happened.
     public var onProbe: ((SpeechProbeEvent) -> Void)?
 
-    /// UI speed multiplier. 1.0 is the reference pace, about 140 words per minute.
     /// A change while speaking restarts from the current word, because the
-    /// synthesizer cannot change rate mid-utterance. Rapid changes coalesce:
-    /// one restart per gesture, not per tick, with the 50 ms delay doubling
-    /// as the throttle fallback (F19 1.7). A change while paused applies to
-    /// later utterances; the paused queue is left untouched.
+    /// synthesizer cannot change rate mid-utterance.
     public var rate: Float = 1.0 {
         didSet {
             guard rate != oldValue, state == .speaking else { return }
@@ -63,9 +42,6 @@ public final class AVSpeechController: NSObject, SpeechController {
     /// stays on the word (`OrdinalWash` owns the pure offset math and its
     /// tests; this is the wiring).
     public var ordinalPrefixForBlock: ((Int) -> String?)?
-    /// Spoken prefix per utterance position, aligned with `queue.utterances`.
-    /// Position `i` carries the prefix only when `sentences[i]` opens its
-    /// block, matching `SpokenPlanEngine.utteranceText`.
     private var utterancePrefixes: [String] = []
 
     private struct InFlight {
@@ -82,28 +58,18 @@ public final class AVSpeechController: NSObject, SpeechController {
     private let synthesizer = AVSpeechSynthesizer()
     private var queue: SpeechQueue?
     private var inFlight: [ObjectIdentifier: InFlight] = [:]
-    /// Retains spoken utterances so a stale callback can never match a new
-    /// utterance reused at the same address.
     private var retained: [ObjectIdentifier: AVSpeechUtterance] = [:]
-    /// Absolute utterance index of the next sentence not yet enqueued.
     private var nextToEnqueue = 0
     private var prefetchWindow = SpeechQueue.prefetch
     private var headTruncation: HeadTruncation?
     private var currentWordIndex = 0
-    /// Word the voice was held at: a scrub drag, a pause, or an interruption.
-    /// `resume()` plays on from it, not from the queue position, which is past
-    /// the cut sentence.
     private var heldWord: Int?
     private var rateTask: Task<Void, Never>?
     private var rateSettler = RateSettler()
     private var epoch = 0
     private var warmedUp = false
-    /// Epoch captured when a fill is scheduled, so a stale fill does nothing.
     private var epochAtFill = 0
     private var warmupIDs = Set<ObjectIdentifier>()
-    /// First voice callback and first word boundary of the current `speak`,
-    /// for the speech.enqueued → speech.first_word stage. Reset on every speak; only the first of each is
-    /// recorded, and only while a tap-to-first-word run is active.
     private var ttfwVoiceStarted = false
     private var ttfwWordDelivered = false
     private var pausedByInterruption = false
@@ -115,11 +81,6 @@ public final class AVSpeechController: NSObject, SpeechController {
         self.telemetry = telemetry
         voice = Self.defaultVoice()
         super.init()
-        // This init is the one place that owns the audio-session config. The
-        // MVP declares no `audio` background key (see project.yml: none) and
-        // pauses on leaving `.active`, so a later listen-only mode adds the
-        // key, `.playback`, and Now Playing info here — never a second
-        // transport path (F19 1.4, decision 6).
         let bridge = SpeechDelegateBridge()
         bridge.owner = self
         self.bridge = bridge
@@ -143,23 +104,15 @@ public final class AVSpeechController: NSObject, SpeechController {
         }
     }
 
-    /// All spoken text is English, so the voice stays English whatever the app
-    /// language is. Never localised: a Chinese UI still hears `en-US`.
     private static func defaultVoice() -> AVSpeechSynthesisVoice? {
         AVSpeechSynthesisVoice(language: "en-US")
             ?? AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language.hasPrefix("en") })
     }
 
-    // MARK: - SpeechController
-
-    /// Pre-warms the synthesizer and voice so the first real word arrives
-    /// without a stall. Cold start measured 1,139.7 ms against a 700 ms gate.
     public func warmUp() {
         guard !warmedUp else { return }
         warmedUp = true
         state = .warming
-        // One empty utterance at load. A single space produces no audible
-        // output; an empty string may not engage the voice at all.
         let utterance = AVSpeechUtterance(string: " ")
         utterance.rate = utteranceRate
         utterance.voice = voice
@@ -193,9 +146,6 @@ public final class AVSpeechController: NSObject, SpeechController {
                 "sentences": String(sentences.count),
             ])
         }
-        // `stopSpeaking(at: .immediate)` is processed on the synthesizer's own
-        // queue. An utterance enqueued in the same turn as the stop is
-        // discarded, so the first fill waits for one run-loop turn.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.epoch == self.epochAtFill, self.state == .speaking else { return }
             self.fillWindow()
@@ -256,12 +206,6 @@ public final class AVSpeechController: NSObject, SpeechController {
         onProbe?(.stopped)
     }
 
-    /// Restarts speech at a global word index without restarting the
-    /// document. The first utterance is the truncated remainder of its
-    /// sentence from that word on; the queue continues from there with the
-    /// prefetch window refilled. Returns false when there is no queue to
-    /// restart, so the caller can rebuild instead of dying silently. A
-    /// paused scrub must keep the queue alive for exactly this reason.
     @discardableResult
     public func restart(fromWord index: Int) -> Bool {
         guard let current = queue, !current.utterances.isEmpty else { return false }
@@ -291,9 +235,6 @@ public final class AVSpeechController: NSObject, SpeechController {
         return true
     }
 
-    /// Restarts speech at a sentence position. Kept for the sentence-order
-    /// scrubber: `init(sentences:)` emits one utterance per sentence in order,
-    /// so utterance `index` opens with that sentence's first word.
     @discardableResult
     public func restart(fromUtterance index: Int) -> Bool {
         guard let current = queue, !current.utterances.isEmpty else { return false }
@@ -301,21 +242,14 @@ public final class AVSpeechController: NSObject, SpeechController {
         return restart(fromWord: current.utterances[clamped].firstWordIndex)
     }
 
-    /// Whether a restart has a queue to seek in. False before the first
-    /// `speak` and after `stop`, which destroys the queue.
     public var canRestart: Bool {
         queue.map { !$0.utterances.isEmpty } ?? false
     }
 
-    /// Whether any utterance is still with the synthesizer. False after a
-    /// suspension kill delivered every cancel, which is the reconcile signal:
-    /// a `.speaking` controller with nothing live is lying (F19 1.4).
     public var hasLiveUtterances: Bool {
         !inFlight.isEmpty
     }
 
-    /// Read-only engine truth for the stall probe's sample. Nil is not a case:
-    /// the sample always names the current state.
     public var health: SpeechProbeSample {
         SpeechProbeSample(
             state: state,
@@ -326,12 +260,6 @@ public final class AVSpeechController: NSObject, SpeechController {
         )
     }
 
-    // MARK: - Queue
-
-    /// Maps the app speed to the synthesizer rate. `1×` is
-    /// `AVSpeechUtteranceDefaultSpeechRate`, clamped to the system range.
-    /// This is a linear approximation; the true tempo mapping is a device
-    /// measurement (open question Q2).
     private var utteranceRate: Float {
         let scaled = AVSpeechUtteranceDefaultSpeechRate * rate
         return min(max(scaled, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
@@ -351,9 +279,6 @@ public final class AVSpeechController: NSObject, SpeechController {
         let utterance = current.utterances[nextToEnqueue]
         let text: String
         if let head = headTruncation, head.position == nextToEnqueue {
-            // A mid-sentence restart resumes inside the sentence: the number
-            // was already spoken (or skipped), so no prefix. A restart at the
-            // sentence start re-speaks it with the prefix.
             let prefix = head.shift == 0 ? prefix(at: nextToEnqueue) : ""
             text = prefix + head.text
         } else {
@@ -374,18 +299,11 @@ public final class AVSpeechController: NSObject, SpeechController {
         synthesizer.speak(spoken)
     }
 
-    // MARK: - Ordinal prefixes
-
-    /// The spoken prefix for one utterance position, or "" when the
-    /// sentence does not open an ordered item.
     private func prefix(at position: Int) -> String {
         guard position >= 0, position < utterancePrefixes.count else { return "" }
         return utterancePrefixes[position]
     }
 
-    /// One prefix per sentence: only the first sentence of a block carries
-    /// its number, matching `SpokenPlanEngine.utteranceText`. The queue
-    /// preserves input order, so position `i` is `sentences[i]`.
     private static func prefixes(
         for sentences: [(blockID: Int, sentence: Sentence)],
         provider: ((Int) -> String?)?
@@ -398,8 +316,6 @@ public final class AVSpeechController: NSObject, SpeechController {
             return provider(entry.blockID) ?? ""
         }
     }
-
-    // MARK: - Interruption
 
     private func handleInterruption(_ note: Notification) {
         #if os(iOS)
@@ -426,19 +342,11 @@ public final class AVSpeechController: NSObject, SpeechController {
     }
 }
 
-// MARK: - Delegate callbacks (run on the main actor via the bridge)
-
 extension AVSpeechController {
     fileprivate func handleDidStart(utteranceID: ObjectIdentifier) {
-        // A warm-up is not playback. Its callbacks can arrive out of order
-        // (the finish of a single space often beats its own start), and a
-        // late start must never promote the controller to `speaking`: that
-        // leaves a state that claims to play while nothing is queued, and the
-        // transport then swallows the reader's first press.
         guard let entry = inFlight[utteranceID], !warmupIDs.contains(utteranceID) else { return }
         state = .speaking
         onProbe?(.utteranceStarted(utterance: entry.utteranceIndex))
-        // M4 phone-side mark: every utterance start, ungated (see TelemetryName).
         telemetry.record(TelemetryName.utteranceStart, fields: [
             "utterance": String(entry.utteranceIndex),
         ])
@@ -456,11 +364,6 @@ extension AVSpeechController {
               entry.utteranceIndex < current.utterances.count
         else { return }
         let utterance = current.utterances[entry.utteranceIndex]
-        // A truncated head utterance speaks from a slice, but the queue maps
-        // full utterance coordinates, so shift the reported range forward by
-        // the slice start. The ordered prefix ("3. ") is spoken ahead of a
-        // sentence-start utterance, so shift back past it too; a range inside
-        // the prefix names the item number, not a word, and pins the first word.
         let headShift: Int? = {
             guard let head = headTruncation, head.position == entry.utteranceIndex else { return nil }
             return head.shift
@@ -469,7 +372,6 @@ extension AVSpeechController {
         let adjusted: NSRange
         if prefixLength > 0 {
             guard let shifted = OrdinalWash.sentenceRange(forReportedRange: range, prefixLength: prefixLength) else {
-                // Inside the prefix: the utterance's first word.
                 guard let word = current.spokenWordRange(
                     reportedRange: NSRange(location: 0, length: 1),
                     in: utterance
@@ -499,7 +401,6 @@ extension AVSpeechController {
         onWord?(word)
     }
 
-    /// Records the first delivered word boundary of the current speak.
     private func noteFirstWordDelivered() {
         guard !ttfwWordDelivered else { return }
         ttfwWordDelivered = true
@@ -565,21 +466,12 @@ extension AVSpeechController {
         guard let entry = inFlight[utteranceID], entry.epoch == epoch else { return }
         inFlight.removeValue(forKey: utteranceID)
         retained.removeValue(forKey: utteranceID)
-        // A cancel for the current epoch means the synthesizer dropped live
-        // speech, not a superseded queue: suspension or interruption. The
-        // controller must leave `.speaking`, or the button lies (F19 1.4).
-        // Stale-epoch cancels return above and change nothing.
         if inFlight.isEmpty, state == .speaking {
             state = .paused
         }
     }
 }
 
-/// Nonisolated delegate: AVSpeechSynthesizerDelegate is not actor-isolated,
-/// so a @MainActor controller cannot conform directly. The bridge captures
-/// only Sendable values (NSRange, ObjectIdentifier) and hops to the main
-/// actor, where stale events are no-ops because stop/speak/restart clear the
-/// in-flight map and bump the epoch.
 private final class SpeechDelegateBridge: NSObject, AVSpeechSynthesizerDelegate {
     weak var owner: AVSpeechController?
 

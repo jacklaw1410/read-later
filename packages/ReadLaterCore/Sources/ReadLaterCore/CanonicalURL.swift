@@ -1,13 +1,6 @@
 import Foundation
 
-/// Canonical URL for library identity.
-/// Source of truth: research repo `spec/library-identity.md` §2.
-/// Canonical = final URL after redirects, host lowercased, default port
-/// dropped, fragment dropped, known tracking params removed, remaining
-/// query sorted.
 public enum CanonicalURL {
-    /// Normalizes one URL string. Returns the input unchanged when it does
-    /// not parse as an absolute URL with a host.
     public static func canonicalize(_ raw: String) -> String {
         guard var parts = URLComponents(string: raw),
             let scheme = parts.scheme, !scheme.isEmpty,
@@ -21,12 +14,6 @@ public enum CanonicalURL {
             parts.port = nil
         }
         parts.fragment = nil
-        // Filter and sort the raw pairs, not `queryItems`: rebuilding from
-        // decoded items re-encodes `%2B` as `+`, and a server that reads
-        // `+` as a space then fetches a different resource. Decode only
-        // for the tracking-name check and the sort key; the output keeps
-        // the original encoding, normalized so `%2b` and `%2B` (and `%7E`
-        // vs `~`) share one identity.
         if let rawQuery = parts.percentEncodedQuery {
             let pairs = rawQuery.split(separator: "&", omittingEmptySubsequences: false).compactMap { part -> (name: String, value: String, raw: String)? in
                 guard !part.isEmpty else { return nil }
@@ -53,10 +40,6 @@ public enum CanonicalURL {
         return parts.string ?? raw
     }
 
-    /// Uppercases `%XX` hex and decodes unreserved marks (`%7E` to `~`,
-    /// per RFC 3986 §2.3), so encoding case alone never splits an entry.
-    /// Reserved escapes (`%2B`, `%26`, `%3D`) stay encoded. Shared with the
-    /// refetch comparator so both agree on what counts as the same link.
     public static func normalizeEncoding(_ pair: String) -> String {
         var out = ""
         out.reserveCapacity(pair.count)
@@ -83,7 +66,6 @@ public enum CanonicalURL {
         return out
     }
 
-    /// Normalizes one URL value.
     public static func canonicalize(_ url: URL) -> URL {
         URL(string: canonicalize(url.absoluteString)) ?? url
     }

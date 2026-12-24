@@ -31,9 +31,7 @@ session,event,phone_t,rec_t,response_ms,silence_level
 - A click is a cluster of onsets. Its first onset is the click. A click is
   matched to the phone's spacing with a 0.03 s tolerance, and 0.08 s for the
   first step. Sessions with a stray peak still match.
-- The offset and the clock error go to stderr:
-  `offset ... clock error ... ms over clicks 2 to N, click 1 residual ... ms`.
-  Click 1 starts late in every run seen so far, so the error skips it.
+- The tool reports the offset, clock error and click 1 residual to stderr. The offset is the median residual. The clock error is the largest distance from that offset across clicks 2 to N when at least three clicks exist, and across all clicks when fewer than three exist. Click 1's residual is reported separately; it is not part of the clock-error spread once three or more clicks exist.
 - `--click-factor` sets the click threshold as a multiple of the noise floor
   (default 8). A quiet recording may need 4.
 - `--clock-session ID` takes the clicks from one app launch and applies the
@@ -42,7 +40,7 @@ session,event,phone_t,rec_t,response_ms,silence_level
 
 ## Clock alignment
 
-The app logs `marker.request` for each click (debug build, `--debug.marker=N`).
+The app logs `marker.request` for each click (Developer build, `--debug.marker=N`).
 Each event carries `t`, the telemetry time. The click reaches the Mac at recording
 time `O_i`, and `outputLatency` is the session output latency, so:
 
@@ -60,7 +58,7 @@ delay is real and appears in every run. Report the error with every batch.
 
 1. Start the recording (`record`) before the app launch. Keep the room quiet
    for the first 0.5 s, because that window sets the noise floor.
-2. Launch the Debug app with `--debug.marker=3`. The marker plays three clicks,
+2. Launch the Developer app with `--debug.marker=3`. The marker plays three clicks,
    starting 2 s after launch.
 3. Run the test (taps, scrubs). Stop the recording after the run.
 4. Copy the telemetry log from the phone (`devicectl device copy from`, section 6 of the plan).

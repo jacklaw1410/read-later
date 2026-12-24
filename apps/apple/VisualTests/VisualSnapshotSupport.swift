@@ -8,7 +8,6 @@ import UIKit
 typealias VisualImage = UIImage
 #endif
 
-/// One visual mode. Its directory name is `<venue>[-<viewport>]-<appearance>`.
 struct VisualMode: Sendable, Equatable {
     let venue: String
     let viewport: String?
@@ -45,7 +44,6 @@ struct VisualMode: Sendable, Equatable {
     ]
 }
 
-/// Snapshot-update selectors. Verify mode ignores filters and never writes.
 struct VisualSelection: Sendable {
     static let updateKey = "READ_LATER_UPDATE_SNAPSHOTS"
     static let caseKey = "READ_LATER_VISUAL_CASE"
@@ -80,9 +78,6 @@ struct VisualSelection: Sendable {
         return true
     }
 
-    /// xcodebuild passes host variables into a UI test runner only when they
-    /// carry the `TEST_RUNNER_` prefix (which it strips before the process
-    /// starts). Accept both names so in-process tests and xcodebuild work.
     private static func value(for key: String, in environment: [String: String]) -> String? {
         environment[key] ?? environment["TEST_RUNNER_\(key)"]
     }
@@ -116,10 +111,6 @@ enum VisualUpdate: Equatable {
     case compared(VisualComparison)
 }
 
-/// Reads, compares and records baselines one mode/case pair at a time.
-/// Comparison goes through swift-snapshot-testing's image diffing; the thin
-/// wrapper keeps the committed file name exactly `<case-name>.png` and makes
-/// verify mode structurally unable to write.
 struct VisualReferenceStore {
     let root: URL
 

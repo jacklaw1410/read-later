@@ -2,11 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// The portable baseline record. It does not depend on Xcode's baseline file
-/// layout, so it can travel through R2 and be rendered on another checkout.
-///
-/// Schema 2 records carry one row per measured test. A suite can mix gated
-/// aggregate rows with report-only per-article and reference rows.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Record {
     pub schema: u32,
@@ -21,61 +16,38 @@ pub struct Record {
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at: Option<String>,
-    /// Hash of the conditions that change what a measurement means. Missing on
-    /// records written before regimes existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regime_version: Option<String>,
-    /// Run-keyed location under the suite prefix, for example
-    /// `records/main/<sha>-<run_id>.json`. Missing on old records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<Threshold>,
-    /// Number of `main` records this record was aggregated from. Missing on a
-    /// record written before aggregation existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_records: Option<usize>,
-    /// Robust median/MAD statistics over a window of `main` runs. Present
-    /// only on a baseline record written by the `baseline` command; a measured
-    /// run never carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub median_baseline: Option<MedianBaseline>,
 }
 
-/// Window statistics for one gated row, in the units the row was measured in
-/// (seconds for the clock metric). `center` is the median of the window's run
-/// medians. The mean is never the center statistic.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct RowBaseline {
     pub test: String,
     pub metric: String,
     pub arm: String,
     pub fixture: String,
-    /// Runs in the window that measured this row.
     pub window_count: usize,
     pub center: f64,
-    /// `1.4826 * MAD` of all samples around their own run median.
     pub within_scale: f64,
-    /// `1.4826 * MAD` of the run medians around `center`.
     pub between_scale: f64,
-    /// `3 * sqrt(1 + 2 / (N - 1))`. `None` below two runs, where the formula
-    /// has no value and the verdict is inconclusive anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multiplier: Option<f64>,
-    /// `max(0.05 * center, 5 ms)`.
     pub effect_floor: f64,
-    /// `max(multiplier * between_scale, effect_floor)`.
     pub threshold: f64,
-    /// Median of the window's per-run p95 values. Recorded, never gated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub p95: Option<f64>,
 }
 
-/// Window statistics for the gated aggregate: the geometric mean of the
-/// fixture journey medians of each run in the window.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct AggregateBaseline {
-    /// Fixtures whose journey totals form the aggregate, sorted.
     pub fixtures: Vec<String>,
     pub window_count: usize,
     pub center: f64,
@@ -89,13 +61,9 @@ pub struct AggregateBaseline {
     pub p95: Option<f64>,
 }
 
-/// The robust baseline over a window of clean `main` runs. One command owns
-/// every statistic here, so the workflow only downloads, calls, and reports.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct MedianBaseline {
     pub window_count: usize,
-    /// Regime the window was filtered to. `None` when the current record
-    /// carries no regime, so no record could match it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regime_version: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -114,17 +82,12 @@ pub struct Row {
     pub samples: Samples,
 }
 
-/// The rows an export run should measure. The manifest keeps fixture and arm
-/// identity reviewable instead of hiding it in test names.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Manifest {
-    /// Identity of the manifest shape itself, independent of the harness.
     #[serde(default = "default_manifest_schema")]
     pub schema: u32,
     pub suite: String,
     pub configuration: String,
-    /// What the harness does to produce a sample. Declared here so a regime
-    /// change is reviewable next to the rows it affects.
     #[serde(default)]
     pub harness: HarnessRegime,
     pub rows: Vec<ManifestRow>,
@@ -142,10 +105,8 @@ pub struct HarnessRegime {
     pub schema: String,
     #[serde(default)]
     pub statistic: String,
-    /// Iteration count per harness arm, plus `default` for any arm not listed.
     #[serde(default)]
     pub iterations: BTreeMap<String, u32>,
-    /// Warmup policy name, for example `untimed-pass-for:record,invariant`.
     #[serde(default)]
     pub warmup: String,
 }
@@ -218,8 +179,6 @@ pub const DEFAULT_MAX_REGRESSION_SECONDS: f64 = 0.01;
 pub const DEFAULT_MAX_PERCENT_RELATIVE_STANDARD_DEVIATION: f64 = 25.0;
 
 impl Threshold {
-    /// The gate fails when the mean exceeds the larger of the percentage
-    /// budget and the absolute budget.
     pub fn limit(&self, baseline: f64) -> f64 {
         baseline + (baseline * self.max_percent_regression / 100.0).max(self.max_regression_seconds)
     }
@@ -255,8 +214,6 @@ impl Samples {
         })
     }
 
-    /// A derived row has no raw samples to replay, so it carries the summary
-    /// that the component rows already established.
     pub fn derived(count: usize, mean: f64, standard_deviation: f64) -> Self {
         Self {
             count,
@@ -266,7 +223,6 @@ impl Samples {
         }
     }
 
-    /// Nearest-rank p95. It is recorded for the trend and never gated.
     pub fn p95(&self) -> Option<f64> {
         if self.values.is_empty() {
             return None;
@@ -279,8 +235,6 @@ impl Samples {
 }
 
 impl Row {
-    /// `StagePerformanceTests/testAggregateExtract()` ->
-    /// `("StagePerformanceTests", "testAggregateExtract()")`.
     pub fn baseline_names(&self) -> Result<(String, String), String> {
         let (class, method) = self
             .test

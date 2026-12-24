@@ -36,8 +36,6 @@ struct SyncOplogTests {
         #expect(entries.count == 4)
         #expect(entries[3].op == "document.delete")
 
-        // A missing row (double release, forget-after-release) logs nothing:
-        // peers replaying a delete for a row they never saw just grow the log.
         try store.deleteDocument(id: document.id)
         try store.deleteDocument(id: UUID())
         #expect(try store.syncOplog.entries().count == 4)
@@ -58,13 +56,9 @@ struct SyncOplogTests {
 
         let entry = try #require(try store.syncOplog.entries().first)
         #expect(entry.op == "document.save")
-        // The payload still decodes as the full Document the log documents.
         let decoded = try JSONDecoder().decode(
             ReadLaterCore.Document.self, from: Data(entry.payload.utf8))
         #expect(decoded == document)
-        // Both sinks use the same bytes, so the stored plan cannot drift
-        // from the payload's. Compare against the stored column, not a fresh
-        // encode: `JSONEncoder` does not promise key order between encodes.
         let planJSON: String = try store.dbQueue.read { db in
             let value = try String.fetchOne(
                 db, sql: "SELECT plan_json FROM document WHERE id = ?",
@@ -74,8 +68,6 @@ struct SyncOplogTests {
         #expect(entry.payload.contains(planJSON))
         #expect(try store.document(id: document.id) == document)
 
-        // Pasted text has no URL. The synthesized encoding omits the key;
-        // the splice must too, or a peer reads `null` as "clear the link".
         let pasted = Document(url: nil, title: "Pasted", plan: makeSamplePlan())
         try store.save(document: pasted)
         let pastedEntry = try #require(try store.syncOplog.entries().last)
@@ -124,8 +116,6 @@ struct SyncOplogTests {
     }
 }
 
-/// A database at v5, before the sync oplog was renamed. Built by the real
-/// migrator, so every table the later migrations touch exists.
 private func makeLegacyDatabase(at url: URL) throws {
     let queue = try DatabaseQueue(path: url.path)
     try makeMigrator().migrate(queue, upTo: "v5_position_origin")

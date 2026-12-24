@@ -8,7 +8,6 @@ options:
     macOS: "14.0"
 
 configs:
-  Debug: debug
   Release: release
   # Release-optimized build for the `--debug.` launch surface. E2E, the
   # interaction measurement harness and signed phone builds use it; stage
@@ -69,15 +68,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
-      # `Developer` compiles packages Release, so `DEVELOPER` reaches the
-      # app target only. The app owns the launch parser; package targets do not
-      # need the condition. See README "Debug launch surface".
       configs:
-        Debug:
-          CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
-          CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
-          CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
-          CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
         Developer:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
           CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
@@ -104,8 +95,6 @@ targets:
           /usr/libexec/PlistBuddy -c "Delete :GitSHA" "$PLIST" >/dev/null 2>&1 || true
           /usr/libexec/PlistBuddy -c "Add :GitSHA string $SHA" "$PLIST" >/dev/null 2>&1 || true
 
-  # Release XCTest performance target. It has no app host: the shipped package
-  # path runs directly under the test bundle, so no window server is involved.
   ReadLaterPerformanceTests:
     type: bundle.unit-test
     supportedDestinations: [macOS]
@@ -131,8 +120,6 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
 
-  # Release UI benchmark. It launches the real app and measures the launch
-  # signpost interval; the UI-test target exists only to drive that launch.
   ReadLaterLaunchPerformanceTests:
     type: bundle.ui-testing
     supportedDestinations: [macOS]
@@ -151,21 +138,13 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
-  # Developer interaction harness. XCUITest drives every interaction and
-  # XCTest signpost metrics measure the app's intervals. The device
-  # latency legs are an extension of the same test class in this target:
-  # a separate run on a device destination, never part of the macOS
-  # guarded baseline.
   ReadLaterInteractionPerformanceTests:
     type: bundle.ui-testing
     supportedDestinations: [iOS, macOS]
     bundleId: app.readlater.reader.interactionperftests
     sources:
       - path: InteractionPerformanceTests
-      # Shared launch and journey steps with the E2E suite: one driver.
       - path: E2ETests/Support
-      # The parser test compiles the same source the app uses, so a dropped
-      # `--debug.voice-pace` key fails in this bundle.
       - path: Sources/App/LaunchOptions.swift
     dependencies:
       - target: ReadLater
@@ -182,16 +161,11 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
-  # One UI-test bundle for both destinations. The journeys are grouped by
-  # user-facing feature; the platform differences live in Support/.
   ReadLaterE2ETests:
     type: bundle.ui-testing
     supportedDestinations: [iOS, macOS]
     bundleId: app.readlater.reader.e2etests
     sources:
-      # Support/ is listed separately, at the same path the interaction
-      # harness uses, so XcodeGen creates one E2ETests/Support group
-      # instead of putting the same group under two parents.
       - path: E2ETests
         excludes:
           - Support
@@ -218,8 +192,6 @@ targets:
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
 
-  # One UI-test bundle for the visual mode matrix: macOS 430x760 light/dark
-  # and iPhone 17 light/dark. Each platform runs only its own modes.
   ReadLaterVisualTests:
     type: bundle.ui-testing
     supportedDestinations: [iOS, macOS]
@@ -253,44 +225,58 @@ schemes:
       targets:
         ReadLater: all
     run:
-      config: Debug
+      config: Developer
     test:
-      config: Debug
+      config: Developer
       gatherCoverageData: false
       targets:
         - ReadLaterE2ETests
+    analyze:
+      config: Developer
 
   ReadLater-Performance:
     build:
       targets:
         ReadLaterPerformanceTests: [test]
+    run:
+      config: Release
     test:
       config: Release
       gatherCoverageData: false
       targets:
         - ReadLaterPerformanceTests
+    analyze:
+      config: Release
 
   ReadLater-LaunchPerformance:
     build:
       targets:
         ReadLater: all
         ReadLaterLaunchPerformanceTests: [test]
+    run:
+      config: Release
     test:
       config: Release
       gatherCoverageData: false
       targets:
         - ReadLaterLaunchPerformanceTests
+    analyze:
+      config: Release
 
   ReadLater-InteractionPerformance:
     build:
       targets:
         ReadLater: all
         ReadLaterInteractionPerformanceTests: [test]
+    run:
+      config: Developer
     test:
       config: Developer
       gatherCoverageData: false
       targets:
         - ReadLaterInteractionPerformanceTests
+    analyze:
+      config: Developer
 
   ReadLater-Visual:
     build:
@@ -304,3 +290,5 @@ schemes:
       gatherCoverageData: false
       targets:
         - ReadLaterVisualTests
+    analyze:
+      config: Developer

@@ -1,14 +1,3 @@
-// gloss-samples: picks the 20 headwords for the owner sample sheet and
-// renders each through the real lookup path (SQLite index plus
-// PackIndexStore.displayEntry), so the sheet shows the exact card string.
-//
-// Usage:
-//   swift run --package-path packages/ReadLaterPacks gloss-samples <pack.gz> [--out-dir <dir>]
-//
-// Prints the 20 headwords to stdout and writes gloss-samples.md and
-// gloss-samples.html beside the out dir. The selection rule is fixed and
-// stated in the markdown it writes; rerunning the command on the same pack
-// prints the same 20 words.
 import Foundation
 import ReadLaterPacks
 
@@ -48,10 +37,6 @@ func isPlainAlpha(_ w: String) -> Bool {
     w.count >= 2 && w.allSatisfy { $0.isLowercase && $0.isLetter && $0.isASCII }
 }
 
-/// True when every sense line is an abbreviation expansion. `aahs` ships
-/// only `abbr.[軍] …`, the military acronym for AH, and the base-form note in
-/// front of it names a different word. Such a card answers a question the
-/// reader did not ask, so the sheet skips the word.
 func abbreviationOnly(_ gloss: String) -> Bool {
     let lines = GlossRenderer.splitLines(gloss)
         .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -66,11 +51,6 @@ func mixedTag(_ gloss: String) -> Bool {
     return flags.contains(true) && flags.contains(false)
 }
 
-/// True when a line carries a base-form note *after* sense text, which is the
-/// shape rule 3 targets: `摻奶的( milky的最高級 )`. A note that opens the line
-/// (`(aah 的現在分詞) abbr.[軍] Armored Artillery Howitzer`) describes the
-/// headword, not a sense, and it produced a card that answered a different
-/// question: `aahhing` showed the military acronym for AH.
 func parenInSense(_ gloss: String) -> Bool {
     for raw in GlossRenderer.splitLines(gloss) {
         let line = raw.trimmingCharacters(in: .whitespaces)
@@ -81,8 +61,6 @@ func parenInSense(_ gloss: String) -> Bool {
         guard GlossRenderer.pointerPhrases.contains(where: inner.contains) else { continue }
         let before = GlossRenderer.cleanLine(String(line[..<open]))
         guard !before.isEmpty else { continue }
-        // An abbreviation entry is not a sense either: the card would show
-        // the expansion of a different word.
         if GlossRenderer.prepare(line).pos?.hasPrefix("abbr") == true { continue }
         return true
     }
@@ -113,8 +91,6 @@ struct Main {
         let sqlite = try PackIndexBuilder.build(archiveURL: archive, directory: work)
         let store = PackIndexStore(sqliteURL: sqlite)
 
-        // Full-text scan for classification. Parses the same TSV the index
-        // builder reads, so the classes match the shipped pack exactly.
         let tsvURL = work.appendingPathComponent("\(id).tsv.tmp")
         try Gzip.gunzip(archive: archive, to: tsvURL)
         let text = try String(contentsOf: tsvURL, encoding: .utf8)
@@ -135,8 +111,6 @@ struct Main {
             store.displayEntry(for: word)?.gloss
         }
 
-        // Pointer: alphabetical, lowercase, pointer-only, resolves to a gloss
-        // that carries Chinese.
         var pointer: [String] = []
         for word in order.sorted() where pointer.count < 5 {
             guard isLowerWord(word), word.count >= 4 else { continue }
@@ -147,7 +121,6 @@ struct Main {
             pointer.append(word)
         }
 
-        // Mixed-tag: alphabetical, plain lowercase alpha words.
         var mixed: [String] = []
         for word in order.sorted() where mixed.count < 5 {
             guard isPlainAlpha(word), !pointer.contains(word) else { continue }
@@ -157,7 +130,6 @@ struct Main {
             mixed.append(word)
         }
 
-        // Parenthetical: alphabetical; a base-form note follows sense text.
         var paren: [String] = []
         for word in order.sorted() where paren.count < 5 {
             guard isPlainAlpha(word), !pointer.contains(word), !mixed.contains(word) else { continue }
@@ -167,11 +139,8 @@ struct Main {
             paren.append(word)
         }
 
-        // Ordinary: three fixed common words.
         let ordinary = ["serendipity", "cafe", "water"].filter { table.record(for: $0) != nil }
 
-        // Accent: tapped spellings absent from the pack that resolve through
-        // accent folding. Fixed probe order; the first two that resolve win.
         let probes = ["café", "cliché", "façade", "naïve", "fiancée", "résumé", "protégé", "piñata", "coöperate", "über"]
         var accent: [String] = []
         for tapped in probes where accent.count < 2 {
@@ -287,8 +256,6 @@ struct Main {
         for (title, samples) in groups {
             body += "<h2>\(esc(title))</h2>\n"
             for s in samples {
-                // The card carries the headword as its key, so a mark survives
-                // a reload and travels back as text.
                 body += "<article class=\"card\" data-word=\"\(esc(s.headword))\">\n"
                 body += "<h3 lang=\"en\">\(esc(s.headword))</h3>\n"
                 if let sub = s.subtitle { body += "<p class=\"sub\" lang=\"en\">\(esc(sub))</p>\n" }
