@@ -1,9 +1,3 @@
-//! The per-suite index of main records, newest first.
-//!
-//! The index is derived from records, so it is rewritten rather than appended.
-//! Every new entry carries the record key, head SHA, run ID, recording time and
-//! regime version. Entries migrated from the commit-keyed index keep the fields
-//! that the old index never stored as `null`.
 use serde::{Deserialize, Serialize};
 
 use crate::model::Record;
@@ -39,8 +33,6 @@ impl History {
         }
     }
 
-    /// Read a stored index. Schema 1 listed commit SHAs as bare strings; those
-    /// become entries pointing at the old commit-keyed objects.
     pub fn parse(text: &str, suite: &str) -> Result<Self, String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|error| format!("malformed history: {error}"))?;
@@ -99,8 +91,6 @@ impl History {
         Ok(history)
     }
 
-    /// Add one record. Re-adding the same record key keeps one entry; a second
-    /// run on the same commit has a different key and stays.
     pub fn add(&mut self, record: &Record) -> Result<(), String> {
         if record.suite != self.suite {
             return Err(format!(
@@ -144,8 +134,6 @@ impl History {
         Ok(())
     }
 
-    /// Newest first. An old entry has no timestamp and sorts after the records
-    /// that do.
     fn sort_newest_first(&mut self) {
         self.records
             .sort_by(|left, right| right.recorded_at.cmp(&left.recorded_at));

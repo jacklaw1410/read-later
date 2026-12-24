@@ -1,9 +1,3 @@
-//! Name conversion shared by every emitter.
-//!
-//! The JSON writes a role as `group.role` or `group.role-part`. Each platform
-//! spells that its own way, and this is the only place that decides how.
-
-/// Splits a role on `.` and `-`.
 fn parts(role: &str) -> Vec<&str> {
     role.split(['.', '-'])
         .filter(|part| !part.is_empty())
@@ -18,7 +12,6 @@ fn upper_first(part: &str) -> String {
     }
 }
 
-/// `page.paper` becomes `pagePaper`. Swift and Kotlin.
 pub fn camel(role: &str) -> String {
     let parts = parts(role);
     let mut out = String::new();
@@ -32,14 +25,10 @@ pub fn camel(role: &str) -> String {
     out
 }
 
-/// `page.paper` becomes `PagePaper`. XAML keys.
 pub fn pascal(role: &str) -> String {
     parts(role).iter().map(|part| upper_first(part)).collect()
 }
 
-/// `page.paper` becomes `page-paper`, `minTarget` becomes `min-target`. CSS
-/// custom properties are lower case by convention, and a role written in camel
-/// case must not leak a capital into a stylesheet.
 pub fn kebab(role: &str) -> String {
     let mut out = String::new();
     for character in role.chars() {
@@ -55,12 +44,10 @@ pub fn kebab(role: &str) -> String {
     out
 }
 
-/// `#FFFCF7` becomes `0xFFFCF7`, the form Swift wants.
 pub fn hex_arg(value: &str) -> String {
     format!("0x{}", value.trim_start_matches('#').to_uppercase())
 }
 
-/// `#FFFCF7` becomes `FFFCF7`, for a caller that adds its own prefix.
 pub fn hex_bare(value: &str) -> String {
     value.trim_start_matches('#').to_uppercase()
 }

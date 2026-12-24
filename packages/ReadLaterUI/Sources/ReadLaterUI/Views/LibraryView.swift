@@ -1,9 +1,6 @@
 import ReadLaterCore
 import SwiftUI
 
-/// The browse list: every started article, newest first. A tap opens the
-/// stored copy; Save keeps the row, Refresh drops the cached plan, Remove
-/// drops the article and its place.
 public struct LibraryView: View {
     private let provider: any LibraryProvider
     private let onClose: () -> Void
@@ -80,7 +77,6 @@ public struct LibraryView: View {
         HStack(spacing: Theme.controlGap) {
             Button {
                 Task { @MainActor in
-                    // A failed open keeps the sheet up so the provider's message stays visible.
                     switch await openState.open(row, perform: {
                         await provider.open(row)
                     }) {
@@ -139,9 +135,6 @@ public struct LibraryView: View {
                             .font(Theme.caption())
                             .foregroundStyle(Theme.inkSecondary)
                     }
-                    // Derived completion, not the mechanical flag: the adapter
-                    // sets `finished` from `reachedEnd || markedDone`, so
-                    // scrubbing back from the end still reads done (spec §6).
                     if row.finished {
                         Image(systemName: "checkmark")
                             .font(.system(size: 11, weight: .semibold))

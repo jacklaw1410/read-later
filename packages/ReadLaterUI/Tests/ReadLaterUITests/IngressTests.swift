@@ -100,8 +100,6 @@ private func prose(_ subject: String) -> String {
     #expect(document.title == "example.com")
 }
 
-/// Records the thread the extractor body ran on. The seam is called from the
-/// main actor, so this fails if the work stays on the caller's executor.
 private final class ThreadProbeExtractor: Extractor, @unchecked Sendable {
     private let lock = NSLock()
     private var value: Bool?
@@ -171,7 +169,6 @@ private final class ThreadProbeExtractor: Extractor, @unchecked Sendable {
     }
 }
 
-/// A live check, off by default. Run it with `RLIVE=1 swift test --filter liveFetch`.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RLIVE"] != nil))
 func liveFetchOfOneArticle() async throws {
     let result = await ArticleIngress.document(
@@ -205,14 +202,10 @@ func liveFetchOfOneArticle() async throws {
 @Test func refetchKeepsThePastedLinkOnlyOffCanonical() {
     let pasted = URL(string: "https://short.link/x?utm_source=feed")!
     let canonical = URL(string: "https://example.com/a")!
-    // The pasted request re-stamps the link, so a changed article keeps it.
     #expect(ArticleIngress.originalForRefetch(request: pasted, canonical: canonical) == pasted)
-    // The canonical request or retry carries nothing: no dead link returns.
     #expect(ArticleIngress.originalForRefetch(request: canonical, canonical: canonical) == nil)
-    // Host case alone still reads as canonical.
     let upperHost = URL(string: "https://EXAMPLE.com/a")!
     #expect(ArticleIngress.originalForRefetch(request: upperHost, canonical: canonical) == nil)
-    // Default port, fragment and escape case alone still read as canonical.
     #expect(ArticleIngress.originalForRefetch(
         request: URL(string: "https://example.com:443/a")!, canonical: canonical) == nil)
     #expect(ArticleIngress.originalForRefetch(
@@ -220,16 +213,12 @@ func liveFetchOfOneArticle() async throws {
     #expect(ArticleIngress.originalForRefetch(
         request: URL(string: "https://example.com/%2b")!,
         canonical: URL(string: "https://example.com/%2B")!) == nil)
-    // Any query difference still stamps: stripping it can fetch a
-    // different resource, so the pasted variant is kept.
     #expect(ArticleIngress.originalForRefetch(
         request: URL(string: "https://example.com/a?utm_source=feed")!,
         canonical: URL(string: "https://example.com/a")!) == URL(string: "https://example.com/a?utm_source=feed")!)
-    // Unreserved escapes agree with the canonical identity: %7E is ~.
     #expect(ArticleIngress.originalForRefetch(
         request: URL(string: "https://example.com/%7Euser")!,
         canonical: URL(string: "https://example.com/~user")!) == nil)
-    // No canonical on file (pasted row): the request link is the keeper.
     #expect(ArticleIngress.originalForRefetch(request: pasted, canonical: nil) == pasted)
 }
 

@@ -48,7 +48,7 @@
       "minimum": 0
     },
     "validation_failures": {
-      "description": "Sentences that are not exact slices of their block text. Must be 0; the builder exits non-zero without writing otherwise.",
+      "description": "Count of sentences that are not exact slices of their block text. The builder records the count; it does not fail or block playback.",
       "type": "integer",
       "minimum": 0
     },

@@ -2,8 +2,6 @@ import ReadLaterCore
 import ReadLaterStore
 import ReadLaterUI
 
-/// Feeds `LibraryView` from the app model. An action maps its row back to the
-/// store position with the same entry key, so it reaches the article shown.
 @MainActor
 final class LibraryAdapter: LibraryProvider {
     private let model: AppModel

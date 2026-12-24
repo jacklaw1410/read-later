@@ -1,13 +1,7 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import ReadLaterCore
 
-/// Deterministic long article seeded for the Reader-open performance gate.
-///
-/// The block count and prose length match a long extracted article so eager
-/// full-document rendering creates enough platform text controls to stand well
-/// above the benchmark noise floor. Seeding runs at launch and is outside the
-/// measured `reader.open` interval.
 enum LongArticleFixture {
     static let title = "Long Article Performance Fixture"
     static let blockCount = 480

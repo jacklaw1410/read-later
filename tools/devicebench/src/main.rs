@@ -1,13 +1,3 @@
-//! devicebench: record the Mac microphone and measure the reader on the phone.
-//!
-//! Commands (see README.md for the protocol):
-//!   record  --seconds S --out FILE.wav [--device NAME]
-//!   onsets  --wav FILE.wav [--min 0.01]
-//!   align   --telemetry FILE.jsonl --wav FILE.wav [--session ID] [--silence 0.3]
-//!           (--oplog FILE.jsonl is accepted as a legacy alias)
-//!           [--clock-session ID] [--click-factor 8] [--quiet-factor 1.5]
-//!   gen     --out FILE.wav --times 1.0,2.0 --seconds S [--rate 48000]
-
 mod align;
 mod detect;
 mod record;
@@ -40,32 +30,19 @@ const USAGE: &str = "usage:
   devicebench align --oplog FILE.jsonl ...        (legacy alias for --telemetry)
   devicebench gen --out FILE.wav --times 1.0,2.0 --seconds S [--rate 48000]";
 
-/// Spacing tolerance for every click after the first. The first click's late
-/// start has its own wider window (`align::FIRST_STEP_TOLERANCE`). Later
-/// spacings in a clean run agree within about 15 ms.
 const SPACING_TOLERANCE: f64 = 0.03;
 
-/// Onsets closer than this belong to one click. A 10 ms click spans about 25 ms.
 const CLUSTER_GAP: f64 = 0.05;
 
-/// How long after a pause the quiet level is read, in seconds. A held pause
-/// leaves most of this window quiet.
 const QUIET_WINDOW: f64 = 6.0;
 
-/// A scrub restart goes quiet for at least this long before sound returns.
 const SCRUB_QUIET_S: f64 = 0.05;
 
-/// The restart's quiet run must begin within this many seconds of the commit.
-/// A later quiet run is a pause in the speech, not the restart.
 const SCRUB_STOP_WINDOW_S: f64 = 0.5;
 
-/// A sentence onset must follow this many seconds of quiet, and fall within
-/// this many seconds after the `speech.utterance_start` event.
 const UTTERANCE_QUIET_S: f64 = 0.05;
 const UTTERANCE_WINDOW_S: f64 = 0.5;
 
-/// The thresholds one align run uses. The silence level for a pause is the
-/// quiet level of its window times `quiet_factor`, never below `silence`.
 #[derive(Clone, Copy)]
 struct Levels {
     click: f32,
@@ -191,9 +168,6 @@ fn cmd_align(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Aligns sessions on the wall clock of one clock session. Use it when the
-/// taps and the clicks come from different app launches. Each launch has its
-/// own `t` origin, but `iso` is the phone's wall clock and is shared.
 fn align_by_wall(
     events: &[align::TelemetryEvent],
     env: &detect::Envelope,
@@ -239,9 +213,6 @@ fn align_by_wall(
     Ok(())
 }
 
-/// Prints each click's residual to stderr, in milliseconds.
-/// Wall-clock second the recording started, from its JSON sidecar. None when
-/// the sidecar is missing or has no `started_unix`, for example for older recordings.
 fn recording_start(wav: &Path) -> Option<f64> {
     let text = std::fs::read_to_string(wav.with_extension("json")).ok()?;
     serde_json::from_str::<serde_json::Value>(&text)
@@ -259,8 +230,6 @@ fn print_residuals(markers: &[(f64, f64)], clicks: &[f64], offset: f64, wall: bo
     }
 }
 
-/// Prints one event row: the response in milliseconds, and for a pause or a scrub the
-/// silence level used. A response of `none` means no quiet run was found.
 fn print_event(env: &detect::Envelope, session: &str, e: &align::TelemetryEvent, rec_t: f64, levels: Levels) {
     let (response, level) = respond(env, &e.event, rec_t, levels);
     if e.event == "scrub.commit" && response.is_none() {
@@ -270,8 +239,6 @@ fn print_event(env: &detect::Envelope, session: &str, e: &align::TelemetryEvent,
     println!("{session},{},{:.4},{rec_t:.4},{response_ms},{level}", e.event, e.t);
 }
 
-/// Says on stderr why a scrub has no restart: where the first quiet run after
-/// the commit starts, and whether sound follows it. The CSV keeps its columns.
 fn explain_scrub(env: &detect::Envelope, rec_t: f64, levels: Levels) {
     let level = quiet_level(env, rec_t, levels);
     let note = match detect::silence_after(env, rec_t, level, SCRUB_QUIET_S) {
@@ -290,10 +257,6 @@ fn explain_scrub(env: &detect::Envelope, rec_t: f64, levels: Levels) {
     eprintln!("# scrub at {rec_t:.4} s: no restart within {} s; {note}", levels.stop_window_s);
 }
 
-/// The response of one event, and the silence level used for a pause or a scrub
-/// ("" for other events). A pause ends at the first quiet run that follows it.
-/// A scrub ends when the sentence it restarts sounds again. Both levels follow
-/// the recording, not only its head.
 fn respond(env: &detect::Envelope, event: &str, rec_t: f64, levels: Levels) -> (Option<f64>, String) {
     match event {
         "tap.pause" => {
@@ -325,8 +288,6 @@ fn respond(env: &detect::Envelope, event: &str, rec_t: f64, levels: Levels) -> (
     }
 }
 
-/// The level below which the audio counts as quiet after `rec_t`: the quiet
-/// level of the window times `quiet_factor`, never below the silence level.
 fn quiet_level(env: &detect::Envelope, rec_t: f64, levels: Levels) -> f32 {
     let quiet = detect::quantile(env, rec_t, QUIET_WINDOW, 0.10);
     (quiet * levels.quiet_factor).max(levels.silence)
@@ -343,7 +304,7 @@ fn cmd_gen(args: &[String]) -> Result<(), String> {
     let mut samples = vec![0.0f32; (seconds * rate as f64) as usize];
     for at in times {
         let start = (at * rate as f64) as usize;
-        let len = rate as usize / 100; // 10 ms
+        let len = rate as usize / 100;
         for i in 0..len {
             if let Some(slot) = samples.get_mut(start + i) {
                 *slot = (0.8 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate as f64).sin()) as f32;
@@ -357,13 +318,6 @@ fn cmd_gen(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod baseline_repro_tests {
-    //! Replays the filed baseline numbers from the surviving /tmp recordings.
-    //!
-    //! The telemetry logs that fixed the clock offset are gone (see results.md: only
-    //! /tmp WAVs survive), so this test takes the filed `rec_t` anchors from
-    //! the CSVs and re-runs the detection rule on the WAV at each anchor. It
-    //! proves the detector deterministically reproduces the filed M2/M3/M4
-    //! response values. It skips when the /tmp files are absent.
 
     use super::*;
     use std::path::Path;
@@ -372,9 +326,6 @@ mod baseline_repro_tests {
         wav: &'static str,
         csv: &'static str,
         click_factor: f32,
-        /// Whether to assert tap.play rows strictly. The M2 CSVs were made
-        /// with two click factors (rr-3 vs rr-4 play rows differ), which was
-        /// not recorded, so M2 play rows are reported, not asserted.
         strict_play: bool,
     }
 
@@ -462,7 +413,6 @@ mod baseline_repro_tests {
     #[test]
     fn baseline_numbers_reproduce_from_recordings() {
         let cases = [
-            // Filed M2: median 133 to 173 ms, range 10 to 485 ms, 2 batches of 12.
             Case {
                 wav: "/tmp/m2-rerun.wav",
                 csv: "/tmp/rr4-43C4625A.csv",
@@ -475,7 +425,6 @@ mod baseline_repro_tests {
                 click_factor: 8.0,
                 strict_play: false,
             },
-            // Filed M3: 422 to 435 ms tap-to-sound; M4 best recording, 4 of 20 restarts.
             Case {
                 wav: "/tmp/m4-rerun6.wav",
                 csv: "/tmp/m4-rerun6-final.csv",
@@ -500,7 +449,6 @@ mod baseline_repro_tests {
 
     #[test]
     fn filed_m2_medians_match_the_csvs() {
-        // Guards the arithmetic behind F23: batch medians 133.4 and 172.9 ms.
         for (csv, want) in [("/tmp/rr-3.csv", 133.4), ("/tmp/rr4-43C4625A.csv", 172.9)] {
             if !Path::new(csv).exists() {
                 eprintln!("baseline_repro: skip median check for {csv}");

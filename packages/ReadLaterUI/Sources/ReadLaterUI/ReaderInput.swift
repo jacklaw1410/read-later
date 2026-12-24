@@ -1,7 +1,5 @@
 import ReadLaterCore
 
-/// One block's reader inputs. `washCursor` is the block-local wash position;
-/// a block never reads the document-wide wash index.
 public struct ReaderBlockInput: Identifiable {
     public let block: Block
     public let slots: [WordSlot]
@@ -23,9 +21,6 @@ public struct ReaderBlockInput: Identifiable {
     }
 }
 
-/// The pure Reader input value. It carries article-wide data and one input
-/// per rendered block. The document-wide wash model stays outside this value;
-/// each block receives only its own cursor.
 public struct ReaderInput {
     public let document: Document
     public let blockRoles: BlockRoles

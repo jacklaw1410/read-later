@@ -3,10 +3,6 @@ import AppKit
 @testable import ReadLaterUI
 import XCTest
 
-/// #94: the footnote marker needs a real 44 pt target over the drawn
-/// superscript. The control is an AppKit subview of the text view, so it is
-/// hit-tested in the same coordinate space that draws the run. These pin the
-/// target and the control the text view installs for it.
 @MainActor
 final class FootnoteMarkerControlTests: XCTestCase {
     func test_markerHitRectIsTheGrownTarget() {
@@ -59,9 +55,6 @@ final class FootnoteMarkerControlTests: XCTestCase {
     }
 
     private func makeTextView() -> _WashedTextView {
-        // Narrow enough that the body wraps: the marker then sits on a later
-        // line, so the target must follow the glyphs rather than the block's
-        // first line.
         let textView = _WashedTextView(usingTextLayoutManager: false)
         textView.frame = NSRect(x: 0, y: 0, width: 120, height: 200)
         textView.textContainerInset = .zero
@@ -73,8 +66,6 @@ final class FootnoteMarkerControlTests: XCTestCase {
             string: body,
             attributes: [.font: NSFont.systemFont(ofSize: 17)]
         )
-        // Matches `applyBaseStyle`: the marker is a thin space plus the
-        // superscript digit, appended after the body text.
         composed.append(NSAttributedString(
             string: "\u{2009}1",
             attributes: [.font: NSFont.systemFont(ofSize: 11)]

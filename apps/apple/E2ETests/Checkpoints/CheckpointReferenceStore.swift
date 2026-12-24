@@ -10,8 +10,6 @@ import UIKit
 private typealias CheckpointImage = UIImage
 #endif
 
-/// One E2E venue. Behaviour checkpoints are keyed by venue, not appearance,
-/// because each journey runs under one deterministic appearance per venue.
 enum CheckpointVenue: String, Sendable {
     case macos
     case ios
@@ -25,10 +23,6 @@ enum CheckpointVenue: String, Sendable {
     }
 }
 
-/// Snapshot-update selector for behaviour checkpoints. Verify is the default
-/// and never writes a reference. The flag matches the visual suite so one
-/// update step can refresh both baseline sets. Select tests with XCTest
-/// `-only-testing:`; a selected test updates all checkpoints it captures.
 struct CheckpointSelection: Sendable {
     static let updateKey = "READ_LATER_UPDATE_SNAPSHOTS"
 
@@ -65,9 +59,6 @@ enum CheckpointUpdate: Equatable {
     case compared(CheckpointComparison)
 }
 
-/// Reads, updates and compares behaviour baselines under
-/// `E2ETests/__Snapshots__/<venue>/<checkpoint>.png`. Verify mode is
-/// structurally unable to write.
 struct CheckpointReferenceStore {
     let root: URL
 

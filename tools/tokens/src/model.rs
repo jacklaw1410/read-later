@@ -1,14 +1,6 @@
-//! The token document, as declared in `design/tokens.json`.
-//!
-//! Every role map keeps JSON order, so a generated file lists roles in the
-//! order a person wrote them. Field names match the JSON exactly, including
-//! the camel-case ones.
-
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-/// A role map keeps JSON order: a generated file lists roles as a person wrote
-/// them, not in alphabetical order.
 pub type Roles<T> = IndexMap<String, T>;
 
 #[derive(Deserialize)]
@@ -39,13 +31,10 @@ pub struct ColorRole {
     pub dark: ColorRef,
     #[serde(default)]
     pub description: String,
-    /// `provisional` says the value is a mock. Every emitter marks it, so a
-    /// platform team cannot read it as settled.
     #[serde(default)]
     pub status: Option<String>,
 }
 
-/// A role points at a primitive, or at a primitive plus an alpha.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum ColorRef {
@@ -78,11 +67,8 @@ pub struct TypeRole {
     pub weight: String,
     #[serde(rename = "monospacedDigit", default)]
     pub monospaced_digit: bool,
-    /// Letter spacing in em. Em, not points: a chip that scales with the system
-    /// text size must keep its tracking.
     #[serde(default)]
     pub tracking: Option<f64>,
-    /// `uppercase` is a display rule, not a text transform.
     #[serde(rename = "case", default)]
     pub case_rule: Option<String>,
     #[serde(default)]
@@ -104,21 +90,15 @@ pub struct ScalarRole {
 pub struct MotionRole {
     pub duration: u32,
     pub curve: Curve,
-    /// What the motion drives. The specimen names the trigger from here, so
-    /// the page cannot invent one.
     #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub status: Option<String>,
 }
 
-/// A named curve plus the numbers behind it. The name is for reading; the
-/// points are for building. A platform that only gets a name picks its own
-/// default, and four defaults are four feels.
 #[derive(Deserialize)]
 pub struct Curve {
     pub name: String,
-    /// `[x1, y1, x2, y2]`. Absent for `linear`.
     #[serde(default)]
     pub cubic: Option<[f64; 4]>,
 }

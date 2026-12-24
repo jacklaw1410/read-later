@@ -1,19 +1,7 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import Foundation
 import ReadLaterCore
 
-/// A voice with a clock but no audio. It emits the same `SpokenWordRange` the
-/// synthesizer emits, so the wash, the progress store, the player bar and the
-/// pause/resume contract run unchanged.
-///
-/// Used by `--debug.voice=scripted`. The interval is a fixed number of
-/// milliseconds per word divided by the speed, so a speed adjustment is visible in
-/// the state without making a test wait on real speech.
-///
-/// `Sentence.offset` counts Characters; the block text is not available here,
-/// so it is used as a UTF-16 offset. The two agree for the bundled article and
-/// for raw-text fixtures, which are all in the basic plane. A corpus with
-/// characters outside it would need the block text as well.
 @MainActor
 final class ScriptedSpeechController: SpeechController {
     var onWord: ((SpokenWordRange) -> Void)?
@@ -45,8 +33,6 @@ final class ScriptedSpeechController: SpeechController {
     }
 
     func warmUp() {
-        // No synthesizer to pre-warm. The first press starts at once, which is
-        // what the reader sees with a warm system voice.
     }
 
     func speak(sentences: [(blockID: Int, sentence: Sentence)], prefetch: Int) {
@@ -122,8 +108,6 @@ final class ScriptedSpeechController: SpeechController {
         state == .speaking || state == .paused
     }
 
-    // MARK: - Clock
-
     private func startTask() {
         task?.cancel()
         let interval = max(
@@ -146,8 +130,6 @@ final class ScriptedSpeechController: SpeechController {
                     )
                 )
                 self.cursor += 1
-                // Yield between words so the run loop can draw and the test
-                // can tap. Cancellation stops the loop at the next check.
                 try? await Task.sleep(for: .milliseconds(interval))
             }
         }

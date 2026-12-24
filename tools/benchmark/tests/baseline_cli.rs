@@ -1,6 +1,3 @@
-//! CLI seam for the `baseline` command: JSON records in, a JSON baseline
-//! record and classification out, exit code and printed report visible.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -88,8 +85,6 @@ impl Fixture {
         path
     }
 
-    /// Writes `count` clean window records (centers cycling 98..102 ms) and
-    /// one current record, then runs the command.
     fn run(
         &self,
         name: &str,
@@ -168,8 +163,6 @@ fn writes_a_baseline_and_classification_and_prints_the_report() {
     assert!((aggregate["effect_floor"].as_f64().unwrap() - 0.005).abs() < 1e-12);
     assert!(aggregate["threshold"].as_f64().unwrap() >= 0.005);
     assert!(aggregate["p95"].as_f64().unwrap() > aggregate["center"].as_f64().unwrap());
-    // The portable record renders through the existing render path: the
-    // center rides in the row mean and the limits stay unbounded.
     assert!((baseline["rows"][0]["samples"]["mean"].as_f64().unwrap() - 0.100).abs() < 1e-9);
     assert_eq!(
         baseline["threshold"]["max_percent_regression"],
@@ -273,7 +266,6 @@ fn incomplete_inputs_fail_the_command() {
             .unwrap()
     };
 
-    // A current record with only three journey fixtures.
     let clean = window_paths("clean", &|text| text.to_string());
     let current3 = fixture.write(
         "current-3.json",
@@ -287,7 +279,6 @@ fn incomplete_inputs_fail_the_command() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // A window record missing gated rows.
     let partial = window_paths("partial", &|text| truncated(text, 2));
     let current = fixture.write(
         "current-ok.json",
@@ -304,7 +295,6 @@ fn incomplete_inputs_fail_the_command() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // An empty current record is a missing measurement, not inconclusive.
     let empty = fixture.write(
         "current-empty.json",
         &truncated(&record(9999, 59, REGIME, &[0.100; 4], 0.002), 0),
@@ -333,7 +323,6 @@ fn hard_error_paths_fail_the_command() {
     let window = fixture.write("window.json", &record(1000, 1, REGIME, &[0.100; 4], 0.002));
     let window = window.to_string_lossy().into_owned();
 
-    // Missing record file.
     let output = run(&[
         "--records".into(),
         fixture
@@ -350,7 +339,6 @@ fn hard_error_paths_fail_the_command() {
     ]);
     assert!(!output.status.success());
 
-    // Malformed record file.
     let malformed = fixture.write("malformed.json", "not json");
     let output = run(&[
         "--records".into(),
@@ -364,7 +352,6 @@ fn hard_error_paths_fail_the_command() {
     ]);
     assert!(!output.status.success());
 
-    // Missing --current.
     let output = run(&[
         "--records".into(),
         window.clone(),
@@ -375,7 +362,6 @@ fn hard_error_paths_fail_the_command() {
     ]);
     assert!(!output.status.success());
 
-    // Unknown flag.
     let output = run(&[
         "--records".into(),
         window.clone(),
@@ -390,8 +376,6 @@ fn hard_error_paths_fail_the_command() {
     ]);
     assert!(!output.status.success());
 
-    // Empty records list: no window recorded yet. The command succeeds with
-    // an inconclusive classification over a zero-run window.
     let output = run(&[
         "--records".into(),
         String::new(),

@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// The primary action: a slate fill with white text, full width, 44 pt tall.
-///
-/// A `ButtonStyle` rather than modifiers on each `Button`, because macOS draws
-/// its own chrome inside a button whose label is only styled. The style owns the
-/// label's frame, so the fill and the hit area cannot disagree.
 public struct PrimaryActionButtonStyle: ButtonStyle {
     public init() {}
 
@@ -13,9 +8,6 @@ public struct PrimaryActionButtonStyle: ButtonStyle {
     }
 }
 
-/// Reads `isEnabled` from the environment, which a `ButtonStyle` cannot do
-/// directly. Disabled is the `btn-disabled` look in the settled prototype:
-/// surface fill, secondary ink, hairline border.
 private struct PrimaryActionBody: View {
     let configuration: ButtonStyle.Configuration
     @Environment(\.isEnabled) private var isEnabled
@@ -40,7 +32,6 @@ private struct PrimaryActionBody: View {
     }
 }
 
-/// A secondary action: card surface, one hairline border, ink text.
 public struct SecondaryActionButtonStyle: ButtonStyle {
     public init() {}
 

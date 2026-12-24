@@ -4,29 +4,19 @@ import FoundationNetworking
 #endif
 import ReadLaterCore
 
-/// Where an Entry request came from. The raw value is the `source` field on
-/// Reader Telemetry; only these five values can be recorded.
 public enum EntrySource: String, Sendable {
-    /// A link typed into the field.
     case link
-    /// A link put into the field by the clipboard button.
     case clipboard
-    /// Article text entered in text mode.
     case rawText
-    /// The bundled demo article.
     case sample
-    /// A saved place opened from the Library.
     case library
 }
 
-/// What the entry screen accepts. The screen picks one case from its
-/// segmented control, so one open never reads both fields.
 public enum IngressInput: Equatable, Sendable {
     case link(String)
     case text(String)
 }
 
-/// Why an ingress stopped, in the terms the entry screen shows.
 public enum IngressError: Error, Equatable, Sendable {
     case empty
     case badLink
@@ -37,8 +27,6 @@ public enum IngressError: Error, Equatable, Sendable {
     case failed
     case offline(String)
 
-    /// The line under the progress rule. No line tells the reader to do
-    /// something the screen cannot do.
     public var message: String {
         switch self {
         case .empty: return "nothing to open — paste a link or text"
@@ -52,20 +40,13 @@ public enum IngressError: Error, Equatable, Sendable {
         }
     }
 
-    /// True when the page answered but the answer is a wall. The entry screen
-    /// keeps the URL in the field so the reader can paste text instead.
     public var isWall: Bool {
         if case .walled = self { return true }
         return false
     }
 }
 
-/// Turns a link or pasted text into a document, or into the reason it stopped.
-///
-/// The order is the entry screen's order: fetch, then extract, then build the
-/// spoken plan. Raw text skips the fetch.
 public enum ArticleIngress {
-    /// The whole path, for a caller that does not show progress.
     public static func document(
         from input: IngressInput,
         telemetry: TelemetryHub,
@@ -88,7 +69,6 @@ public enum ArticleIngress {
         }
     }
 
-    /// The URL a link field holds, or nil when the field is not a link.
     public static func linkURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -138,14 +118,6 @@ public enum ArticleIngress {
         }
     }
 
-    /// Which pasted link a refetch carries. The request URL when it is not
-    /// the canonical one (the pasted short link), else nil: the canonical
-    /// retry must not re-stamp the dead link it just rescued, and a plain
-    /// canonical open carries nothing to keep. Compared normalized with
-    /// the query significant: scheme/host case, default port, fragment
-    /// and `%XX` case never count as different, but any query difference
-    /// does — stripping a tracking key can fetch a different resource
-    /// (§2), so the pasted variant is always kept.
     public static func originalForRefetch(request: URL, canonical: URL?) -> URL? {
         guard let canonical else { return request }
         guard let req = normalizedForRefetch(request), let can = normalizedForRefetch(canonical)
@@ -153,11 +125,6 @@ public enum ArticleIngress {
         return req == can ? nil : request
     }
 
-    /// Normalizes for the refetch comparison only. Lowercases scheme and
-    /// host, drops the default port and the fragment (both already
-    /// dropped in the canonical identity), and runs the shared encoding
-    /// normalizer so `%7E` vs `~` and `%2b` vs `%2B` never count as
-    /// different. The query stays untouched and significant.
     private static func normalizedForRefetch(_ url: URL) -> URLComponents? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = parts.scheme?.lowercased()
@@ -177,15 +144,12 @@ public enum ArticleIngress {
         return parts
     }
 
-    /// Pasted text needs no page, but its plan build, invariant and hash take
-    /// the same trip off the caller's executor as a fetched page.
     public static func pasted(_ text: String, telemetry: TelemetryHub) async -> Result<Document, IngressError> {
         await Ingest.offCaller {
             pastedBody(text, telemetry: telemetry)
         }
     }
 
-    /// The paste body, run by `pasted` on a background task.
     static func pastedBody(_ text: String, telemetry: TelemetryHub) -> Result<Document, IngressError> {
         guard let document = PasteLoader.document(from: text, title: nil) else {
             return .failure(.empty)

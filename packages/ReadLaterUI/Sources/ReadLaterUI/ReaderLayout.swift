@@ -1,7 +1,6 @@
 import Foundation
 import ReadLaterCore
 
-/// Stable identity for one slot in the Reader document.
 enum ReaderSlotID: Hashable, Sendable {
     case header
     case block(Int)
@@ -9,8 +8,6 @@ enum ReaderSlotID: Hashable, Sendable {
     case note(Int)
 }
 
-/// The kind of content a slot carries. It drives deterministic height
-/// estimation and keeps the layout value independent of SwiftUI.
 enum ReaderSlotKind: Equatable, Sendable {
     case header
     case block(BlockKind)
@@ -18,20 +15,15 @@ enum ReaderSlotKind: Equatable, Sendable {
     case note
 }
 
-/// One measured slot height tagged with the column width that produced it, so
-/// stale reports from an earlier layout cannot corrupt the current width.
 struct ReaderSlotMeasurement: Equatable, Sendable {
     var height: CGFloat
     var width: CGFloat
 }
 
-/// One ordered item supplied to `ReaderLayout`.
 struct ReaderLayoutItem: Equatable, Sendable {
     let id: ReaderSlotID
     let kind: ReaderSlotKind
     let text: String
-    /// A tracking pixel renders no content, so its estimate is zero until a
-    /// real measurement arrives.
     let isTrackingPixel: Bool
 
     init(
@@ -47,11 +39,6 @@ struct ReaderLayoutItem: Equatable, Sendable {
     }
 }
 
-/// Pure vertical geometry and windowed-rendering state for one open Reader
-/// document. It owns ordered slots, estimated and measured heights, anchor
-/// correction, width invalidation, Wash visibility frames, and scroll targets.
-/// It owns no SwiftUI views, platform scroll state, playback state, or Wash
-/// state.
 struct ReaderLayout: Equatable, Sendable {
     struct Metrics: Equatable, Sendable {
         var maxLineWidth: CGFloat
@@ -67,12 +54,8 @@ struct ReaderLayout: Equatable, Sendable {
         var blockSpacing: CGFloat
         var noteSpacing: CGFloat
         var notesHeadingTopPadding: CGFloat
-        /// Prepared overscan on each side, as a multiple of viewport height.
         var preparedOverscanFraction: CGFloat = 1
-        /// Distance from a mounted edge before the window recentres, as a
-        /// multiple of viewport height.
         var hysteresisFraction: CGFloat = 0.25
-        /// Minimum prepared and hysteresis distances for very short viewports.
         var minimumOverscan: CGFloat = 80
         var minimumHysteresis: CGFloat = 60
     }
@@ -107,23 +90,15 @@ struct ReaderLayout: Equatable, Sendable {
     private(set) var columnOriginX: CGFloat
     private(set) var slots: [Slot]
     private(set) var contentHeight: CGFloat
-    /// Indices into `slots` intersecting the viewport.
     private(set) var visibleRange: Range<Int>?
-    /// Indices into `slots` intersecting the prepared window, including
-    /// overscan, held with hysteresis so small scroll ticks change no IDs.
     private(set) var preparedRange: Range<Int>?
-    /// Source-compatible name for the prepared window. Actual mounted slots
-    /// are tracked by `ReaderMountState` in the view.
     var mountedRange: Range<Int>? { preparedRange }
-    /// Measured heights keyed by both slot ID and column width. Entries for
-    /// other widths stay cached so returning to a width restores positions.
     private var measuredHeights: [MeasurementKey: CGFloat]
     private var slotIndexByID: [ReaderSlotID: Int]
     private(set) var isScrubbing: Bool
     private(set) var scrubTarget: ReaderSlotID?
     private(set) var previewOffset: CGFloat?
     private(set) var stickyRange: Range<Int>?
-    /// Slot kept fixed while post-Scrub mounts report measured heights.
     private(set) var scrollAnchor: ReaderSlotID?
 
     init(
@@ -155,13 +130,13 @@ struct ReaderLayout: Equatable, Sendable {
         rebuildSlots()
         if let anchor, let target = scrollTarget(for: anchor) {
             self.offset = target
+            self.scrollAnchor = anchor
         } else {
             self.offset = clampedOffset(max(0, offset))
         }
         refreshRanges(force: true, preserveMounted: false)
     }
 
-    /// Number of slots measured at the current column width.
     var measuredSlotCount: Int {
         slots.lazy.filter(\.isMeasured).count
     }
@@ -181,7 +156,6 @@ struct ReaderLayout: Equatable, Sendable {
         return Array(slots[range])
     }
 
-    /// Source-compatible aliases for the prepared window.
     var mountedIDs: [ReaderSlotID] { preparedIDs }
     var mountedSlots: [Slot] { preparedSlots }
 
@@ -201,7 +175,6 @@ struct ReaderLayout: Equatable, Sendable {
 
     func isMounted(_ id: ReaderSlotID) -> Bool { isPrepared(id) }
 
-    /// Content-space frame for a slot, used by Wash visibility and scrolling.
     func frame(of id: ReaderSlotID) -> CGRect? {
         guard let slot = slot(for: id) else { return nil }
         return CGRect(
@@ -212,15 +185,12 @@ struct ReaderLayout: Equatable, Sendable {
         )
     }
 
-    /// Viewport-top offset that centres the slot and clamps to the document.
     func scrollTarget(for id: ReaderSlotID) -> CGFloat? {
         guard let slot = slot(for: id) else { return nil }
         let maxOffset = max(0, contentHeight - viewportHeight)
         return min(max(slot.midY - viewportHeight / 2, 0), maxOffset)
     }
 
-    /// Whether the Wash slot's centre sits inside the viewport. A missing
-    /// frame or unmeasured viewport stays visible, matching the old surface.
     func isWashVisible(
         _ id: ReaderSlotID?,
         offset: CGFloat? = nil,
@@ -234,9 +204,6 @@ struct ReaderLayout: Equatable, Sendable {
         )
     }
 
-    /// Updates viewport size and live scroll offset. A width change keeps the
-    /// width-keyed height cache, recomputes estimates for the new column width,
-    /// and preserves the top visible reading position around its slot anchor.
     @discardableResult
     mutating func setViewport(width: CGFloat, height: CGFloat, offset: CGFloat) -> Bool {
         let newWidth = max(0, width)
@@ -284,8 +251,6 @@ struct ReaderLayout: Equatable, Sendable {
         setViewport(width: width, height: viewportHeight, offset: offset)
     }
 
-    /// Updates the scroll offset and advances or recentres the mounted window
-    /// only when the visible range crosses a prepared boundary.
     @discardableResult
     mutating func setOffset(_ newOffset: CGFloat) -> Bool {
         let clamped = clampedOffset(max(0, newOffset))
@@ -302,8 +267,6 @@ struct ReaderLayout: Equatable, Sendable {
             || visibleRange != oldVisible
     }
 
-    /// Records one batched measurement report from the mounted slots. Returns
-    /// the scroll correction needed to keep the top visible slot still.
     @discardableResult
     mutating func recordMeasuredHeight(
         _ height: CGFloat,
@@ -344,11 +307,14 @@ struct ReaderLayout: Equatable, Sendable {
         }
 
         let oldOffset = offset
-        let oldAnchor = scrollAnchor.flatMap { slot(for: $0) } ?? topVisibleSlot(at: offset)
+        let anchorID = scrollAnchor
+        let oldAnchor = anchorID.flatMap { slot(for: $0) } ?? topVisibleSlot(at: offset)
         let oldAnchorMinY = oldAnchor?.minY
         rebuildSlots()
 
-        if let oldAnchor, let oldAnchorMinY, let newAnchor = slot(for: oldAnchor.id) {
+        if let anchorID, let target = scrollTarget(for: anchorID) {
+            offset = target
+        } else if let oldAnchor, let oldAnchorMinY, let newAnchor = slot(for: oldAnchor.id) {
             let correction = newAnchor.minY - oldAnchorMinY
             let desired = offset + correction
             offset = clampedOffset(desired)
@@ -360,25 +326,15 @@ struct ReaderLayout: Equatable, Sendable {
         return HeightChange(changed: true, offsetCorrection: appliedCorrection)
     }
 
-    /// Jumps directly to a slot without mounting blocks between the source and
-    /// destination. Returns the centred, clamped target offset.
     @discardableResult
     mutating func scroll(to id: ReaderSlotID) -> CGFloat? {
         guard let target = scrollTarget(for: id) else { return nil }
-        if scrollAnchor != id {
-            scrollAnchor = nil
-        }
+        scrollAnchor = id
         offset = target
         refreshRanges(force: true, preserveMounted: false)
         return target
     }
 
-    /// Prepares a slot targeted by accessibility focus or navigation. An
-    /// unmounted target jumps directly to the centred, clamped destination and
-    /// becomes the scroll anchor while its height settles. The prepared window
-    /// always includes the target and its immediate neighbours so the next
-    /// accessibility target is mounted before focus reaches it. Returns the new
-    /// offset when the viewport moved.
     @discardableResult
     mutating func accessibilityTarget(_ id: ReaderSlotID, margin: Int = 1) -> CGFloat? {
         guard let index = slotIndexByID[id] else { return nil }
@@ -402,8 +358,6 @@ struct ReaderLayout: Equatable, Sendable {
         return movedOffset
     }
 
-    /// Clears geometry, measurements, window, and Scrub state for a new
-    /// document while keeping the current viewport size.
     mutating func reset(items newItems: [ReaderLayoutItem], anchor: ReaderSlotID? = nil) {
         items = newItems
         measuredHeights.removeAll()
@@ -417,15 +371,13 @@ struct ReaderLayout: Equatable, Sendable {
         rebuildSlots()
         if let anchor, let target = scrollTarget(for: anchor) {
             offset = target
+            scrollAnchor = anchor
         } else {
             offset = 0
         }
         refreshRanges(force: true, preserveMounted: false)
     }
 
-    // MARK: - Scrub window
-
-    /// Starts a sticky working range around the current mounted area.
     mutating func beginScrubbing() {
         guard !isScrubbing else { return }
         isScrubbing = true
@@ -435,9 +387,6 @@ struct ReaderLayout: Equatable, Sendable {
         scrollAnchor = nil
     }
 
-    /// Coalesces a Scrub preview target without changing the mounted range.
-    /// Repeated calls keep only the newest destination. Returns the preview
-    /// offset the Reader may show without preparing intermediate blocks.
     @discardableResult
     mutating func previewScrub(to id: ReaderSlotID) -> CGFloat? {
         guard isScrubbing, let target = scrollTarget(for: id) else { return nil }
@@ -446,9 +395,6 @@ struct ReaderLayout: Equatable, Sendable {
         return target
     }
 
-    /// Commits the last previewed destination. The destination window mounts
-    /// directly, retaining a bounded sticky range around nearby earlier
-    /// previews while the gesture is active.
     @discardableResult
     mutating func commitScrub() -> CGFloat? {
         guard let target = scrubTarget, let targetOffset = scrollTarget(for: target) else {
@@ -474,7 +420,6 @@ struct ReaderLayout: Equatable, Sendable {
         return targetOffset
     }
 
-    /// Releases the sticky range after the Scrub gesture ends.
     mutating func endScrubbing() {
         guard isScrubbing else { return }
         isScrubbing = false
@@ -483,8 +428,6 @@ struct ReaderLayout: Equatable, Sendable {
         stickyRange = nil
         refreshRanges(force: true, preserveMounted: false)
     }
-
-    // MARK: - Geometry
 
     private var preparedOverscan: CGFloat {
         max(metrics.minimumOverscan, viewportHeight * metrics.preparedOverscanFraction)
@@ -769,8 +712,6 @@ struct ReaderLayout: Equatable, Sendable {
     }
 }
 
-/// Whether the wash slot sits inside the viewport. Both platforms read the
-/// same layout frame and offsets, so the rule lives in one place.
 enum ReaderWashVisibility {
     static func isVisible(
         washFrame: CGRect?,

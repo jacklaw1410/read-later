@@ -1,8 +1,6 @@
 import CGzip
 import Foundation
 
-/// Thin Swift wrapper over the zlib streaming calls. The app never shells
-/// out to gunzip; the index builder and the tests both go through here.
 public enum GzipError: Error, Sendable, Equatable {
     case failed(String)
 }
@@ -36,8 +34,6 @@ public enum Gzip {
         }
     }
 
-    /// Reads a NUL-terminated C error buffer. The C side always writes one,
-    /// so the bytes before the first zero are the message.
     private static func message(from buffer: [CChar]) -> String {
         let bytes = buffer.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }
         return String(decoding: bytes, as: UTF8.self)

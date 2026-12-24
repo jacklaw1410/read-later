@@ -2,11 +2,7 @@ import Foundation
 import Testing
 @testable import ReadLaterCore
 
-/// Guards the measurement vocabulary. A duplicate name makes a trace and an
-/// export disagree; a constant with no production call site is dead vocabulary.
 struct TelemetryNameTests {
-    /// The repo root, from this file's path:
-    /// Tests/ReadLaterCoreTests/X.swift -> packages/ReadLaterCore -> packages -> root.
     private static let repoRoot: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
