@@ -20,7 +20,7 @@ env:
   # Native XCTest baseline prefix; keep in sync with PREFIX in apple.yml.
   # The apple.yml gate jobs read these per-suite accepted records before
   # failing a regressed SHA.
-  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
+  PREFIX: benchmarks/native/v3-xcode27-20261123.0387.2-27B52
   REPO: ${{ github.repository }}
   PR: ${{ github.event.issue.number }}
   LOGIN: ${{ github.event.comment.user.login }}
@@ -114,7 +114,7 @@ jobs:
           rm -rf artifacts/native-accept
           mkdir -p artifacts/native-accept
           regressed=""
-          for suite in stage launch interaction; do
+          for suite in open; do
             dir="artifacts/native-accept/$suite"
             gh run download "$RUN_ID" --repo "$REPO" \
               --name "benchmark-$suite" --dir "$dir" 2>/dev/null || continue

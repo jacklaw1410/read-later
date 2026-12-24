@@ -42,4 +42,28 @@ final class LaunchOptionsTests: XCTestCase {
         XCTAssertNil(options.snapshotDirectory)
         XCTAssertEqual(options.warnings, ["ignored snapshot: the value is empty"])
     }
+
+    func test_parserReadsEntryFixture() {
+        let options = LaunchOptions(arguments: [
+            "ReadLater",
+            "--debug.entryFixture=long-article-fixture",
+        ])
+
+        XCTAssertEqual(options.entryFixture, .longArticleFixture)
+        XCTAssertEqual(options.entryFixture?.url.absoluteString, LongArticleFixture.url.absoluteString)
+        XCTAssertTrue(options.warnings.isEmpty, "unexpected warnings: \(options.warnings)")
+    }
+
+    func test_parserRejectsUnknownEntryFixture() {
+        let options = LaunchOptions(arguments: [
+            "ReadLater",
+            "--debug.entryFixture=missing",
+        ])
+
+        XCTAssertNil(options.entryFixture)
+        XCTAssertEqual(
+            options.warnings,
+            ["ignored entryFixture=missing: expected long-article-fixture"]
+        )
+    }
 }

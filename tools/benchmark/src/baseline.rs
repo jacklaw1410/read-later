@@ -1151,6 +1151,59 @@ mod tests {
     }
 
     #[test]
+    fn ungated_open_diagnostics_cannot_mask_the_active_verdict() {
+        fn open_record(run_id: u64, minute: u64, active: f64, diagnostics: f64) -> Record {
+            let mut record = journey_record(run_id, minute, REGIME, &[active; 4], 0.002);
+            record.suite = "open".to_string();
+            record.rows = vec![
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.active".to_string(),
+                    arm: "reader.open.active".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: true,
+                    samples: Samples::from_values(symmetric(active, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.total".to_string(),
+                    arm: "reader.open.total".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(diagnostics, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.hold".to_string(),
+                    arm: "reader.open.hold".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(diagnostics, 0.002)).unwrap(),
+                },
+            ];
+            record
+        }
+        let records: Vec<Record> = (0..20)
+            .map(|index| open_record(5000 + index, index + 1, 0.100, 0.100))
+            .collect();
+        let current = open_record(9997, 57, 0.150, 0.020);
+        let output = build(&records, &current).unwrap();
+        assert_eq!(output.classification.kind_label(), "regression");
+        assert_eq!(output.record.rows.len(), 3);
+        assert_eq!(output.record.gated_rows().count(), 1);
+        assert_eq!(
+            output.record.median_baseline.as_ref().unwrap().rows.len(),
+            1
+        );
+        assert!(
+            output.classification.findings.iter().all(|finding| {
+                !finding.detail.contains("reader.open.total")
+                    && !finding.detail.contains("reader.open.hold")
+            })
+        );
+    }
+
+    #[test]
     fn malformed_records_are_hard_errors_not_skips() {
         let mut records = window(12, REGIME);
         records[0].rows[0].samples.values.clear();

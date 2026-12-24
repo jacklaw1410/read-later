@@ -13,12 +13,14 @@ public struct EntryView: View {
     private let onSettings: (() -> Void)?
     private let onLibrary: (() -> Void)?
     private let clipboardEmpty: Bool
+    private let fetcher: (any PageFetching)?
 
     @State private var inputText: String
     @State private var state: EntryState = .idle
     @State private var loadTask: Task<Void, Never>?
     @State private var loadStartedAt: Date?
     @State private var loadGeneration = 0
+    @State private var loadAttempt: String?
     @State private var pasteHover = false
     @State private var inputFromClipboard = false
     #if !os(macOS)
@@ -33,6 +35,7 @@ public struct EntryView: View {
         onSettings: (() -> Void)? = nil,
         onLibrary: (() -> Void)? = nil,
         prefillLink: String = EntryCopy.sampleLink,
+        fetcher: (any PageFetching)? = nil,
         clipboardEmpty: Bool = false
     ) {
         self.telemetry = telemetry
@@ -40,6 +43,7 @@ public struct EntryView: View {
         self.onSettings = onSettings
         self.onLibrary = onLibrary
         self.clipboardEmpty = clipboardEmpty
+        self.fetcher = fetcher
         self._inputText = State(initialValue: prefillLink)
     }
 
@@ -369,6 +373,10 @@ public struct EntryView: View {
     @MainActor
     private func cancelLoad() {
         guard isLoading else { return }
+        if let attempt = loadAttempt {
+            telemetry.abortReaderOpen(attempt: attempt, reason: "cancelled")
+        }
+        loadAttempt = nil
         loadGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
@@ -395,7 +403,6 @@ public struct EntryView: View {
         }
         guard !isLoading else { return }
         dismissKeyboard()
-        telemetry.record(TelemetryName.entryTap)
         let request: EntryRequest
         if kind == .text {
             request = EntryRequest(
@@ -409,15 +416,20 @@ public struct EntryView: View {
                 source: inputFromClipboard ? .clipboard : .link
             )
         }
+        let startedAt = Date()
+        let attempt = UUID().uuidString
+        telemetry.record(TelemetryName.entryTap)
         inputFromClipboard = false
         loadGeneration &+= 1
         let generation = loadGeneration
-        let startedAt = Date()
+        loadAttempt = attempt
         loadStartedAt = startedAt
+        telemetry.beginReaderOpen(attempt: attempt, source: request.source.rawValue)
         let task = Task { @MainActor in
-            await load(request, generation: generation, startedAt: startedAt)
+            await load(request, generation: generation, startedAt: startedAt, attempt: attempt)
             if loadGeneration == generation {
                 loadTask = nil
+                loadAttempt = nil
                 if !isLoading {
                     loadStartedAt = nil
                 }
@@ -427,7 +439,12 @@ public struct EntryView: View {
     }
 
     @MainActor
-    private func load(_ request: EntryRequest, generation: Int, startedAt: Date) async {
+    private func load(
+        _ request: EntryRequest,
+        generation: Int,
+        startedAt: Date,
+        attempt: String
+    ) async {
         guard isCurrentLoad(generation) else { return }
         switch request.mode {
         case .text:
@@ -441,9 +458,11 @@ public struct EntryView: View {
                     source: request.source,
                     page: nil,
                     generation: generation,
-                    startedAt: startedAt
+                    startedAt: startedAt,
+                    attempt: attempt
                 )
             case .failure(let error):
+                telemetry.abortReaderOpen(attempt: attempt, reason: "failed")
                 state = .refused(error.message)
             }
             return
@@ -464,16 +483,20 @@ public struct EntryView: View {
                 source: .sample,
                 page: nil,
                 generation: generation,
-                startedAt: startedAt
+                startedAt: startedAt,
+                attempt: attempt
             )
             return
         }
 
         setLoading(.fetching)
-        let fetched = await ArticleIngress.fetch(request.link, telemetry: telemetry)
+        let fetched = await ArticleIngress.fetch(
+            request.link, telemetry: telemetry, fetcher: fetcher
+        )
         guard isCurrentLoad(generation) else { return }
         guard case .success(let page) = fetched else {
             if case .failure(let error) = fetched {
+                telemetry.abortReaderOpen(attempt: attempt, reason: "failed")
                 state = .refused(error.message)
             }
             return
@@ -492,9 +515,11 @@ public struct EntryView: View {
                 source: request.source,
                 page: page,
                 generation: generation,
-                startedAt: startedAt
+                startedAt: startedAt,
+                attempt: attempt
             )
         case .failure(let error):
+            telemetry.abortReaderOpen(attempt: attempt, reason: "failed")
             state = .refused(error.message)
         }
     }
@@ -505,7 +530,8 @@ public struct EntryView: View {
         source: EntrySource,
         page: FetchedPage?,
         generation: Int,
-        startedAt: Date
+        startedAt: Date,
+        attempt: String
     ) async {
         guard isCurrentLoad(generation) else { return }
         reveal(.ready)
@@ -513,10 +539,15 @@ public struct EntryView: View {
             elapsed: Date().timeIntervalSince(startedAt)
         )
         if hold > 0 {
+            telemetry.record(TelemetryName.readerOpenHoldStart, fields: ["attempt": attempt])
             try? await Task.sleep(for: .seconds(hold))
             guard isCurrentLoad(generation) else { return }
+            telemetry.record(TelemetryName.readerOpenHoldEnd, fields: ["attempt": attempt])
         }
-        telemetry.record(TelemetryName.readerOpen, fields: ["source": source.rawValue])
+        telemetry.record(TelemetryName.readerOpen, fields: [
+            "source": source.rawValue,
+            "attempt": attempt,
+        ])
         onOpen(document, source, page)
     }
 

@@ -241,6 +241,51 @@ struct TelemetryLogTests {
         #expect(hub.telemetryLog.tail(1).first?.fields == ["outcome": "stopped"])
     }
 
+    @Test("Reader open events pair only with the active attempt")
+    func readerOpenAttemptPairing() throws {
+        let fake = FakeClock()
+        let hub = TelemetryHub(
+            directory: nil, sessionID: "open-test",
+            clock: fake.clock, wall: fake.wall, originUptime: 1_000
+        )
+        hub.beginReaderOpen(attempt: "a", source: "link")
+        hub.record(TelemetryName.readerOpenHoldStart, fields: ["attempt": "a"])
+        hub.record(TelemetryName.readerOpenHoldEnd, fields: ["attempt": "a"])
+        hub.record(TelemetryName.readerFirstFrame)
+        let tail = hub.telemetryLog.tail(4)
+        #expect(tail.map(\.event) == [
+            TelemetryName.readerOpenBegin,
+            TelemetryName.readerOpenHoldStart,
+            TelemetryName.readerOpenHoldEnd,
+            TelemetryName.readerFirstFrame,
+        ])
+        #expect(tail.last?.fields["attempt"] == "a")
+    }
+
+    @Test("Aborted and superseded reader opens never pair with a later first frame")
+    func readerOpenAbortAndSupersede() throws {
+        let fake = FakeClock()
+        let hub = TelemetryHub(
+            directory: nil, sessionID: "open-test",
+            clock: fake.clock, wall: fake.wall, originUptime: 1_000
+        )
+        hub.beginReaderOpen(attempt: "a", source: "link")
+        hub.abortReaderOpen(attempt: "a", reason: "cancelled")
+        #expect(hub.telemetryLog.tail(1).first?.event == TelemetryName.readerOpenAbort)
+        #expect(hub.telemetryLog.tail(1).first?.fields == ["attempt": "a", "reason": "cancelled"])
+
+        hub.beginReaderOpen(attempt: "b", source: "link")
+        hub.beginReaderOpen(attempt: "c", source: "link")
+        let superseded = hub.telemetryLog.tail(3).map(\.event)
+        #expect(superseded == [
+            TelemetryName.readerOpenBegin,
+            TelemetryName.readerOpenAbort,
+            TelemetryName.readerOpenBegin,
+        ])
+        hub.record(TelemetryName.readerFirstFrame)
+        #expect(hub.telemetryLog.tail(1).first?.fields["attempt"] == "c")
+    }
+
     @Test("Reader-entry event carries session and source")
     func readerEnteredEvent() async throws {
         let fake = FakeClock()

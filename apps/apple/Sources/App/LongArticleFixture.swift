@@ -1,41 +1,77 @@
 #if DEVELOPER
 import Foundation
 import ReadLaterCore
+import ReadLaterUI
+
+enum EntryFixture: String, Equatable, Sendable {
+    case longArticleFixture = "long-article-fixture"
+
+    var url: URL { LongArticleFixture.url }
+    var html: String { LongArticleFixture.html }
+}
 
 enum LongArticleFixture {
     static let title = "Long Article Performance Fixture"
     static let blockCount = 480
+    static let url = URL(string: "https://fixture.readlater.invalid/long-article-fixture")!
 
-    private static let documentID = UUID(uuidString: "E6C1C4A8-7BBD-4F32-9F1D-2B3C8A1E6D21")!
-    private static let addedAt = Date(timeIntervalSince1970: 1_800_000_000)
     private static let paragraph = """
-        A careful reader returns to the page after a pause and expects the words to be where they were left. \
-        The layout remembers each paragraph and keeps the next one ready while the voice moves forward. \
-        Small details of spacing and line height make a long article calm to read from the first line to the last.
+        The layout remembers each paragraph and keeps the next one ready while the voice moves \
+        forward. A long page should present its first screen quickly without waiting for the rest \
+        of the article to settle. The reader holds its place, measures the loaded blocks, and lets \
+        the first frame arrive before the remaining work resumes in the background.
         """
 
-    static func makeDocument() -> ReadLaterCore.Document {
-        let blocks = (0 ..< blockCount).map { index in
-            ReadLaterCore.Block(
-                id: index,
-                kind: .prose,
-                confidence: 1,
-                reason: "long-article fixture",
-                text: "\(index + 1). \(paragraph)"
-            )
+    static let html: String = {
+        var out = """
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <title>\(title)</title>
+            </head>
+            <body>
+              <header><nav><a href="/">Home</a><a href="/archive">Archive</a></nav></header>
+              <main><article>
+            """
+        for _ in 0 ..< blockCount {
+            out += "<p>\(paragraph)</p>\n"
         }
-        let plan = SpokenPlanBuilder.build(
-            blocks: blocks,
-            source: "long-article-fixture",
-            sourceSHA256: "long-article-fixture"
-        )
-        return ReadLaterCore.Document(
-            id: documentID,
-            url: URL(string: "https://example.com/long-article-fixture"),
-            title: title,
-            plan: plan,
-            addedAt: addedAt
-        )
+        out += """
+              </article></main>
+              <footer>Read Later performance fixture</footer>
+            </body>
+            </html>
+            """
+        return out
+    }()
+}
+
+struct EntryFixturePageFetcher: PageFetching {
+    let fixture: EntryFixture
+    let telemetry: TelemetryHub
+    var maximumBytes = 8 << 20
+
+    func fetch(_ url: URL) async throws -> FetchedPage {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            throw PageFetchError.notHTTP
+        }
+        guard url.host == fixture.url.host, url.path == fixture.url.path else {
+            throw PageFetchError.offline("no local fixture for \(url.absoluteString)")
+        }
+        let host = url.host ?? url.absoluteString
+        telemetry.record(TelemetryName.fetchStart, fields: ["host": host])
+        telemetry.record(TelemetryName.fetchHeaders, fields: ["status": "200", "host": host])
+        let data = Data(fixture.html.utf8)
+        telemetry.record(TelemetryName.fetchBodyDone, fields: [
+            "status": "200",
+            "bytes": String(data.count),
+        ])
+        guard data.count <= maximumBytes else {
+            throw PageFetchError.tooLarge(data.count)
+        }
+        let html = String(decoding: data, as: UTF8.self)
+        return FetchedPage(html: html, status: 200, url: url)
     }
 }
 #endif

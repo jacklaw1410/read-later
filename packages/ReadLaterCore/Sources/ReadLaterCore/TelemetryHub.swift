@@ -235,6 +235,8 @@ public final class TelemetryHub: @unchecked Sendable {
     private let emitter = SignpostEmitter()
     private var observers: [NSObjectProtocol] = []
     private let observerLock = NSLock()
+    private var readerOpenAttempt: String?
+    private let readerOpenLock = NSLock()
 
     public init(
         directory: URL? = nil,
@@ -280,6 +282,54 @@ public final class TelemetryHub: @unchecked Sendable {
         emitter.endInteraction(name)
     }
 
+    public func beginReaderOpen(attempt: String, source: String) {
+        let previous = readerOpenLock.withLock { () -> String? in
+            let old = readerOpenAttempt
+            readerOpenAttempt = attempt
+            return old
+        }
+        if let previous, previous != attempt {
+            emitter.endInteraction("reader.open")
+            telemetryLog.record(TelemetryName.readerOpenAbort, fields: [
+                "attempt": previous,
+                "reason": "superseded",
+            ])
+        }
+        emitter.beginInteraction("reader.open")
+        telemetryLog.record(TelemetryName.readerOpenBegin, fields: [
+            "attempt": attempt,
+            "source": source,
+        ])
+    }
+
+    public func abortReaderOpen(attempt: String, reason: String) {
+        let matched = readerOpenLock.withLock { () -> Bool in
+            guard readerOpenAttempt == attempt else { return false }
+            readerOpenAttempt = nil
+            return true
+        }
+        guard matched else { return }
+        emitter.endInteraction("reader.open")
+        telemetryLog.record(TelemetryName.readerOpenAbort, fields: [
+            "attempt": attempt,
+            "reason": reason,
+        ])
+    }
+
+    public func abortActiveReaderOpen(reason: String) {
+        let attempt = readerOpenLock.withLock { () -> String? in
+            let active = readerOpenAttempt
+            readerOpenAttempt = nil
+            return active
+        }
+        guard let attempt else { return }
+        emitter.endInteraction("reader.open")
+        telemetryLog.record(TelemetryName.readerOpenAbort, fields: [
+            "attempt": attempt,
+            "reason": reason,
+        ])
+    }
+
     public func record(_ name: String, fields: [String: String] = [:]) {
         switch name {
         case TelemetryName.processStart:
@@ -298,6 +348,17 @@ public final class TelemetryHub: @unchecked Sendable {
             emitter.endRun()
         case TelemetryName.readerFirstFrame:
             emitter.endInteraction("reader.open")
+            let attempt = readerOpenLock.withLock { () -> String? in
+                let active = readerOpenAttempt
+                readerOpenAttempt = nil
+                return active
+            }
+            if let attempt {
+                var tagged = fields
+                tagged["attempt"] = attempt
+                telemetryLog.record(name, fields: tagged)
+                return
+            }
         case TelemetryName.cardShown:
             emitter.endInteraction("lookup.present")
         default:

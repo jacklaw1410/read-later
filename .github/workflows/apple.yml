@@ -60,7 +60,7 @@ env:
   # The gate downloads the recent main records under this prefix and the
   # Rust `baseline` command owns the regime-filtered window comparison;
   # no XCTest baseline is rendered, embedded, or loaded.
-  PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52
+  PREFIX: benchmarks/native/v3-xcode27-20261123.0387.2-27B52
   MAX_PERCENT_REGRESSION: "25"
   MAX_REGRESSION_SECONDS: "0.01"
   MAX_RELATIVE_STANDARD_DEVIATION: "25"
@@ -78,12 +78,8 @@ jobs:
           else
             echo "swift-format not installed on this runner; skipping."
           fi
-      - name: benchmark test matrix
-        run: |
-          cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
-            generate --manifest benchmarks/native/stage-rows.json \
-            --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift \
-            --check
+      - name: benchmark tests
+        run: cargo test --manifest-path tools/benchmark/Cargo.toml
       - name: shellcheck
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
@@ -281,7 +277,7 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           [ "$rc" -eq 0 ] || exit "$rc"
-      - name: build interaction bundle for testing, Developer (macOS)
+      - name: build entry open bundle for testing, Developer (macOS)
         working-directory: apps/apple
         run: |
           start=$(date +%s)
@@ -294,10 +290,10 @@ jobs:
               echo
               echo "| Phase | Seconds |"
               echo "|-------|--------:|"
-              echo "| build-for-testing interaction bundle (Developer, macOS) | $((end - start)) |"
+              echo "| build-for-testing entry open bundle (Developer, macOS) | $((end - start)) |"
               if [ -n "$timing" ]; then
                 echo
-                echo "#### Build timing summary: build-for-testing interaction bundle (Developer, macOS)"
+                echo "#### Build timing summary: build-for-testing entry open bundle (Developer, macOS)"
                 echo
                 echo '```text'
                 printf '%s\n' "$timing"
@@ -309,11 +305,11 @@ jobs:
           set +e
           xcodebuild build-for-testing \
             -project ReadLater.xcodeproj \
-            -scheme ReadLater-InteractionPerformance \
+            -scheme ReadLater-EntryOpenPerformance \
             -configuration Developer \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/e2e \
-            -only-testing:ReadLaterInteractionPerformanceTests \
+            -only-testing:ReadLaterEntryOpenPerformanceTests \
             -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO \
@@ -1026,7 +1022,7 @@ jobs:
   # dSYM and index-store work. Neither changes the `#if DEVELOPER` condition, so
   # the build still proves the debug surface is compiled out.
   gate:
-    name: gate (${{ matrix.suite }})
+    name: gate
     if: >-
       (github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch') &&
@@ -1034,39 +1030,15 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     needs: build-developer-macos
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: stage
-            scheme: ReadLater-Performance
-            manifest: benchmarks/native/stage-rows.json
-            result: ReadLaterPerformance.xcresult
-            configuration: Release
-          - suite: launch
-            scheme: ReadLater-LaunchPerformance
-            manifest: benchmarks/native/launch-rows.json
-            result: ReadLaterLaunchPerformance.xcresult
-            configuration: Release
-          - suite: interaction
-            scheme: ReadLater-InteractionPerformance
-            manifest: benchmarks/native/interaction-rows.json
-            result: ReadLaterInteractionPerformance.xcresult
-            configuration: Developer
-            bench-iterations: "6"
     env:
       ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      SUITE: ${{ matrix.suite }}
-      SCHEME: ${{ matrix.scheme }}
-      MANIFEST: ${{ matrix.manifest }}
-      RESULT: ${{ matrix.result }}
-      CONFIGURATION: ${{ matrix.configuration }}
-      TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: ${{ matrix.bench-iterations }}
-      READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
-      TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
-      TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      SUITE: open
+      SCHEME: ReadLater-EntryOpenPerformance
+      MANIFEST: benchmarks/native/open-rows.json
+      RESULT: ReadLaterEntryOpenPerformance.xcresult
+      CONFIGURATION: Developer
+      TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: "6"
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1079,14 +1051,12 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
-      - name: download the Developer products (interaction)
-        if: matrix.suite == 'interaction'
+      - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
           name: developer-macos-${{ github.run_id }}
           path: apps/apple/build/developer-download
-      - name: unzip the Developer products (interaction)
-        if: matrix.suite == 'interaction'
+      - name: unzip the Developer products
         working-directory: apps/apple
         run: |
           rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
@@ -1177,131 +1147,19 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          if [ "$SUITE" = "interaction" ]; then
-            rm -rf "artifacts/benchmark/$RESULT"
-            mkdir -p artifacts/benchmark
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          else
-            # Split build/test: Xcode 27.2 emits no build timing summary
-            # for the `test` action, so build first for timing, then test
-            # the built products.
-            rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-            mkdir -p apps/apple/build artifacts/benchmark
-            timing_file="$(mktemp)"
-            set +e
-            xcodebuild build-for-testing \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -showBuildTimingSummary \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
-            rc=${PIPESTATUS[0]}
-            set -e
-            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
-            if [ -n "$timing" ]; then
-              {
-                echo
-                echo "### gate ($SUITE)"
-                echo
-                echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
-                echo
-                echo '```text'
-                printf '%s\n' "$timing"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
-            [ "$rc" -eq 0 ] || exit "$rc"
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          fi
-      - name: record runner OS for the frame-gate resolution
-        if: always() && matrix.suite == 'interaction'
-        run: |
-          set -uo pipefail
+          rm -rf "artifacts/benchmark/$RESULT"
           mkdir -p artifacts/benchmark
-          if [ -d "artifacts/benchmark/$RESULT" ]; then
-            xcrun xcresulttool export attachments \
-              --path "artifacts/benchmark/$RESULT" \
-              --output-path artifacts/benchmark/attachments >/dev/null 2>&1 || true
-            manifest=artifacts/benchmark/attachments/manifest.json
-            if [ -f "$manifest" ]; then
-              pick_latest_attachment() {
-                jq -r --arg prefix "$1" '
-                  [.[] | .attachments[]
-                   | select(.suggestedHumanReadableName | startswith($prefix))
-                   | {t: (.timestamp // 0), f: .exportedFileName}]
-                  | sort_by(.t) | last | .f // empty
-                ' "$manifest" 2>/dev/null | head -1
-              }
-              if [ ! -s artifacts/benchmark/frame-counters.json ]; then
-                found="$(pick_latest_attachment 'frame-counters_')"
-                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
-                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/frame-counters.json || true
-                fi
-              fi
-              if [ ! -s artifacts/benchmark/interaction-telemetry.jsonl ]; then
-                found="$(pick_latest_attachment 'interaction-telemetry_')"
-                if [ -n "$found" ] && [ -f "artifacts/benchmark/attachments/$found" ]; then
-                  cp "artifacts/benchmark/attachments/$found" artifacts/benchmark/interaction-telemetry.jsonl || true
-                fi
-              fi
-            fi
-          fi
-          {
-            toolchain="$(xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' ')"
-            [ -n "$toolchain" ] || toolchain="xcodebuild unavailable"
-            echo "### Frame counters (diagnostics)"
-            echo
-            echo "- Runner label: \`xcode-27\`"
-            echo "- Runner image: \`${ImageVersion:-unknown}\`"
-            echo "- Runner OS: \`${ImageOS:-unknown}\` (product version: $(sw_vers -productVersion 2>/dev/null || echo unknown))"
-            echo "- Toolchain: \`$toolchain\`"
-            echo
-            echo "Frame counters (diagnostics, frames over the 16.68 ms budget; warn-only, never a gate):"
-            echo
-            if [ -s artifacts/benchmark/frame-counters.json ] \
-               && jq -e '.counters | type == "object"' artifacts/benchmark/frame-counters.json >/dev/null 2>&1; then
-              echo "| Counter | Over / n |"
-              echo "|---|---:|"
-              for key in tap.framesOverBudget scrub.framesOverBudget speed.framesOverBudget playback.framesOverBudget; do
-                row="$(jq -r --arg key "$key" '
-                  .counters[$key] | select(. != null)
-                  | "\(.over) / \(.n)"' artifacts/benchmark/frame-counters.json 2>/dev/null || true)"
-                [ -n "$row" ] && echo "| \`$key\` | $row |"
-              done
-              echo
-              echo "Warm-ups excluded per type (tap drops play+pause warm-ups): $(jq -r '.warmups // "unknown"' artifacts/benchmark/frame-counters.json); measured iterations per kind: $(jq -r '.measured // "unknown"' artifacts/benchmark/frame-counters.json). Counting: $(jq -r '.counting // "unknown"' artifacts/benchmark/frame-counters.json). Published before the harness deleted its telemetry directory; counts and main telemetry (\`interaction-telemetry.jsonl\`) are in the \`benchmark-interaction\` artifact."
-            else
-              echo "Frame counters unavailable in this run (diagnostic only; no gate depends on them)."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ ! -s artifacts/benchmark/frame-counters.json ]; then
-            echo "::warning::frame counters were not published by the interaction run (diagnostic only)"
-          fi
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the measurement
         id: export
         if: always()
@@ -1357,64 +1215,19 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          if [ "$SUITE" = "interaction" ]; then
-            rm -rf "artifacts/benchmark/$RESULT"
-            mkdir -p artifacts/benchmark
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          else
-            rm -rf apps/apple/build/benchmark "artifacts/benchmark/$RESULT"
-            mkdir -p apps/apple/build artifacts/benchmark
-            timing_file="$(mktemp)"
-            set +e
-            xcodebuild build-for-testing \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -showBuildTimingSummary \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
-            rc=${PIPESTATUS[0]}
-            set -e
-            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
-            if [ -n "$timing" ]; then
-              {
-                echo
-                echo "### gate ($SUITE)"
-                echo
-                echo "#### Build timing summary: retry measured suite build-for-testing ($CONFIGURATION)"
-                echo
-                echo '```text'
-                printf '%s\n' "$timing"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
-            [ "$rc" -eq 0 ] || exit "$rc"
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          fi
+          rm -rf "artifacts/benchmark/$RESULT"
+          mkdir -p artifacts/benchmark
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the retry measurement
         id: retry-export
         if: always() && steps.classify.outputs.retry == 'true'
@@ -1578,44 +1391,25 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-${{ matrix.suite }}
+          name: benchmark-open
           path: artifacts/benchmark
           if-no-files-found: ignore
 
   record:
-    name: record (${{ matrix.suite }})
+    name: record
     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: xcode-27
     timeout-minutes: 45
     needs: build-developer-macos
     environment:
       name: benchmark-write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: stage
-            scheme: ReadLater-Performance
-            manifest: benchmarks/native/stage-rows.json
-            result: ReadLaterPerformance.xcresult
-            configuration: Release
-          - suite: launch
-            scheme: ReadLater-LaunchPerformance
-            manifest: benchmarks/native/launch-rows.json
-            result: ReadLaterLaunchPerformance.xcresult
-            configuration: Release
-          - suite: interaction
-            scheme: ReadLater-InteractionPerformance
-            manifest: benchmarks/native/interaction-rows.json
-            result: ReadLaterInteractionPerformance.xcresult
-            configuration: Developer
     env:
       HEAD_SHA: ${{ github.sha }}
-      SUITE: ${{ matrix.suite }}
-      SCHEME: ${{ matrix.scheme }}
-      MANIFEST: ${{ matrix.manifest }}
-      RESULT: ${{ matrix.result }}
-      CONFIGURATION: ${{ matrix.configuration }}
+      SUITE: open
+      SCHEME: ReadLater-EntryOpenPerformance
+      MANIFEST: benchmarks/native/open-rows.json
+      RESULT: ReadLaterEntryOpenPerformance.xcresult
+      CONFIGURATION: Developer
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
@@ -1628,14 +1422,12 @@ jobs:
           grep -qx 'Build version 27B52' <<< "$version"
       - uses: ./.github/actions/benchmark-setup
         id: setup
-      - name: download the Developer products (interaction)
-        if: matrix.suite == 'interaction'
+      - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
           name: developer-macos-${{ github.run_id }}
           path: apps/apple/build/developer-download
-      - name: unzip the Developer products (interaction)
-        if: matrix.suite == 'interaction'
+      - name: unzip the Developer products
         working-directory: apps/apple
         run: |
           rm -rf build/developer-unzip build/benchmark/Build/Products ReadLater.xcodeproj
@@ -1649,64 +1441,19 @@ jobs:
         run: |
           set -euo pipefail
           echo "MEASURE_START=$(date +%s)" >> "$GITHUB_ENV"
-          if [ "$SUITE" = "interaction" ]; then
-            rm -rf artifacts/benchmark
-            mkdir -p artifacts/benchmark
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          else
-            rm -rf apps/apple/build/benchmark artifacts/benchmark
-            mkdir -p apps/apple/build artifacts/benchmark
-            timing_file="$(mktemp)"
-            set +e
-            xcodebuild build-for-testing \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -showBuildTimingSummary \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1 | tee "$timing_file"
-            rc=${PIPESTATUS[0]}
-            set -e
-            timing="$(awk '/[Bb]uild [Tt]iming [Ss]ummary/{found=1} found && /^\*\* (TEST BUILD|BUILD|TEST) (SUCCEEDED|FAILED)/{exit} found' "$timing_file" 2>/dev/null || true)"
-            if [ -n "$timing" ]; then
-              {
-                echo
-                echo "### record ($SUITE)"
-                echo
-                echo "#### Build timing summary: measured suite build-for-testing ($CONFIGURATION)"
-                echo
-                echo '```text'
-                printf '%s\n' "$timing"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
-            [ "$rc" -eq 0 ] || exit "$rc"
-            xcodebuild test-without-building \
-              -project apps/apple/ReadLater.xcodeproj \
-              -scheme "$SCHEME" \
-              -destination "$DESTINATION" \
-              -configuration "$CONFIGURATION" \
-              -derivedDataPath apps/apple/build/benchmark \
-              -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-              CODE_SIGNING_ALLOWED=NO \
-              MACOSX_DEPLOYMENT_TARGET=14.0 \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-          fi
+          rm -rf artifacts/benchmark
+          mkdir -p artifacts/benchmark
+          xcodebuild test-without-building \
+            -project apps/apple/ReadLater.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "$DESTINATION" \
+            -configuration "$CONFIGURATION" \
+            -derivedDataPath apps/apple/build/benchmark \
+            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
       - name: export the measurement
         run: |
           set -euo pipefail
@@ -1848,7 +1595,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-record-${{ matrix.suite }}
+          name: benchmark-record-open
           path: artifacts/benchmark
           if-no-files-found: ignore
 
@@ -1866,6 +1613,7 @@ jobs:
         SnapshotHarness
         DebugLaunch
         LaunchOptions
+        EntryFixture
         DebugFrameMonitor
         ScriptedSpeechController
         StallProbe

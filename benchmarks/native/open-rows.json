@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "suite": "open",
+  "configuration": "developer",
+  "harness": {
+    "schema": "entry-open-performance-harness/1",
+    "statistic": "median",
+    "iterations": {
+      "default": 10,
+      "gate": 6
+    },
+    "warmup": "untimed-fixture-check-and-warmup-rounds-before-manualStart"
+  },
+  "rows": [
+    {
+      "test": "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+      "metric": "app.readlater.reader.open.active",
+      "arm": "reader.open.active",
+      "fixture": "long-article-480",
+      "gated": true
+    },
+    {
+      "test": "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+      "metric": "app.readlater.reader.open.total",
+      "arm": "reader.open.total",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+      "metric": "app.readlater.reader.open.hold",
+      "arm": "reader.open.hold",
+      "fixture": "long-article-480",
+      "gated": false
+    }
+  ]
+}

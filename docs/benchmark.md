@@ -1,18 +1,18 @@
 # Native benchmarks
 
-`tools/benchmark` is the Rust tool for the app's native performance suites. It generates checked-in XCTest files from manifests, exports XCTest metrics into records, builds a median/MAD baseline, classifies a current run, and reports gate verdicts. The workflow uses R2 for records, pointers, history and acceptances.
+`tools/benchmark` is the Rust tool for the app's native performance suite. It exports XCTest metrics into records, builds a median/MAD baseline, classifies a current run, and reports gate verdicts. The workflow uses R2 for records, pointers, history and acceptances.
 
-## Suites and manifests
+## Suite and manifest
 
-All three suites run on the `xcode-27` macOS arm64 runner against `ReadLater.xcodeproj` built in `apps/apple`.
+The single `open` suite runs on the `xcode-27` macOS arm64 runner against `ReadLater.xcodeproj` built in `apps/apple`.
 
 | Suite | Scheme | Manifest | Configuration |
 |---|---|---|---|
-| stage | `ReadLater-Performance` | `benchmarks/native/stage-rows.json` | Release |
-| launch | `ReadLater-LaunchPerformance` | `benchmarks/native/launch-rows.json` | Release |
-| interaction | `ReadLater-InteractionPerformance` | `benchmarks/native/interaction-rows.json` | Developer, 6 iterations in the gate |
+| open | `ReadLater-EntryOpenPerformance` | `benchmarks/native/open-rows.json` | Developer, 6 iterations in the gate |
 
-The manifest rows name each test, metric, fixture, arms and gating flag. `tools/benchmark` generates `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift` from the stage manifest; the other two test files are hand-written in `apps/apple/LaunchPerformanceTests` and `apps/apple/InteractionPerformanceTests`. The CI lint job runs `generate --check` for the generated stage file. The other manifests are consumed by `export` and the gate.
+The gate uses the shared Developer app artifact. The manifest rows name each test, metric, fixture, arm and gating flag. `EntryOpenPerformanceTests` opens the long-article fixture from the entry Open button through fetch, extract, plan, ready hold, save and reader presentation to `reader.first_frame`. The active row (`app.readlater.reader.open.active`) owns the gate verdict; `total` and `hold` are ungated diagnostics in the same record. The fixture serves real HTML with 480 extracted blocks through a custom `PageFetching` and does not use network IO or a preseeded finished document.
+
+The suite starts with a fresh baseline history under the current R2 prefix. Old stage, launch and interaction records are never compared. A new window has no baseline yet, so its runs stay inconclusive until the rolling window has enough regime-matching records.
 
 ## Tool commands
 
@@ -26,7 +26,7 @@ Subcommands:
 
 | Command | Purpose |
 |---|---|
-| `generate --manifest <json> --out <swift> [--check]` | Emit the generated XCTest source, or fail if it is stale. |
+| `generate --manifest <json> --out <swift> [--check]` | Emit generated XCTest source, or fail if it is stale. |
 | `export` | Read XCTest metrics JSON, test-results summary and manifest; write a record. Excludes tests that the summary reports as failed. |
 | `render` | Rewrite a record's rows or check it against a manifest. |
 | `baseline --records <a.json,b.json> --current <json> --out-baseline <json> --out-classification <json>` | Build a median/MAD baseline from the rolling window and classify the current record. |
@@ -39,30 +39,21 @@ Default thresholds are 25% regression, 0.01 s minimum regression and 25% relativ
 
 ## Workflow jobs and artifacts
 
-`.github/workflows/apple.yml` runs the native jobs:
+`.github/workflows/apple.yml` runs the native benchmark jobs:
 
-- `gate` runs on pull requests and workflow dispatches unless `record_only` is set. It downloads the recent window from the public R2 prefix, runs the measured suite, exports the current record, builds the baseline, classifies it, optionally retries variance once, and posts a report to the job summary.
-- `record` runs on main pushes and qualifying dispatches, not on the nightly schedule. It runs each suite, publishes a new record, updates the suite history and moves the latest pointer. An existing immutable record is verified, not overwritten. It publishes the pointer last and refuses to move it backward in time.
-- Acceptance for a regressed head SHA is handled by `.github/workflows/benchmark-accept.yml`. An OWNER, MEMBER or COLLABORATOR comments `/benchmark accept <reason>` on the pull request. The workflow verifies the run, writes an accepted record for each regressed suite under `<prefix>/<suite>/records/accepted/<sha>.json`, and reruns the failed workflow. An acceptance applies only to that head SHA.
+- `gate` runs on pull requests and workflow dispatches unless `record_only` is set. It downloads the recent window from the public R2 prefix, runs the entry-open suite from the shared Developer artifact, exports the current record, builds the baseline, classifies it, optionally retries variance once, and posts a report to the job summary.
+- `record` runs on main pushes and qualifying dispatches, not on the nightly schedule. It runs the entry-open suite, publishes a new record, updates the suite history and moves the latest pointer. An existing immutable record is verified, not overwritten. It publishes the pointer last and refuses to move it backward in time.
+- Acceptance for a regressed head SHA is handled by `.github/workflows/benchmark-accept.yml`. An OWNER, MEMBER or COLLABORATOR comments `/benchmark accept <reason>` on the pull request. The workflow verifies the run, writes an accepted record for the suite under `<prefix>/<suite>/records/accepted/<sha>.json`, and reruns the failed workflow. An acceptance applies only to that head SHA. A new window with no regression verdict has nothing to accept.
 
 Workflow environment:
 
 - Public R2 base: `PUBLIC` in `.github/workflows/apple.yml`.
-- Prefix: `PREFIX: benchmarks/native/v2-xcode27-20261123.0387.2-27B52`.
+- Prefix: `PREFIX: benchmarks/native/v3-xcode27-20261123.0387.2-27B52`.
 - Keys under the prefix: `<suite>/<record-key>.json`, `<suite>/history.json`, `<suite>/latest.json` and `<suite>/records/accepted/<sha>.json`. Record objects are cached as immutable; history and pointers have short cache lifetimes.
 
 The gate runs even when no baseline exists; a missing history or pointer produces an inconclusive classification. A malformed measurement, missing classification, failed measured suite, or structural finding fails the gate. Enforcement is on by default. The rollback opt-out is either the `report_only` workflow-dispatch input for one run or the repository variable `BENCHMARK_GATE_REPORT_ONLY` set to `true`; either turns regression or variance verdicts into warnings. Inconclusive verdicts always warn and do not block.
 
 ## Local checks
-
-Generate or verify the checked-in stage tests:
-
-```bash
-cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
-  generate --manifest benchmarks/native/stage-rows.json \
-  --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift \
-  --check
-```
 
 Run the tool's Rust unit tests with:
 
@@ -70,4 +61,4 @@ Run the tool's Rust unit tests with:
 cargo test --manifest-path tools/benchmark/Cargo.toml
 ```
 
-The benchmark suites themselves need macOS with Xcode 27.2 and the simulator/runner environment; CI is the canonical execution path. The release-guard job separately checks the Release app for debug markers and developer tokens.
+The benchmark suite itself needs macOS with Xcode 27.2 and the runner environment; CI is the canonical execution path. The release-guard job separately checks the Release app for debug markers and developer tokens.
