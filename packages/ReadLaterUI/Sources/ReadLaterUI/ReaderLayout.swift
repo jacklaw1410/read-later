@@ -307,15 +307,15 @@ struct ReaderLayout: Equatable, Sendable {
         }
 
         let oldOffset = offset
-        let anchorID = scrollAnchor
-        let oldAnchor = anchorID.flatMap { slot(for: $0) } ?? topVisibleSlot(at: offset)
-        let oldAnchorMinY = oldAnchor?.minY
+        let anchorSlot = scrollAnchor.flatMap { slot(for: $0) }
+        let oldAnchor = anchorSlot ?? topVisibleSlot(at: offset)
+        let preservesCenter = anchorSlot != nil
+        let oldAnchorReference = oldAnchor.map { preservesCenter ? $0.midY : $0.minY }
         rebuildSlots()
 
-        if let anchorID, let target = scrollTarget(for: anchorID) {
-            offset = target
-        } else if let oldAnchor, let oldAnchorMinY, let newAnchor = slot(for: oldAnchor.id) {
-            let correction = newAnchor.minY - oldAnchorMinY
+        if let oldAnchor, let oldAnchorReference, let newAnchor = slot(for: oldAnchor.id) {
+            let newAnchorReference = preservesCenter ? newAnchor.midY : newAnchor.minY
+            let correction = newAnchorReference - oldAnchorReference
             let desired = offset + correction
             offset = clampedOffset(desired)
         } else {

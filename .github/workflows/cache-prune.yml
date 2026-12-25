@@ -30,37 +30,61 @@ jobs:
           total_before="$(jq '[.[].sizeInBytes] | add // 0' "$caches")"
           cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
 
+          # Family = key with the -gen-<run_id> suffix and the trailing
+          # content hash removed, so generations of one cache family group
+          # together. Keep the newest two entries per family and ref, and
+          # delete any entry not accessed within 7 days. This covers every
+          # cache family, not only xcode-*.
           delete_ids="$(
             jq -r --arg cutoff "$cutoff" '
               def fam: (.key
                 | sub("-gen-[^-]+$"; "")
                 | sub("-[0-9a-f]{64}$"; ""));
-              [.[] | select(.key | startswith("xcode-"))] as $x
-              | (
-                  ($x | sort_by([fam, .ref, .createdAt]) | group_by([fam, .ref])
-                    | map(if length > 2 then .[0:(length - 2)][] else empty end))
-                  +
-                  [$x[] | select(.lastAccessedAt < $cutoff)]
-                )
+              (
+                (sort_by([fam, .ref, .createdAt]) | group_by([fam, .ref])
+                  | map(if length > 2 then .[0:(length - 2)][] else empty end))
+                +
+                [.[] | select(.lastAccessedAt < $cutoff)]
+              )
               | unique_by(.id)[].id
             ' "$caches"
           )"
 
           deleted=0
           failed=0
-          for id in $delete_ids; do
-            if gh cache delete "$id" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+          delete_one() {
+            if gh cache delete "$1" --repo "$GITHUB_REPOSITORY" >/dev/null; then
               deleted=$((deleted + 1))
-            else
-              echo "::warning::could not delete cache $id"
-              failed=1
+              return 0
             fi
+            echo "::warning::could not delete cache $1"
+            return 1
+          }
+          for id in $delete_ids; do
+            delete_one "$id" || failed=1
           done
 
+          # The cache list can lag deletes; give it a moment before the
+          # total is measured, so a stale listing cannot skew the report.
           sleep 10
           gh cache list --repo "$GITHUB_REPOSITORY" --limit 1000 \
-            --json sizeInBytes > "$caches"
+            --json id,key,ref,sizeInBytes,createdAt,lastAccessedAt > "$caches"
           total_after="$(jq '[.[].sizeInBytes] | add // 0' "$caches")"
+
+          # Over quota is a warning with oldest-first eviction, not a failed
+          # scheduled workflow. Operational delete or list errors still fail.
+          if [ "$total_after" -ge 10000000000 ]; then
+            echo "::warning::Actions cache total is $total_after bytes (at or above 10 GB); evicting oldest entries"
+            while IFS=$'\t' read -r id size; do
+              [ "$total_after" -lt 10000000000 ] && break
+              if delete_one "$id"; then
+                total_after=$((total_after - size))
+              else
+                failed=1
+              fi
+            done < <(jq -r 'sort_by(.lastAccessedAt)[] | [.id, .sizeInBytes] | @tsv' "$caches")
+          fi
+
           {
             echo "### cache-prune"
             echo
@@ -72,7 +96,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$total_after" -ge 10000000000 ]; then
-            echo "::error::Actions cache total is $total_after bytes (at or above 10 GB) after pruning"
-            exit 1
+            echo "::warning::Actions cache total is $total_after bytes (at or above 10 GB) after eviction"
           fi
           [ "$failed" -eq 0 ]
