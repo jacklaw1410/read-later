@@ -72,7 +72,13 @@ final class DocumentController {
         self.connectivity = connectivity
         self.telemetry = telemetry
         self.speedStore = speedStore
-        self.lookup = PackLookupProvider(packs: packs, apple: AppleDictionaryLookup())
+        let systemLookup: any LookupProvider
+        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        systemLookup = SnapshotHarness.isEnabled ? SnapshotSystemLookup() : AppleDictionaryLookup()
+        #else
+        systemLookup = AppleDictionaryLookup()
+        #endif
+        self.lookup = PackLookupProvider(packs: packs, system: systemLookup)
         self.speech = speech
         self.store = store
         self.recorder = store.map { ReadLaterStore.PositionRecorder(store: $0) }

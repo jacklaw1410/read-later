@@ -4,6 +4,10 @@ import ReadLaterCore
 import ReadLaterUI
 import SwiftUI
 
+struct SnapshotSystemLookup: LookupProvider {
+    func lookup(_ word: String) async -> LookupOutcome { .miss(.notInDictionary) }
+}
+
 private struct SnapshotMarker: Codable {
     let status: String
     let captured: [String]
