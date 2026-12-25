@@ -1054,7 +1054,7 @@ jobs:
     env:
       ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      SUITE: interaction
+      BENCHMARK: interaction
       SCHEME: ReadLater-InteractionPerformance
       MANIFEST: benchmarks/native/interaction-rows.json
       RESULT: ReadLaterInteractionPerformance.xcresult
@@ -1095,7 +1095,7 @@ jobs:
           : > "$record_list"
           history=artifacts/benchmark/history.json
           code="$(curl -sSL -o "$history" -w '%{http_code}' \
-            "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+            "$PUBLIC/$PREFIX/$BENCHMARK/history.json" || true)"
           history_code="$code"
           case "$code" in
             200)
@@ -1120,7 +1120,7 @@ jobs:
           if [ ! -s "$record_list" ]; then
             latest=artifacts/benchmark/latest.json
             latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
-              "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+              "$PUBLIC/$PREFIX/$BENCHMARK/latest.json" || true)"
             case "$latest_code" in
               200) jq -r '.key // empty' "$latest" > "$record_list" ;;
               404) ;;
@@ -1136,13 +1136,13 @@ jobs:
             count=$((count + 1))
             target="artifacts/benchmark/window/main-$count.json"
             code="$(curl -sSL -o "$target" -w '%{http_code}' \
-              "$PUBLIC/$PREFIX/$SUITE/$key" || true)"
+              "$PUBLIC/$PREFIX/$BENCHMARK/$key" || true)"
             if [ "$code" != "200" ]; then
               echo "::error::cannot read window record $key: HTTP $code"
               exit 1
             fi
-            if ! jq -e --arg suite "$SUITE" --arg configuration "$configuration" \
-              '.schema == 2 and .suite == $suite and .configuration == $configuration and ([.rows[] | select(.gated)] | length > 0)' \
+            if ! jq -e --arg benchmark "$BENCHMARK" --arg configuration "$configuration" \
+              '.schema == 3 and .benchmark == $benchmark and .configuration == $configuration and ([.rows[] | select(.gated)] | length > 0)' \
               "$target" >/dev/null; then
               echo "::error::malformed window record $key"
               exit 1
@@ -1151,16 +1151,16 @@ jobs:
           done < "$record_list"
           if [ -z "$records" ]; then
             if [ "$history_code" = "404" ]; then
-              echo "::notice::empty $SUITE window: suite never recorded (no history or latest pointer in R2); the baseline command reports an empty window"
+              echo "::notice::empty $BENCHMARK window: benchmark never recorded (no history or latest pointer in R2); the baseline command reports an empty window"
             else
-              echo "::notice::empty $SUITE window: history lists no downloadable records; the baseline command reports an empty window"
+              echo "::notice::empty $BENCHMARK window: history lists no downloadable records; the baseline command reports an empty window"
             fi
           else
             echo "::notice::downloaded $count window record(s) for the Rust baseline command"
           fi
           echo "records=$records" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
-      - name: run the measured suite
+      - name: run the measured benchmark
         id: gate
         continue-on-error: true
         run: |
@@ -1291,7 +1291,7 @@ jobs:
           if [ "${{ steps.gate.outcome }}" = "success" ] && [ "$kind" = "variance" ] && [ "$(jq -r '.retry // false' artifacts/benchmark/classification-1.json)" = "true" ]; then
             echo "retry=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: retry the measured suite
+      - name: retry the measured benchmark
         id: retry-gate
         if: steps.classify.outputs.retry == 'true'
         continue-on-error: true
@@ -1432,7 +1432,7 @@ jobs:
             exit 1
           fi
           if [ "$gate_outcome" != "success" ]; then
-            echo "::error::the measured suite failed; the native gate cannot report on a failed measurement"
+            echo "::error::the measured benchmark failed; the native gate cannot report on a failed measurement"
             exit 1
           fi
           delta="$(jq -r '.delta // "none"' "$classification")"
@@ -1448,24 +1448,24 @@ jobs:
           case "$kind" in
             regression|variance)
               if [ "${ENFORCE_GATE:-true}" = "true" ]; then
-                accepted_key="$PREFIX/$SUITE/records/accepted/$HEAD_SHA.json"
+                accepted_key="$PREFIX/$BENCHMARK/records/accepted/$HEAD_SHA.json"
                 code="$(curl -sSL --retry 2 --retry-delay 2 --retry-all-errors -o artifacts/benchmark/accepted-check.json -w '%{http_code}' "$PUBLIC/$accepted_key" || true)"
                 if [ "$code" = "200" ] \
                   && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' artifacts/benchmark/accepted-check.json >/dev/null 2>&1; then
-                  echo "::notice::the native $SUITE benchmark gate failed ($kind) for $HEAD_SHA but an acceptance is recorded ($accepted_key); the accepted SHA is not blocked; delta=$delta threshold=$threshold moved=$moved"
+                  echo "::notice::the native $BENCHMARK benchmark gate failed ($kind) for $HEAD_SHA but an acceptance is recorded ($accepted_key); the accepted SHA is not blocked; delta=$delta threshold=$threshold moved=$moved"
                 else
-                  echo "::error::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
+                  echo "::error::the native $BENCHMARK benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; enforcement is on"
                   exit 1
                 fi
               else
-                echo "::warning::the native $SUITE benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+                echo "::warning::the native $BENCHMARK benchmark gate failed ($kind); delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
               fi
               ;;
             inconclusive)
               if [ "${ENFORCE_GATE:-true}" = "true" ]; then
-                echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; window too small to block"
+                echo "::warning::the native $BENCHMARK benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; window too small to block"
               else
-                echo "::warning::the native $SUITE benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
+                echo "::warning::the native $BENCHMARK benchmark gate is inconclusive; window=$(jq -r '.window_count' "$classification") regime=$(jq -r '.regime_version // "none"' "$classification") delta=$delta threshold=$threshold moved=$moved; report-only rollback opt-out"
               fi
               ;;
             pass) ;;
@@ -1487,7 +1487,7 @@ jobs:
       name: benchmark-write
     env:
       HEAD_SHA: ${{ github.sha }}
-      SUITE: interaction
+      BENCHMARK: interaction
       SCHEME: ReadLater-InteractionPerformance
       MANIFEST: benchmarks/native/interaction-rows.json
       RESULT: ReadLaterInteractionPerformance.xcresult
@@ -1562,11 +1562,11 @@ jobs:
           cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
           {
             echo
-            echo "### record ($SUITE)"
+            echo "### record ($BENCHMARK)"
             echo
             echo "| Phase | Seconds |"
             echo "|-------|--------:|"
-            echo "| measured suite | $(($(date +%s) - MEASURE_START)) |"
+            echo "| measured benchmark | $(($(date +%s) - MEASURE_START)) |"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: publish the record
         id: publish
@@ -1580,12 +1580,12 @@ jobs:
             echo "::error::the record has no key"
             exit 1
           fi
-          key="$PREFIX/$SUITE/$key"
+          key="$PREFIX/$BENCHMARK/$key"
           code="$(curl -sSL -o /dev/null -w '%{http_code}' "$PUBLIC/$key" || true)"
           case "$code" in
             200)
               curl -fsSL "$PUBLIC/$key" -o artifacts/benchmark/record.json
-              if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$SUITE/"}" ]; then
+              if [ "$(jq -r '.key // empty' artifacts/benchmark/record.json)" != "${key#"$PREFIX/$BENCHMARK/"}" ]; then
                 echo "::error::$key holds a different record key"
                 exit 1
               fi
@@ -1612,7 +1612,7 @@ jobs:
           history=artifacts/benchmark/history.json
           next=artifacts/benchmark/history.next.json
           rm -f "$history" "$next"
-          code="$(curl -sSL -o "$history" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/history.json" || true)"
+          code="$(curl -sSL -o "$history" -w '%{http_code}' "$PUBLIC/$PREFIX/$BENCHMARK/history.json" || true)"
           history_args=(--record artifacts/benchmark/record.json --out "$next")
           case "$code" in
             200)
@@ -1627,7 +1627,7 @@ jobs:
               ;;
           esac
           latest=artifacts/benchmark/latest.json
-          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$BENCHMARK/latest.json" || true)"
           case "$latest_code" in
             200) history_args+=(--latest "$latest") ;;
             404) ;;
@@ -1638,7 +1638,7 @@ jobs:
           esac
           tools/benchmark/target/debug/benchmark history "${history_args[@]}"
           mv "$next" "$history"
-          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/history.json" \
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$BENCHMARK/history.json" \
             --file "$history" \
             --content-type application/json \
             --cache-control "public, max-age=60" \
@@ -1650,7 +1650,7 @@ jobs:
         run: |
           set -euo pipefail
           latest=artifacts/benchmark/latest.json
-          code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$SUITE/latest.json" || true)"
+          code="$(curl -sSL -o "$latest" -w '%{http_code}' "$PUBLIC/$PREFIX/$BENCHMARK/latest.json" || true)"
           if [ "$code" = "200" ]; then
             prev="$(jq -r '.recorded_at // empty' "$latest")"
             next="$(jq -r '.recorded_at // empty' artifacts/benchmark/record.json)"
@@ -1662,7 +1662,7 @@ jobs:
             echo "::error::cannot read the pointer: HTTP $code"
             exit 1
           fi
-          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$SUITE/latest.json" \
+          npx --yes wrangler@4 r2 object put "$BUCKET/$PREFIX/$BENCHMARK/latest.json" \
             --file artifacts/benchmark/record.json \
             --content-type application/json \
             --cache-control "public, max-age=60" \

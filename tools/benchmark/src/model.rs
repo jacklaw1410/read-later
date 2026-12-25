@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Record {
     pub schema: u32,
-    pub suite: String,
+    pub benchmark: String,
     pub configuration: String,
     pub rows: Vec<Row>,
     pub destination: Destination,
@@ -86,14 +86,14 @@ pub struct Row {
 pub struct Manifest {
     #[serde(default = "default_manifest_schema")]
     pub schema: u32,
-    pub suite: String,
+    pub benchmark: String,
     pub configuration: String,
     #[serde(default)]
     pub harness: HarnessRegime,
     pub rows: Vec<ManifestRow>,
 }
 
-pub const DEFAULT_MANIFEST_SCHEMA: u32 = 1;
+pub const DEFAULT_MANIFEST_SCHEMA: u32 = 2;
 
 fn default_manifest_schema() -> u32 {
     DEFAULT_MANIFEST_SCHEMA
@@ -316,7 +316,7 @@ mod tests {
     fn reads_a_manifest() {
         let manifest: Manifest = serde_json::from_str(
             r#"{
-              "suite": "stage",
+              "benchmark": "stage",
               "configuration": "release",
               "rows": [{
                 "test": "StagePerformanceTests/testAggregateExtract()",
@@ -335,8 +335,8 @@ mod tests {
     fn record_keeps_gated_and_reference_rows() {
         let record: Record = serde_json::from_str(
             r#"{
-              "schema": 2,
-              "suite": "stage",
+              "schema": 3,
+              "benchmark": "stage",
               "configuration": "release",
               "rows": [
                 {

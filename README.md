@@ -92,7 +92,7 @@ cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
 
 Run the Rust tests with `cargo test --manifest-path tools/benchmark/Cargo.toml`.
 
-Suites, commands, storage layout and gate semantics are in [`docs/benchmark.md`](docs/benchmark.md).
+Benchmarks, commands, storage layout and gate semantics are in [`docs/benchmark.md`](docs/benchmark.md).
 
 ## Logs and contracts
 

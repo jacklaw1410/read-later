@@ -3,12 +3,12 @@ use serde::{Deserialize, Serialize};
 use crate::model::Record;
 use crate::regime::legacy_record_key;
 
-pub const HISTORY_SCHEMA: u32 = 2;
+pub const HISTORY_SCHEMA: u32 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct History {
     pub schema: u32,
-    pub suite: String,
+    pub benchmark: String,
     pub records: Vec<HistoryEntry>,
 }
 
@@ -25,25 +25,25 @@ pub struct HistoryEntry {
 }
 
 impl History {
-    pub fn empty(suite: &str) -> Self {
+    pub fn empty(benchmark: &str) -> Self {
         Self {
             schema: HISTORY_SCHEMA,
-            suite: suite.to_string(),
+            benchmark: benchmark.to_string(),
             records: Vec::new(),
         }
     }
 
-    pub fn parse(text: &str, suite: &str) -> Result<Self, String> {
+    pub fn parse(text: &str, benchmark: &str) -> Result<Self, String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|error| format!("malformed history: {error}"))?;
         let records = value
             .get("records")
             .and_then(serde_json::Value::as_array)
             .ok_or_else(|| "malformed history: no records array".to_string())?;
-        let stored_suite = value
-            .get("suite")
+        let stored_benchmark = value
+            .get("benchmark")
             .and_then(serde_json::Value::as_str)
-            .unwrap_or(suite);
+            .unwrap_or(benchmark);
         let schema = match value.get("schema") {
             Some(schema) => schema
                 .as_u64()
@@ -67,7 +67,7 @@ impl History {
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?,
-            2 => records
+            2 | 3 => records
                 .iter()
                 .map(|entry| {
                     if !entry.is_object() {
@@ -84,7 +84,7 @@ impl History {
 
         let mut history = Self {
             schema: HISTORY_SCHEMA,
-            suite: stored_suite.to_string(),
+            benchmark: stored_benchmark.to_string(),
             records: entries,
         };
         history.sort_newest_first();
@@ -92,10 +92,10 @@ impl History {
     }
 
     pub fn add(&mut self, record: &Record) -> Result<(), String> {
-        if record.suite != self.suite {
+        if record.benchmark != self.benchmark {
             return Err(format!(
-                "record suite {:?} does not match history suite {:?}",
-                record.suite, self.suite
+                "record benchmark {:?} does not match history benchmark {:?}",
+                record.benchmark, self.benchmark
             ));
         }
         let head_sha = record
@@ -147,8 +147,8 @@ mod tests {
 
     fn record(run_id: &str, recorded_at: &str) -> Record {
         Record {
-            schema: 2,
-            suite: "stage".to_string(),
+            schema: 3,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             rows: Vec::new(),
             destination: Destination {
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn reads_a_commit_keyed_history_and_keeps_both_entries() {
-        let old = r#"{"schema":1,"suite":"stage","records":["0123456789abcdef"]}"#;
+        let old = r#"{"schema":1,"benchmark":"stage","records":["0123456789abcdef"]}"#;
         let mut history = History::parse(old, "stage").unwrap();
 
         history.add(&record("222", "2026-12-08T11:00:00Z")).unwrap();
@@ -226,8 +226,8 @@ mod tests {
     #[test]
     fn reads_a_run_keyed_history_with_two_runs_on_one_commit() {
         let text = r#"{
-          "schema": 2,
-          "suite": "stage",
+          "schema": 3,
+          "benchmark": "stage",
           "records": [
             {"key":"records/main/0123456789abcdef-222.json","head_sha":"0123456789abcdef","run_id":"222","recorded_at":"2026-12-08T11:00:00Z","regime_version":"sha256:abcd"},
             {"key":"records/main/0123456789abcdef-111.json","head_sha":"0123456789abcdef","run_id":"111","recorded_at":"2026-12-08T10:00:00Z","regime_version":"sha256:abcd"}
@@ -244,18 +244,21 @@ mod tests {
     #[test]
     fn a_malformed_history_is_an_error() {
         assert!(History::parse("not json", "stage").is_err());
-        assert!(History::parse(r#"{"suite":"stage"}"#, "stage").is_err());
+        assert!(History::parse(r#"{"benchmark":"stage"}"#, "stage").is_err());
         assert!(History::parse(r#"{"records":[null]}"#, "stage").is_err());
     }
 
     #[test]
     fn an_unsupported_history_schema_is_an_error() {
         assert_eq!(
-            History::parse(r#"{"schema":3,"suite":"stage","records":[]}"#, "stage"),
-            Err("unsupported history schema 3".to_string())
+            History::parse(r#"{"schema":4,"benchmark":"stage","records":[]}"#, "stage"),
+            Err("unsupported history schema 4".to_string())
         );
         assert_eq!(
-            History::parse(r#"{"schema":"2","suite":"stage","records":[]}"#, "stage"),
+            History::parse(
+                r#"{"schema":"2","benchmark":"stage","records":[]}"#,
+                "stage"
+            ),
             Err("malformed history: schema is not a number".to_string())
         );
     }

@@ -40,7 +40,7 @@ pub struct FixtureMove {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Provenance {
-    pub suite: String,
+    pub benchmark: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_head_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,7 +183,7 @@ fn record_label(record: &Record) -> String {
 }
 
 fn validate(record: &Record, context: &str) -> Result<(), String> {
-    if record.schema != 2 {
+    if record.schema != 3 {
         return Err(format!(
             "{context}: record schema {} is not readable by this command",
             record.schema
@@ -598,11 +598,11 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
     validate(current, "current record")?;
     for record in records {
         validate(record, &record_label(record))?;
-        if record.suite != current.suite {
+        if record.benchmark != current.benchmark {
             return Err(format!(
-                "cannot baseline suite {} from a {} record ({})",
-                current.suite,
-                record.suite,
+                "cannot baseline benchmark {} from a {} record ({})",
+                current.benchmark,
+                record.benchmark,
                 record_label(record)
             ));
         }
@@ -627,7 +627,7 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
     let aggregate = Some(aggregate_data(&window, current, &series)?);
 
     let provenance = Provenance {
-        suite: current.suite.clone(),
+        benchmark: current.benchmark.clone(),
         current_head_sha: current.head_sha.clone(),
         current_run_id: current.run_id.clone(),
         window_keys: window.iter().map(|record| record_label(record)).collect(),
@@ -947,8 +947,8 @@ mod tests {
             })
             .collect();
         Record {
-            schema: 2,
-            suite: "journey".to_string(),
+            schema: 3,
+            benchmark: "journey".to_string(),
             configuration: "release".to_string(),
             rows,
             destination: destination(),
@@ -1137,7 +1137,7 @@ mod tests {
     fn a_single_gated_row_series_classifies_without_a_fixture_driver() {
         fn launch_record(run_id: u64, minute: u64, center: f64) -> Record {
             let mut record = journey_record(run_id, minute, REGIME, &[center; 4], 0.002);
-            record.suite = "launch".to_string();
+            record.benchmark = "launch".to_string();
             record.rows = vec![Row {
                 test: "LaunchPerformanceTests/testLaunchPerformance()".to_string(),
                 metric: "signpost".to_string(),
@@ -1159,7 +1159,7 @@ mod tests {
     fn ungated_open_diagnostics_cannot_mask_the_active_verdict() {
         fn open_record(run_id: u64, minute: u64, active: f64, diagnostics: f64) -> Record {
             let mut record = journey_record(run_id, minute, REGIME, &[active; 4], 0.002);
-            record.suite = "open".to_string();
+            record.benchmark = "open".to_string();
             record.rows = vec![
                 Row {
                     test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
@@ -1210,7 +1210,7 @@ mod tests {
     fn ungated_stage_journey_diagnostics_cannot_mask_the_active_verdict() {
         fn open_with_journey_record(run_id: u64, minute: u64, active: f64) -> Record {
             let mut record = journey_record(run_id, minute, REGIME, &[0.100; 4], 0.002);
-            record.suite = "interaction".to_string();
+            record.benchmark = "interaction".to_string();
             record.rows = vec![
                 Row {
                     test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
@@ -1258,12 +1258,12 @@ mod tests {
         assert!(build(&records, &current([0.100; 4], 0.002)).is_err());
 
         let mut records = window(12, REGIME);
-        records[0].suite = "stage".to_string();
+        records[0].benchmark = "stage".to_string();
         let error = build(&records, &current([0.100; 4], 0.002)).unwrap_err();
         assert!(error.contains("cannot baseline"), "{error}");
 
         let mut records = window(12, REGIME);
-        records[0].schema = 3;
+        records[0].schema = 4;
         assert!(build(&records, &current([0.100; 4], 0.002)).is_err());
     }
 

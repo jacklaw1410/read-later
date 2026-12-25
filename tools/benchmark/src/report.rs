@@ -80,8 +80,8 @@ pub fn markdown_with(
     }
 
     text.push_str(&format!(
-        "\nSuite: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
-        current.suite,
+        "\nBenchmark: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
+        current.benchmark,
         current.configuration,
         current.runner.image,
         current.runner.xcode,
@@ -257,8 +257,8 @@ pub fn markdown_journey(
     }
 
     text.push_str(&format!(
-        "\nSuite: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
-        current.suite,
+        "\nBenchmark: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
+        current.benchmark,
         current.configuration,
         current.runner.image,
         current.runner.xcode,
@@ -431,8 +431,8 @@ mod tests {
 
     fn record(rows: Vec<Row>) -> Record {
         Record {
-            schema: 2,
-            suite: "stage".to_string(),
+            schema: 3,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             rows,
             destination: destination(),
@@ -680,7 +680,7 @@ mod tests {
                 },
             ],
             provenance: Provenance {
-                suite: "stage".to_string(),
+                benchmark: "stage".to_string(),
                 current_head_sha: None,
                 current_run_id: None,
                 window_keys: vec![],
@@ -741,7 +741,7 @@ mod tests {
             current_within_scale: None,
             fixtures: vec![],
             provenance: Provenance {
-                suite: "launch".to_string(),
+                benchmark: "launch".to_string(),
                 current_head_sha: None,
                 current_run_id: None,
                 window_keys: vec![],

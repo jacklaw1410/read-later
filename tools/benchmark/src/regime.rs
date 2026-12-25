@@ -76,8 +76,8 @@ mod tests {
 
     fn manifest() -> Manifest {
         Manifest {
-            schema: 1,
-            suite: "stage".to_string(),
+            schema: 2,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             harness: HarnessRegime {
                 schema: "stage-performance-harness/1".to_string(),
@@ -175,7 +175,7 @@ mod tests {
         let mut warmup = manifest();
         warmup.harness.warmup = "none".to_string();
         let mut manifest_schema = manifest();
-        manifest_schema.schema = 2;
+        manifest_schema.schema = 3;
 
         let mut xcode = runner();
         xcode.xcode = "Xcode 16.5".to_string();

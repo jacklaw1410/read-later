@@ -1,6 +1,6 @@
 {
-  "schema": 1,
-  "suite": "interaction",
+  "schema": 2,
+  "benchmark": "interaction",
   "configuration": "developer",
   "harness": {
     "schema": "interaction-performance-harness/1",
