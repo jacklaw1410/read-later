@@ -82,8 +82,12 @@ The benchmark tool generates checked-in performance tests, exports XCTest result
 ```bash
 cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
   generate --manifest benchmarks/native/interaction-rows.json \
-  --classes StagePerformanceTests,JourneyPerformanceTests \
+  --classes StagePerformanceTests \
   --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift --check
+cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
+  generate --manifest benchmarks/native/interaction-rows.json \
+  --classes JourneyPerformanceTests \
+  --out apps/apple/EntryOpenPerformanceTests/JourneyPerformanceTests.generated.swift --check
 ```
 
 Run the Rust tests with `cargo test --manifest-path tools/benchmark/Cargo.toml`.

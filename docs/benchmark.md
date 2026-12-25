@@ -12,7 +12,7 @@ The single `interaction` suite runs on the `xcode-27` macOS arm64 runner against
 
 The gate uses the shared Developer app artifact. Stage and launch no longer have their own suites, schemes, manifests, jobs, or Release build paths; their tests run inside this suite as ungated diagnostics. The manifest rows name each test, metric, fixture, arm and gating flag. `EntryOpenPerformanceTests` opens the long-article fixture from the entry Open button through fetch, extract, plan, ready hold, save and reader presentation to `reader.first_frame`. The active row (`app.readlater.reader.open.active`) owns the gate verdict; `total`, `hold`, and the preserved stage, launch and interaction rows are ungated diagnostics in the same record. The fixture serves real HTML with 480 extracted blocks through a custom `PageFetching` and does not use network IO or a preseeded finished document.
 
-`tools/benchmark generate --manifest benchmarks/native/interaction-rows.json --classes StagePerformanceTests,JourneyPerformanceTests --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift --check` keeps the generated stage and journey tests in sync with the single manifest.
+`tools/benchmark generate` keeps both generated test files in sync with the single manifest: `StagePerformanceTests` in `apps/apple/PerformanceTests/StagePerformanceTests.generated.swift` and the UI-driven `JourneyPerformanceTests` in `apps/apple/EntryOpenPerformanceTests/JourneyPerformanceTests.generated.swift`. Stage arm and journey segment signposts run on `long-article-480` and use the `reader.extract`, `reader.plan`, `reader.invariant`, `reader.save`, `reader.record`, `reader.read`, and `reader.library` event names; `journey total` measures the entry Open tap to the matching first frame.
 
 The suite starts with a fresh baseline history under the current R2 prefix. Old stage, launch and interaction records are never compared. A new window has no baseline yet, so its runs stay inconclusive until the rolling window has enough regime-matching records.
 
@@ -62,8 +62,12 @@ Verify the generated stage and journey tests:
 ```bash
 cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
   generate --manifest benchmarks/native/interaction-rows.json \
-  --classes StagePerformanceTests,JourneyPerformanceTests \
+  --classes StagePerformanceTests \
   --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift --check
+cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
+  generate --manifest benchmarks/native/interaction-rows.json \
+  --classes JourneyPerformanceTests \
+  --out apps/apple/EntryOpenPerformanceTests/JourneyPerformanceTests.generated.swift --check
 ```
 
 Run the tool's Rust unit tests with:

@@ -101,14 +101,7 @@ targets:
     bundleId: app.readlater.reader.perftests
     sources:
       - path: PerformanceTests
-      - path: ../../fixtures/pages/027-hn.html
-        buildPhase: resources
-      - path: ../../fixtures/pages/095-sciencedaily.html
-        buildPhase: resources
-      - path: ../../fixtures/pages/004-averages.html
-        buildPhase: resources
-      - path: ../../fixtures/pages/005-great-work.html
-        buildPhase: resources
+      - path: Sources/App/LongArticleFixture.swift
     dependencies:
       - package: ReadLaterCore
       - package: ReadLaterUI
@@ -117,6 +110,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.perftests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
 
@@ -169,12 +163,14 @@ targets:
     sources:
       - path: EntryOpenPerformanceTests
       - path: E2ETests/Support
+      - path: PerformanceTests/StagePerformanceHarness.swift
       - path: Sources/App/LaunchOptions.swift
       - path: Sources/App/LongArticleFixture.swift
     dependencies:
       - target: ReadLater
       - package: ReadLaterCore
       - package: ReadLaterUI
+      - package: ReadLaterStore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.entryopenperftests
