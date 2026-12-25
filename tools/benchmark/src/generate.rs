@@ -118,7 +118,8 @@ fn method_call<'a>(group: &Group<'a>) -> Result<(String, &'a str, bool), String>
             false,
         ));
     }
-    if group.rows.len() > 1
+    if group.class == "JourneySegmentsPerformanceTests"
+        && group.rows.len() > 1
         && group.rows[0].fixture != "aggregate"
         && group.rows.iter().all(|row| !row.gated)
     {
@@ -289,6 +290,24 @@ mod tests {
         ));
         assert_eq!(text.matches("func testJourneyLongArticle480()").count(), 1);
         assert!(text.contains("try measureJourney(fixture: \"long-article-480\")"));
+    }
+
+    #[test]
+    fn rejects_duplicate_rows_outside_the_journey_segments_class() {
+        let rows = manifest(vec![
+            row(
+                "InteractionPerformanceTests/testScrubPerformance()",
+                "scrub",
+                "pipeline",
+            ),
+            row(
+                "InteractionPerformanceTests/testScrubPerformance()",
+                "scrubHitch",
+                "pipeline",
+            ),
+        ]);
+        let error = source(&rows, "manifest.json", None).unwrap_err();
+        assert!(error.contains("duplicate test method"), "{error}");
     }
 
     #[test]
