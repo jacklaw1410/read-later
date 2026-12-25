@@ -388,6 +388,7 @@ fn with_derived_totals(record: &Record) -> Vec<Row> {
 
 fn is_journey(row: &Row) -> bool {
     row.test.starts_with("JourneyPerformanceTests/")
+        || row.test.starts_with("JourneySegmentsPerformanceTests/")
 }
 
 fn fixture_rank(fixture: &str) -> (u8, &str) {
@@ -399,7 +400,7 @@ fn fixture_rank(fixture: &str) -> (u8, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{markdown_journey, markdown_with, with_derived_totals};
+    use super::{is_journey, markdown_journey, markdown_with, with_derived_totals};
     use crate::baseline::{FixtureMove, JourneyClassification, Provenance};
     use crate::gate::{Classification, Kind};
     use crate::model::{
@@ -501,6 +502,19 @@ mod tests {
             gated,
             samples: samples(mean),
         }
+    }
+
+    #[test]
+    fn journey_segment_class_rows_are_listed_as_journeys() {
+        let row = Row {
+            test: "JourneySegmentsPerformanceTests/testJourneyLongArticle480()".to_string(),
+            metric: "com.apple.dt.XCTMetric_OSSignpost-reader.extract.duration".to_string(),
+            arm: "extract".to_string(),
+            fixture: "long-article-480".to_string(),
+            gated: false,
+            samples: samples(0.010),
+        };
+        assert!(is_journey(&row));
     }
 
     #[test]

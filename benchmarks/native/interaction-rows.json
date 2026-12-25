@@ -181,49 +181,49 @@
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.extract.duration",
       "arm": "extract",
       "fixture": "long-article-480",
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.plan.duration",
       "arm": "plan",
       "fixture": "long-article-480",
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.invariant.duration",
       "arm": "invariant",
       "fixture": "long-article-480",
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.save.duration",
       "arm": "save",
       "fixture": "long-article-480",
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.record.duration",
       "arm": "record",
       "fixture": "long-article-480",
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.read.duration",
       "arm": "read",
       "fixture": "long-article-480",
       "gated": false
     },
     {
-      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.library.duration",
       "arm": "library",
       "fixture": "long-article-480",

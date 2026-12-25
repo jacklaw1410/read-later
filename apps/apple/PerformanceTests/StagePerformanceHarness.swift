@@ -133,14 +133,13 @@ class StagePerformanceHarness: XCTestCase {
             return
         }
 
-        var metrics: [XCTMetric] = [XCTClockMetric()]
-        metrics.append(contentsOf: Self.journeySegments.map { segment in
+        let metrics: [XCTMetric] = Self.journeySegments.map { segment in
             XCTOSSignpostMetric(
                 subsystem: "app.readlater",
                 category: "ttfw",
                 name: segment
             )
-        })
+        }
         let options = XCTMeasureOptions()
         options.iterationCount = Self.journeyIterations
         measure(metrics: metrics, options: options) {
@@ -337,5 +336,3 @@ class StagePerformanceHarness: XCTestCase {
         }
     }
 }
-
-class JourneyPerformanceHarness: StagePerformanceHarness {}

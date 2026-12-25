@@ -37,3 +37,9 @@ final class StagePerformanceTests: StagePerformanceHarness {
         try measure(.read, fixture: "long-article-480")
     }
 }
+
+final class JourneySegmentsPerformanceTests: JourneySegmentsPerformanceHarness {
+    func testJourneyLongArticle480() throws {
+        try measureJourney(fixture: "long-article-480")
+    }
+}

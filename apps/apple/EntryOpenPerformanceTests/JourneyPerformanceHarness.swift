@@ -41,43 +41,19 @@ class JourneyPerformanceHarness: StagePerformanceHarness {
 
     override func measureJourney(fixture label: String) throws {
         XCTAssertEqual(label, "long-article-480")
-        let fixtures = try makeFixtures()
-        defer {
-            for fixture in fixtures {
-                try? FileManager.default.removeItem(at: fixture.directory)
-            }
-        }
-        guard let fixture = fixtures.first(where: { $0.label == label }) else {
-            XCTFail("journey fixture \(label) is missing")
-            return
-        }
-
         for _ in 0 ..< max(1, warmups) {
             prepareEntry()
             openFromEntry()
             closeReader()
         }
-        let warmupFailures = Self.journey(fixture: fixture)
-        XCTAssertTrue(
-            warmupFailures.isEmpty,
-            "journey warmup failed on \(label): \(warmupFailures.joined(separator: "; "))"
-        )
-        guard warmupFailures.isEmpty else { return }
 
-        var metrics: [XCTMetric] = [
+        let metrics: [XCTMetric] = [
             XCTOSSignpostMetric(
                 subsystem: "app.readlater",
                 category: "interaction",
                 name: "reader.open"
             ),
         ]
-        metrics.append(contentsOf: Self.journeySegments.map { segment in
-            XCTOSSignpostMetric(
-                subsystem: "app.readlater",
-                category: "ttfw",
-                name: segment
-            )
-        })
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         options.iterationCount = measured
@@ -85,11 +61,6 @@ class JourneyPerformanceHarness: StagePerformanceHarness {
             prepareEntry()
             startMeasuring()
             openFromEntry()
-            let failures = Self.journey(fixture: fixture)
-            XCTAssertTrue(
-                failures.isEmpty,
-                "journey failed on \(label): \(failures.joined(separator: "; "))"
-            )
             stopMeasuring()
         }
     }

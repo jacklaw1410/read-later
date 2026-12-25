@@ -118,6 +118,29 @@ fn method_call<'a>(group: &Group<'a>) -> Result<(String, &'a str, bool), String>
             false,
         ));
     }
+    if group.rows.len() > 1
+        && group.rows[0].fixture != "aggregate"
+        && group.rows.iter().all(|row| !row.gated)
+    {
+        let fixture = &group.rows[0].fixture;
+        let mut arms = BTreeSet::new();
+        for row in &group.rows {
+            if row.fixture != *fixture {
+                return Err(format!(
+                    "journey rows for {} mix fixtures {} and {}",
+                    group.method, fixture, row.fixture
+                ));
+            }
+            if !arms.insert(row.arm.as_str()) {
+                return Err(format!("duplicate {} row for {}", row.arm, group.method));
+            }
+        }
+        return Ok((
+            format!("try measureJourney(fixture: \"{}\")", escape(fixture)),
+            "total",
+            false,
+        ));
+    }
     if group.rows.len() != 1 {
         return Err(format!("duplicate test method {}", group.method));
     }
@@ -244,6 +267,28 @@ mod tests {
         assert!(text.contains("final class JourneyPerformanceTests: JourneyPerformanceHarness"));
         assert_eq!(text.matches("func testJourney027Hn()").count(), 1);
         assert!(text.contains("try measureJourney(fixture: \"027-hn\")"));
+    }
+
+    #[test]
+    fn emits_a_journey_segments_class_without_a_total_row() {
+        let rows = manifest(vec![
+            row(
+                "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+                "extract",
+                "long-article-480",
+            ),
+            row(
+                "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+                "plan",
+                "long-article-480",
+            ),
+        ]);
+        let text = source(&rows, "manifest.json", None).unwrap();
+        assert!(text.contains(
+            "final class JourneySegmentsPerformanceTests: JourneySegmentsPerformanceHarness"
+        ));
+        assert_eq!(text.matches("func testJourneyLongArticle480()").count(), 1);
+        assert!(text.contains("try measureJourney(fixture: \"long-article-480\")"));
     }
 
     #[test]
