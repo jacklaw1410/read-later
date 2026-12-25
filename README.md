@@ -77,11 +77,16 @@ Run the check after a token or emitter edit. CI does not run it. The layers, gen
 
 ## Benchmarks
 
-The benchmark tool exports XCTest results, builds median/MAD baselines and reports gate verdicts. Run its checks with:
+The benchmark tool generates checked-in performance tests, exports XCTest results, builds median/MAD baselines and reports gate verdicts. The generated stage and journey tests must match the single interaction manifest:
 
 ```bash
-cargo test --manifest-path tools/benchmark/Cargo.toml
+cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
+  generate --manifest benchmarks/native/interaction-rows.json \
+  --classes StagePerformanceTests,JourneyPerformanceTests \
+  --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift --check
 ```
+
+Run the Rust tests with `cargo test --manifest-path tools/benchmark/Cargo.toml`.
 
 Suites, commands, storage layout and gate semantics are in [`docs/benchmark.md`](docs/benchmark.md).
 

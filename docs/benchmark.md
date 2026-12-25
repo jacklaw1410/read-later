@@ -4,13 +4,15 @@
 
 ## Suite and manifest
 
-The single `open` suite runs on the `xcode-27` macOS arm64 runner against `ReadLater.xcodeproj` built in `apps/apple`.
+The single `interaction` suite runs on the `xcode-27` macOS arm64 runner against `ReadLater.xcodeproj` built in `apps/apple`.
 
 | Suite | Scheme | Manifest | Configuration |
 |---|---|---|---|
-| open | `ReadLater-EntryOpenPerformance` | `benchmarks/native/open-rows.json` | Developer, 6 iterations in the gate |
+| interaction | `ReadLater-InteractionPerformance` | `benchmarks/native/interaction-rows.json` | Developer, 6 iterations in the gate |
 
-The gate uses the shared Developer app artifact. The manifest rows name each test, metric, fixture, arm and gating flag. `EntryOpenPerformanceTests` opens the long-article fixture from the entry Open button through fetch, extract, plan, ready hold, save and reader presentation to `reader.first_frame`. The active row (`app.readlater.reader.open.active`) owns the gate verdict; `total` and `hold` are ungated diagnostics in the same record. The fixture serves real HTML with 480 extracted blocks through a custom `PageFetching` and does not use network IO or a preseeded finished document.
+The gate uses the shared Developer app artifact. Stage and launch no longer have their own suites, schemes, manifests, jobs, or Release build paths; their tests run inside this suite as ungated diagnostics. The manifest rows name each test, metric, fixture, arm and gating flag. `EntryOpenPerformanceTests` opens the long-article fixture from the entry Open button through fetch, extract, plan, ready hold, save and reader presentation to `reader.first_frame`. The active row (`app.readlater.reader.open.active`) owns the gate verdict; `total`, `hold`, and the preserved stage, launch and interaction rows are ungated diagnostics in the same record. The fixture serves real HTML with 480 extracted blocks through a custom `PageFetching` and does not use network IO or a preseeded finished document.
+
+`tools/benchmark generate --manifest benchmarks/native/interaction-rows.json --classes StagePerformanceTests,JourneyPerformanceTests --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift --check` keeps the generated stage and journey tests in sync with the single manifest.
 
 The suite starts with a fresh baseline history under the current R2 prefix. Old stage, launch and interaction records are never compared. A new window has no baseline yet, so its runs stay inconclusive until the rolling window has enough regime-matching records.
 
@@ -26,7 +28,7 @@ Subcommands:
 
 | Command | Purpose |
 |---|---|
-| `generate --manifest <json> --out <swift> [--check]` | Emit generated XCTest source, or fail if it is stale. |
+| `generate --manifest <json> --out <swift> [--classes <Class,Class>] [--check]` | Emit generated XCTest source for selected classes, or fail if it is stale. |
 | `export` | Read XCTest metrics JSON, test-results summary and manifest; write a record. Excludes tests that the summary reports as failed. |
 | `render` | Rewrite a record's rows or check it against a manifest. |
 | `baseline --records <a.json,b.json> --current <json> --out-baseline <json> --out-classification <json>` | Build a median/MAD baseline from the rolling window and classify the current record. |
@@ -41,8 +43,8 @@ Default thresholds are 25% regression, 0.01 s minimum regression and 25% relativ
 
 `.github/workflows/apple.yml` runs the native benchmark jobs:
 
-- `gate` runs on pull requests and workflow dispatches unless `record_only` is set. It downloads the recent window from the public R2 prefix, runs the entry-open suite from the shared Developer artifact, exports the current record, builds the baseline, classifies it, optionally retries variance once, and posts a report to the job summary.
-- `record` runs on main pushes and qualifying dispatches, not on the nightly schedule. It runs the entry-open suite, publishes a new record, updates the suite history and moves the latest pointer. An existing immutable record is verified, not overwritten. It publishes the pointer last and refuses to move it backward in time.
+- `gate` runs on pull requests and workflow dispatches unless `record_only` is set. It downloads the recent window from the public R2 prefix, runs the interaction suite from the shared Developer artifact, exports the current record, builds the baseline, classifies the single active entry-open row, optionally retries variance once, and posts a report to the job summary.
+- `record` runs on main pushes and qualifying dispatches, not on the nightly schedule. It runs the interaction suite, publishes a new record, updates the suite history and moves the latest pointer. An existing immutable record is verified, not overwritten. It publishes the pointer last and refuses to move it backward in time.
 - Acceptance for a regressed head SHA is handled by `.github/workflows/benchmark-accept.yml`. An OWNER, MEMBER or COLLABORATOR comments `/benchmark accept <reason>` on the pull request. The workflow verifies the run, writes an accepted record for the suite under `<prefix>/<suite>/records/accepted/<sha>.json`, and reruns the failed workflow. An acceptance applies only to that head SHA. A new window with no regression verdict has nothing to accept.
 
 Workflow environment:
@@ -54,6 +56,15 @@ Workflow environment:
 The gate runs even when no baseline exists; a missing history or pointer produces an inconclusive classification. A malformed measurement, missing classification, failed measured suite, or structural finding fails the gate. Enforcement is on by default. The rollback opt-out is either the `report_only` workflow-dispatch input for one run or the repository variable `BENCHMARK_GATE_REPORT_ONLY` set to `true`; either turns regression or variance verdicts into warnings. Inconclusive verdicts always warn and do not block.
 
 ## Local checks
+
+Verify the generated stage and journey tests:
+
+```bash
+cargo run --quiet --manifest-path tools/benchmark/Cargo.toml -- \
+  generate --manifest benchmarks/native/interaction-rows.json \
+  --classes StagePerformanceTests,JourneyPerformanceTests \
+  --out apps/apple/PerformanceTests/StagePerformanceTests.generated.swift --check
+```
 
 Run the tool's Rust unit tests with:
 

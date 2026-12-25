@@ -8,10 +8,19 @@ struct Group<'a> {
     rows: Vec<&'a crate::model::ManifestRow>,
 }
 
-pub fn source(manifest: &Manifest, _manifest_path: &str) -> Result<String, String> {
+pub fn source(
+    manifest: &Manifest,
+    _manifest_path: &str,
+    classes: Option<&[String]>,
+) -> Result<String, String> {
     let mut groups: Vec<Group> = Vec::new();
     for row in &manifest.rows {
         let (class, method) = split_test(&row.test)?;
+        if let Some(classes) = classes {
+            if !classes.iter().any(|selected| selected == class) {
+                continue;
+            }
+        }
         validate_identifier(class, "class")?;
         validate_identifier(method, "method")?;
         if !method.starts_with("test") {
@@ -81,12 +90,6 @@ fn method_call<'a>(group: &Group<'a>) -> Result<(String, &'a str, bool), String>
     if let Some(total) = journey_total {
         if group.rows.iter().filter(|row| row.arm == "total").count() != 1 {
             return Err(format!("duplicate journey total row for {}", group.method));
-        }
-        if !total.gated {
-            return Err(format!(
-                "journey total row for {} must be gated",
-                group.method
-            ));
         }
         let mut arms = BTreeSet::new();
         for row in &group.rows {
@@ -198,7 +201,7 @@ mod tests {
             ),
             row("StagePerformanceTests/testPlan027Hn()", "plan", "027-hn"),
         ]);
-        let text = source(&rows, "benchmarks/native/stage-rows.json").unwrap();
+        let text = source(&rows, "benchmarks/native/stage-rows.json", None).unwrap();
         assert!(text.contains("final class StagePerformanceTests: StagePerformanceHarness"));
         assert!(
             text.contains("func testAggregateExtract() throws {\n        try measure(.extract)")
@@ -218,7 +221,7 @@ mod tests {
             row("StagePerformanceTests/testOne()", "plan", "aggregate"),
         ]);
         assert!(
-            source(&rows, "manifest.json")
+            source(&rows, "manifest.json", None)
                 .unwrap_err()
                 .contains("duplicate")
         );
@@ -226,43 +229,38 @@ mod tests {
 
     #[test]
     fn emits_a_journey_class_from_total_and_segment_rows() {
-        let mut total = row(
+        let total = row(
             "JourneyPerformanceTests/testJourney027Hn()",
             "total",
             "027-hn",
         );
-        total.gated = true;
         let segment = row(
             "JourneyPerformanceTests/testJourney027Hn()",
             "extract",
             "027-hn",
         );
         let rows = manifest(vec![total, segment]);
-        let text = source(&rows, "manifest.json").unwrap();
+        let text = source(&rows, "manifest.json", None).unwrap();
         assert!(text.contains("final class JourneyPerformanceTests: JourneyPerformanceHarness"));
         assert_eq!(text.matches("func testJourney027Hn()").count(), 1);
         assert!(text.contains("try measureJourney(fixture: \"027-hn\")"));
     }
 
     #[test]
-    fn rejects_an_ungated_journey_total_and_a_gated_segment() {
-        let ungated = row(
+    fn accepts_an_ungated_journey_total_and_rejects_a_gated_segment() {
+        let total = row(
             "JourneyPerformanceTests/testJourney027Hn()",
             "total",
             "027-hn",
         );
-        assert!(
-            source(&manifest(vec![ungated]), "manifest.json")
-                .unwrap_err()
-                .contains("must be gated")
-        );
+        assert!(source(&manifest(vec![total]), "manifest.json", None).is_ok());
 
         let mut total = row(
             "JourneyPerformanceTests/testJourney027Hn()",
             "total",
             "027-hn",
         );
-        total.gated = true;
+        total.gated = false;
         let mut segment = row(
             "JourneyPerformanceTests/testJourney027Hn()",
             "extract",
@@ -270,9 +268,29 @@ mod tests {
         );
         segment.gated = true;
         assert!(
-            source(&manifest(vec![total, segment]), "manifest.json")
+            source(&manifest(vec![total, segment]), "manifest.json", None)
                 .unwrap_err()
                 .contains("reference row")
         );
+    }
+
+    #[test]
+    fn filters_to_requested_classes() {
+        let rows = manifest(vec![
+            row(
+                "StagePerformanceTests/testAggregateExtract()",
+                "extract",
+                "aggregate",
+            ),
+            row(
+                "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+                "reader.open.active",
+                "long-article-480",
+            ),
+        ]);
+        let selected = vec!["StagePerformanceTests".to_string()];
+        let text = source(&rows, "manifest.json", Some(&selected)).unwrap();
+        assert!(text.contains("final class StagePerformanceTests: StagePerformanceHarness"));
+        assert!(!text.contains("EntryOpenPerformanceTests"));
     }
 }

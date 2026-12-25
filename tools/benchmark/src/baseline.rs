@@ -269,13 +269,18 @@ fn is_journey_total(row: &Row) -> bool {
 }
 
 fn series_rows(current: &Record) -> Result<Vec<RowKey>, String> {
-    let journey: Vec<&Row> = current
+    let journey_rows: Vec<&Row> = current
         .rows
         .iter()
         .filter(|row| is_journey_total(row))
         .collect();
+    let journey: Vec<&Row> = journey_rows
+        .iter()
+        .copied()
+        .filter(|row| row.gated)
+        .collect();
     if !journey.is_empty() {
-        for row in &journey {
+        for row in &journey_rows {
             if !row.gated {
                 return Err(format!(
                     "current record: journey row {} ({}) is not gated",
@@ -1195,11 +1200,54 @@ mod tests {
             output.record.median_baseline.as_ref().unwrap().rows.len(),
             1
         );
+        assert!(output.classification.findings.iter().all(|finding| {
+            !finding.detail.contains("reader.open.total")
+                && !finding.detail.contains("reader.open.hold")
+        }));
+    }
+
+    #[test]
+    fn ungated_stage_journey_diagnostics_cannot_mask_the_active_verdict() {
+        fn open_with_journey_record(run_id: u64, minute: u64, active: f64) -> Record {
+            let mut record = journey_record(run_id, minute, REGIME, &[0.100; 4], 0.002);
+            record.suite = "interaction".to_string();
+            record.rows = vec![
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.active".to_string(),
+                    arm: "reader.open.active".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: true,
+                    samples: Samples::from_values(symmetric(active, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "JourneyPerformanceTests/testJourney027Hn()".to_string(),
+                    metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+                    arm: "total".to_string(),
+                    fixture: "027-hn".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(0.900, 0.002)).unwrap(),
+                },
+            ];
+            record
+        }
+        let records: Vec<Record> = (0..20)
+            .map(|index| open_with_journey_record(6000 + index, index + 1, 0.100))
+            .collect();
+        let current = open_with_journey_record(9996, 56, 0.150);
+        let output = build(&records, &current).unwrap();
+        assert_eq!(output.classification.kind_label(), "regression");
+        assert_eq!(output.record.gated_rows().count(), 1);
+        assert_eq!(
+            output.record.median_baseline.as_ref().unwrap().rows.len(),
+            1
+        );
         assert!(
-            output.classification.findings.iter().all(|finding| {
-                !finding.detail.contains("reader.open.total")
-                    && !finding.detail.contains("reader.open.hold")
-            })
+            output
+                .classification
+                .findings
+                .iter()
+                .all(|finding| !finding.detail.contains("JourneyPerformanceTests"))
         );
     }
 

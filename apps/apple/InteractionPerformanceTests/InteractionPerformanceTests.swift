@@ -1,0 +1,906 @@
+import Foundation
+import ReadLaterCore
+import ReadLaterUI
+import XCTest
+
+final class InteractionPerformanceTests: XCTestCase {
+    private static let subsystem = "app.readlater"
+    private static let category = "interaction"
+    private let pace = 2000
+
+    private let hitWord = "susurrus"
+    private let missWord = "zxqv"
+    private let hitPointY: CGFloat = 0.25
+    private let missPointY: CGFloat = 0.75
+    private let candidateXs: [CGFloat] = [0.1, 0.05, 0.02, 0.08]
+    private static let scrubSweep: [CGFloat] = [0.08, 0.24, 0.40, 0.56, 0.72]
+    private static let scrubDragsPerIteration = scrubSweep.count - 1
+
+    private static let harnessMethods: Set<String> = [
+        "testPlayPerformance", "testPausePerformance", "testScrubPerformance",
+        "testSpeedPerformance", "testLookupHitPerformance",
+        "testLookupMissPerformance", "testLookupPresentPerformance",
+        "testLookupResumePerformance", "testCardClosePerformance",
+    ]
+    private static let lookupMethods: Set<String> = [
+        "testLookupHitPerformance", "testLookupMissPerformance",
+        "testLookupPresentPerformance", "testLookupResumePerformance",
+        "testCardClosePerformance",
+    ]
+
+    private var app: XCUIApplication!
+    private var directory: URL!
+    private var store: URL!
+    private var warmups = 2
+    private var measured = 10
+    private var hitPoint = CGVector(dx: 0.1, dy: 0.25)
+    private var missPoint = CGVector(dx: 0.1, dy: 0.75)
+    private var speedUpNext = true
+    private var scrubForwardNext = true
+    private var scrubIteration = 0
+
+    private static var sharedApp: XCUIApplication?
+    private static var sharedDirectory: URL?
+    private static var sharedStore: URL?
+    private static var sharedHitPoint = CGVector(dx: 0.1, dy: 0.25)
+    private static var sharedMissPoint = CGVector(dx: 0.1, dy: 0.75)
+    private static var calibrated = false
+
+    override func setUpWithError() throws {
+        guard Self.harnessMethods.contains(where: { name.contains($0) }) else { return }
+        warmups = max(0, Self.integerEnvironment("READ_LATER_BENCH_WARMUPS", fallback: 2))
+        measured = max(1, Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 10))
+
+        if let sharedApp = Self.sharedApp, sharedApp.state == .runningForeground {
+            app = sharedApp
+            directory = Self.sharedDirectory
+            store = Self.sharedStore
+            hitPoint = Self.sharedHitPoint
+            missPoint = Self.sharedMissPoint
+            closeCardIfOpen(app)
+            ensurePaused(app)
+            resetPositionToStart(app)
+        } else {
+            Self.sharedApp = nil
+            Self.calibrated = false
+            directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("readlater-interactions-\(UUID().uuidString)", isDirectory: true)
+            store = directory.appendingPathComponent("store", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
+            app = AppLauncher.launch(extraArguments: [
+                "--debug.article=reader-presentation-fixture",
+                "--debug.voice=scripted",
+                "--debug.voice-pace=\(pace)",
+                "--debug.telemetryDir=\(directory.path)",
+                "--debug.storeDir=\(store.path)",
+            ])
+            Self.sharedApp = app
+            Self.sharedDirectory = directory
+            Self.sharedStore = store
+            openFixture(app)
+        }
+
+        if Self.lookupMethods.contains(where: { name.contains($0) }), !Self.calibrated {
+            calibrateLookupPoints(app)
+            Self.sharedHitPoint = hitPoint
+            Self.sharedMissPoint = missPoint
+            Self.calibrated = true
+        }
+    }
+
+    override func tearDownWithError() throws {
+        if Self.harnessMethods.contains(where: { name.contains($0) }), directory != nil {
+            publishFrameCounters()
+        }
+        app = nil
+        directory = nil
+        store = nil
+    }
+
+    override class func tearDown() {
+        Self.sharedApp?.terminate()
+        if let directory = Self.sharedDirectory {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        Self.sharedApp = nil
+        Self.sharedDirectory = nil
+        Self.sharedStore = nil
+        Self.calibrated = false
+        super.tearDown()
+    }
+
+    func testPlayPerformance() {
+        for _ in 0 ..< warmups {
+            ensurePaused(app)
+            playAct(app)
+            ensurePaused(app)
+        }
+        measureKind("play") { ensurePaused(app) } act: { playAct(app) }
+        assertStoreUsed()
+    }
+
+    func testPausePerformance() {
+        for _ in 0 ..< warmups {
+            ensurePlaying(app)
+            pauseAct(app)
+        }
+        measureKind("pause") { ensurePlaying(app) } act: { pauseAct(app) }
+        assertStoreUsed()
+    }
+
+    func testScrubPerformance() {
+        for _ in 0 ..< warmups {
+            ensurePlaying(app)
+            scrubAct(app)
+        }
+        measureKind(
+            "scrub",
+            extraMetrics: [
+                ScrubHitchMetric(
+                    directory: directory,
+                    expectedWindows: Self.scrubDragsPerIteration
+                )
+            ]
+        ) { ensurePlaying(app) } act: { scrubAct(app) }
+        assertStoreUsed()
+    }
+
+    func testSpeedPerformance() {
+        for _ in 0 ..< warmups {
+            ensurePlaying(app)
+            speedAct(app)
+        }
+        measureKind("speed") { ensurePlaying(app) } act: { speedAct(app) }
+        assertStoreUsed()
+    }
+
+    func testLookupPresentPerformance() {
+        for _ in 0 ..< warmups {
+            driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
+        }
+        measureKind("lookup.present") {
+            closeCardIfOpen(app)
+            scrollLinkedBlockIntoView(app)
+        } act: { presentAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    func testLookupHitPerformance() {
+        for _ in 0 ..< warmups {
+            driveLookup(app, point: hitPoint, word: hitWord, expected: .hit)
+        }
+        measureKind("lookup.hit") {
+            closeCardIfOpen(app)
+            scrollLinkedBlockIntoView(app)
+        } act: { lookupHitAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    func testLookupMissPerformance() {
+        for _ in 0 ..< warmups {
+            driveLookup(app, point: missPoint, word: missWord, expected: .miss)
+        }
+        measureKind("lookup.miss") {
+            closeCardIfOpen(app)
+            scrollLinkedBlockIntoView(app)
+        } act: { lookupMissAct(app) }
+        assertLookupTelemetry(word: missWord, event: TelemetryName.lookupMiss)
+    }
+
+    func testLookupResumePerformance() {
+        for _ in 0 ..< warmups {
+            openCardWhilePlaying(app, point: hitPoint)
+            resumeAct(app)
+        }
+        measureKind("lookup.resume") {
+            openCardWhilePlaying(app, point: hitPoint)
+        } act: { resumeAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    func testCardClosePerformance() {
+        for _ in 0 ..< warmups {
+            openCard(app, point: hitPoint)
+            cardCloseAct(app)
+        }
+        measureKind("card.close") {
+            openCard(app, point: hitPoint)
+        } act: { cardCloseAct(app) }
+        assertLookupTelemetry(word: hitWord, event: TelemetryName.lookupHit)
+    }
+
+    private func measureKind(
+        _ name: String,
+        extraMetrics: [XCTMetric] = [],
+        precondition: () -> Void,
+        act: () -> Void
+    ) {
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        options.iterationCount = measured
+        let metrics = [Self.metric(name)] + extraMetrics
+        measure(metrics: metrics, options: options) {
+            precondition()
+            startMeasuring()
+            act()
+            stopMeasuring()
+        }
+    }
+
+    private static func metric(_ name: String) -> XCTMetric {
+        XCTOSSignpostMetric(subsystem: subsystem, category: category, name: name)
+    }
+
+    private func playAct(_ app: XCUIApplication) {
+        tapPlayToggle(app, expect: "Pause", message: "play did not reach the speaking state")
+    }
+
+    private func pauseAct(_ app: XCUIApplication) {
+        tapPlayToggle(app, expect: "Play", message: "pause did not reach the paused state")
+    }
+
+    private func tapPlayToggle(_ app: XCUIApplication, expect: String, message: String) {
+        let play = playButton(app)
+        JourneySteps.tap(app, play)
+        if pollReaderLabel(expect, on: play, timeout: 2) { return }
+        JourneySteps.tap(app, play)
+        waitForReaderLabel(expect, on: app, message)
+    }
+
+    private func speedAct(_ app: XCUIApplication) {
+        let speed = app.buttons[AccessibilityID.readerSpeed]
+        let before = JourneySteps.displayed(speed)
+        let stepper = app.buttons[speedUpNext ? AccessibilityID.railSpeedPlus : AccessibilityID.railSpeedMinus]
+        XCTAssertTrue(
+            stepper.waitForExistence(timeout: Waits.state),
+            "the speed stepper is missing"
+        )
+        JourneySteps.tap(app, stepper)
+        speedUpNext.toggle()
+        let deadline = Date().addingTimeInterval(Waits.state)
+        while Date() < deadline && JourneySteps.displayed(speed) == before {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertNotEqual(
+            JourneySteps.displayed(speed), before,
+            "the speed did not change"
+        )
+    }
+
+    private func scrubAct(_ app: XCUIApplication) {
+        let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
+        XCTAssertTrue(
+            progress.waitForExistence(timeout: Waits.screen),
+            "the reading progress element is missing"
+        )
+        let sweep: [CGFloat] = scrubForwardNext ? Self.scrubSweep : Array(Self.scrubSweep.reversed())
+        scrubForwardNext.toggle()
+        let iteration = scrubIteration
+        scrubIteration += 1
+        JourneySteps.front(app)
+        for index in 0 ..< (sweep.count - 1) {
+            let fraction = sweep[index + 1]
+            let before = scrubWordState(app, progress)
+            guard let total = before.total, total > 0 else {
+                XCTFail(
+                    "scrub iteration \(iteration) drag \(index): cannot read total words; "
+                        + "observed progress value '\(before.observed)'")
+                return
+            }
+            let expected = min(max(Int((Double(fraction) * Double(total)).rounded()), 0), total - 1)
+            let start = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: sweep[index]))
+            let end = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fraction))
+            #if os(macOS)
+            start.click(forDuration: 0.1, thenDragTo: end)
+            #else
+            start.press(forDuration: 0.1, thenDragTo: end)
+            #endif
+            let landed = waitForScrubWord(app, progress, expected: expected, total: total, timeout: 5)
+            guard landed else {
+                let after = scrubWordState(app, progress)
+                XCTFail(
+                    "scrub iteration \(iteration) drag \(index) to fraction \(fraction) "
+                        + "did not commit: expected word \(expected)/\(total), "
+                        + "observed progress value '\(after.observed)'")
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+    }
+
+    private func scrubWordState(
+        _ app: XCUIApplication, _ progress: XCUIElement
+    ) -> (word: Int?, total: Int?, observed: String) {
+        let clock = app.descendants(matching: .any)[AccessibilityID.clock]
+        let candidates = [
+            JourneySteps.displayedValue(progress),
+            JourneySteps.displayedValue(clock),
+            progress.label,
+        ]
+        for candidate in candidates where !candidate.isEmpty {
+            if let parsed = Self.progressWordTotal(candidate) {
+                return (parsed.word, parsed.total, candidate)
+            }
+        }
+        let observed = candidates.map { $0.isEmpty ? "<empty>" : $0 }.joined(separator: " | ")
+        return (nil, nil, observed)
+    }
+
+    private func waitForScrubWord(
+        _ app: XCUIApplication, _ progress: XCUIElement,
+        expected: Int, total: Int, timeout: TimeInterval
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let state = scrubWordState(app, progress)
+            if state.word == expected, state.total == total { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return false
+    }
+
+    private static func progressWordTotal(_ value: String) -> (word: Int, total: Int)? {
+        guard let tail = value.split(separator: "·").last else { return nil }
+        let parts = tail.split(separator: "/")
+        guard parts.count == 2,
+              let word = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+              let total = Int(parts[1].trimmingCharacters(in: .whitespaces))
+        else { return nil }
+        return (word, total)
+    }
+
+    private func presentAct(_ app: XCUIApplication) {
+        _ = tapWordUntilLookup(app, at: hitPoint)
+        XCTAssertTrue(
+            hitCard(app).waitForExistence(timeout: Waits.state),
+            "the hit card did not appear"
+        )
+    }
+
+    private func lookupHitAct(_ app: XCUIApplication) {
+        let baseline = tapWordUntilLookup(app, at: hitPoint)
+        XCTAssertTrue(
+            waitForLookupOutcome(app, word: hitWord, expected: .hit, baseline: baseline),
+            "the hit word did not resolve as a hit"
+        )
+    }
+
+    private func lookupMissAct(_ app: XCUIApplication) {
+        let baseline = tapWordUntilLookup(app, at: missPoint)
+        XCTAssertTrue(
+            waitForLookupOutcome(app, word: missWord, expected: .miss, baseline: baseline),
+            "the miss word did not resolve as a miss"
+        )
+    }
+
+    private func resumeAct(_ app: XCUIApplication) {
+        dismissCard(app)
+        if pollReaderLabel("Pause", on: playButton(app), timeout: 2) { return }
+        dismissCard(app)
+        waitForReaderLabel("Pause", on: app, "the voice did not resume after the card closed")
+    }
+
+    private func cardCloseAct(_ app: XCUIApplication) {
+        dismissCard(app)
+        XCTAssertTrue(
+            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            "the card did not close"
+        )
+    }
+
+    private func driveLookup(
+        _ app: XCUIApplication, point: CGVector, word: String, expected: LookupKind
+    ) {
+        scrollLinkedBlockIntoView(app)
+        let baseline = tapWordUntilLookup(app, at: point)
+        XCTAssertTrue(
+            waitForLookupOutcome(app, word: word, expected: expected, baseline: baseline),
+            "the lookup did not resolve as expected"
+        )
+        dismissCard(app)
+        XCTAssertTrue(
+            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            "the lookup card did not close"
+        )
+    }
+
+    private func ensurePlaying(_ app: XCUIApplication) {
+        let play = playButton(app)
+        if play.label == "Pause" { return }
+        XCTAssertEqual(play.label, "Play", "the reader is not in a playable state")
+        tapUntilLabel("Pause", on: play, app: app, "playback did not start during setup")
+    }
+
+    private func ensurePaused(_ app: XCUIApplication) {
+        let play = playButton(app)
+        if play.label == "Play" { return }
+        XCTAssertEqual(play.label, "Pause", "the reader is not playing")
+        tapUntilLabel("Play", on: play, app: app, "playback did not pause during setup")
+    }
+
+    private func tapUntilLabel(
+        _ expected: String, on play: XCUIElement, app: XCUIApplication, _ message: String
+    ) {
+        for _ in 0 ..< 2 {
+            JourneySteps.tap(app, play)
+            if pollReaderLabel(expected, on: play, timeout: 3) { return }
+        }
+        XCTAssertTrue(pollReaderLabel(expected, on: play, timeout: Waits.state), message)
+    }
+
+    private func pollReaderLabel(
+        _ expected: String, on element: XCUIElement, timeout: TimeInterval
+    ) -> Bool {
+        let predicate = NSPredicate(format: "label == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    private func closeCardIfOpen(_ app: XCUIApplication) {
+        guard eitherCard(app).exists else { return }
+        dismissCard(app)
+        XCTAssertTrue(
+            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            "the previous lookup card did not close during setup"
+        )
+    }
+
+    private func openCardWhilePlaying(_ app: XCUIApplication, point: CGVector) {
+        ensurePaused(app)
+        scrollLinkedBlockIntoView(app)
+        ensurePlaying(app)
+        _ = tapWordUntilLookup(app, at: point)
+        XCTAssertTrue(
+            eitherCard(app).waitForExistence(timeout: Waits.state),
+            "the precondition card did not open"
+        )
+    }
+
+    private func resetPositionToStart(_ app: XCUIApplication) {
+        let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
+        guard progress.waitForExistence(timeout: Waits.screen) else { return }
+        let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
+        JourneySteps.front(app)
+        let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        #if os(macOS)
+        coordinate.click()
+        #else
+        coordinate.tap()
+        #endif
+        _ = pollTelemetry(timeout: 3) {
+            $0.filter { $0.event == TelemetryName.scrubCommit }.count > commitsBefore
+        }
+    }
+
+    private func openCard(_ app: XCUIApplication, point: CGVector) {
+        scrollLinkedBlockIntoView(app)
+        _ = tapWordUntilLookup(app, at: point)
+        XCTAssertTrue(
+            eitherCard(app).waitForExistence(timeout: Waits.state),
+            "the precondition card did not open"
+        )
+    }
+
+    private enum LookupKind {
+        case hit
+        case miss
+    }
+
+    private func calibrateLookupPoints(_ app: XCUIApplication) {
+        hitPoint = calibrate(app, word: hitWord, y: hitPointY, expected: .hit)
+        scrollLinkedBlockIntoView(app)
+        missPoint = calibrate(app, word: missWord, y: missPointY, expected: .miss)
+        scrollLinkedBlockIntoView(app)
+    }
+
+    private func calibrate(
+        _ app: XCUIApplication, word: String, y: CGFloat, expected: LookupKind
+    ) -> CGVector {
+        for dx in candidateXs {
+            let point = CGVector(dx: dx, dy: y)
+            scrollLinkedBlockIntoView(app)
+            let baseline = tapWordUntilLookup(app, at: point)
+            if waitForLookupOutcome(app, word: word, expected: expected, timeout: 5, baseline: baseline) {
+                if eitherCard(app).exists {
+                    dismissCard(app)
+                    _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
+                }
+                return point
+            }
+            if eitherCard(app).exists {
+                dismissCard(app)
+                _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
+            }
+            scrollLinkedBlockIntoView(app)
+        }
+        let kindName = expected == .hit ? "hit" : "miss"
+        XCTFail("no candidate point landed the \(kindName) word \(word)")
+        return CGVector(dx: candidateXs[0], dy: y)
+    }
+
+    @discardableResult
+    private func tapWordUntilLookup(_ app: XCUIApplication, at point: CGVector) -> Int {
+        var baseline = telemetryEvents().count
+        tapWord(app, at: point)
+        let landed = pollTelemetry(timeout: 2.5) { events in
+            events.dropFirst(min(baseline, events.count))
+                .contains { $0.event == TelemetryName.lookupStart }
+        }
+        if landed || eitherCard(app).exists { return baseline }
+        baseline = telemetryEvents().count
+        tapWord(app, at: point)
+        return baseline
+    }
+
+    private func tapWord(_ app: XCUIApplication, at point: CGVector) {
+        let block = linkedBlock(app)
+        XCTAssertTrue(
+            block.waitForExistence(timeout: Waits.screen),
+            "the linked-word block never surfaced"
+        )
+        JourneySteps.front(app)
+        let coordinate = block.coordinate(withNormalizedOffset: point)
+        #if os(macOS)
+        coordinate.click()
+        #else
+        coordinate.tap()
+        #endif
+    }
+
+    @discardableResult
+    private func waitForLookupOutcome(
+        _ app: XCUIApplication, word: String, expected: LookupKind,
+        timeout: TimeInterval = Waits.state, baseline: Int
+    ) -> Bool {
+        let eventName = expected == .hit ? TelemetryName.lookupHit : TelemetryName.lookupMiss
+        let landed = pollTelemetry(timeout: timeout) { events in
+            let fresh = events.dropFirst(min(baseline, events.count))
+            guard let start = fresh.enumerated().first(where: { _, event in
+                event.event == TelemetryName.lookupStart && event.fields["word"] == word
+            })?.offset else { return false }
+            return fresh.dropFirst(start + 1).contains { $0.event == eventName }
+        }
+        guard landed else { return false }
+        if expected == .hit {
+            XCTAssertTrue(hitCard(app).waitForExistence(timeout: Waits.state), "the hit card did not appear")
+        } else {
+            XCTAssertTrue(missCard(app).waitForExistence(timeout: Waits.state), "the miss card did not appear")
+        }
+        return true
+    }
+
+    private func assertLookupTelemetry(word: String, event: String) {
+        let events = telemetryEvents()
+        XCTAssertGreaterThan(
+            events.filter { $0.event == TelemetryName.lookupStart && $0.fields["word"] == word }.count, 0,
+            "no lookup.start for \(word) landed"
+        )
+        XCTAssertGreaterThan(
+            events.filter { $0.event == event }.count, 0,
+            "no \(event) landed"
+        )
+    }
+
+    private func assertStoreUsed() {
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: store.appendingPathComponent("store.sqlite").path),
+            "the run did not use the requested store directory"
+        )
+    }
+
+    private func openFixture(_ app: XCUIApplication) {
+        let library = app.buttons[AccessibilityID.entryLibrary]
+        XCTAssertTrue(
+            library.waitForExistence(timeout: Waits.screen),
+            "the entry screen did not appear"
+        )
+        JourneySteps.tap(app, library)
+        let row = JourneySteps.texts(app, id: "Reader Presentation Fixture")
+        XCTAssertTrue(
+            row.waitForExistence(timeout: Waits.screen),
+            "the fixture row is missing"
+        )
+        JourneySteps.tap(app, row)
+        let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
+        XCTAssertTrue(
+            title.waitForExistence(timeout: Waits.screen),
+            "the reader did not open"
+        )
+        XCTAssertEqual(
+            JourneySteps.displayed(title),
+            "Reader Presentation Fixture",
+            "the reader presentation fixture is not the open article"
+        )
+    }
+
+    private func playButton(_ app: XCUIApplication) -> XCUIElement {
+        let play = app.buttons[AccessibilityID.readerPlayPause]
+        XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+        return play
+    }
+
+    private func linkedBlock(_ app: XCUIApplication) -> XCUIElement {
+        app.textViews.matching(
+            NSPredicate(format: "value CONTAINS[c] %@ OR label CONTAINS[c] %@", missWord, missWord)
+        ).firstMatch
+    }
+
+    private func scrollLinkedBlockIntoView(_ app: XCUIApplication) {
+        let block = linkedBlock(app)
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        XCTAssertTrue(
+            wash.waitForExistence(timeout: Waits.screen),
+            "the reader body did not appear"
+        )
+        for _ in 0 ..< 15 {
+            if block.exists, block.isHittable { return }
+            wash.swipeUp()
+        }
+        XCTAssertTrue(block.exists && block.isHittable, "the linked-word block never surfaced")
+    }
+
+    private func hitCard(_ app: XCUIApplication) -> XCUIElement {
+        #if os(macOS)
+        app.groups[AccessibilityID.lookupCard]
+        #else
+        app.otherElements[AccessibilityID.lookupCard]
+        #endif
+    }
+
+    private func missCard(_ app: XCUIApplication) -> XCUIElement {
+        #if os(macOS)
+        app.groups[AccessibilityID.missCard]
+        #else
+        app.otherElements[AccessibilityID.missCard]
+        #endif
+    }
+
+    private func eitherCard(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier == %@ OR identifier == %@",
+                AccessibilityID.lookupCard, AccessibilityID.missCard
+            )
+        ).firstMatch
+    }
+
+    private func dismissCard(_ app: XCUIApplication) {
+        guard eitherCard(app).exists else { return }
+        JourneySteps.front(app)
+        #if os(macOS)
+        let wash = app.scrollViews[AccessibilityID.readerWash]
+        wash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).click()
+        #else
+        let close = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Close")
+        ).firstMatch
+        JourneySteps.tap(app, close)
+        #endif
+    }
+
+    private func waitForReaderLabel(
+        _ expected: String, on app: XCUIApplication, _ message: String
+    ) {
+        let target = playButton(app)
+        let predicate = NSPredicate(format: "label == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: target)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [expectation], timeout: Waits.state), .completed,
+            message
+        )
+    }
+
+    private func pollTelemetry(
+        timeout: TimeInterval, where predicate: ([TelemetryEvent]) -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if predicate(telemetryEvents()) { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return predicate(telemetryEvents())
+    }
+
+    private func telemetryEvents() -> [TelemetryEvent] {
+        readTelemetryEvents(directory)
+    }
+
+    private func publishFrameCounters() {
+        let report = Self.frameCounterReport(
+            telemetryEvents(), warmups: warmups, measured: measured)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(report) else { return }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "frame-counters.json"
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: "frame counters") { activity in
+            activity.add(attachment)
+        }
+        if let out = Self.environment("READ_LATER_BENCH_FRAME_COUNTERS_OUT") {
+            let url = URL(fileURLWithPath: out)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url)
+        }
+        let telemetryURL = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        if let telemetry = try? Data(contentsOf: telemetryURL) {
+            let raw = XCTAttachment(
+                data: telemetry, uniformTypeIdentifier: "public.jsonl")
+            raw.name = "interaction-telemetry.jsonl"
+            raw.lifetime = .keepAlways
+            XCTContext.runActivity(named: "interaction telemetry") { activity in
+                activity.add(raw)
+            }
+            if let out = Self.environment("READ_LATER_BENCH_TELEMETRY_OUT") {
+                let url = URL(fileURLWithPath: out)
+                try? FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? telemetry.write(to: url)
+            }
+        }
+    }
+
+    private struct FrameCounterReport: Codable {
+        struct Counter: Codable {
+            var over: Int
+            var n: Int
+        }
+
+        var budgetMs: Double
+        var warmups: Int
+        var measured: Int
+        var counting: String
+        var counters: [String: Counter]
+    }
+
+    private static let frameBudgetMs = 16.68
+
+    private static func frameCounterReport(
+        _ events: [TelemetryEvent], warmups: Int, measured: Int
+    ) -> FrameCounterReport {
+        var counters: [String: FrameCounterReport.Counter] = [:]
+        func count(_ key: String, _ windows: [TelemetryEvent]) {
+            guard !windows.isEmpty else { return }
+            counters[key] = FrameCounterReport.Counter(
+                over: windows.map(overBudgetFrames).reduce(0, +),
+                n: windows.count
+            )
+        }
+        func windows(_ name: String, drop: Int) -> [TelemetryEvent] {
+            Array(events.filter { $0.event == name }.dropFirst(drop))
+        }
+        count("tap.framesOverBudget", windows(TelemetryName.frameTapWindow, drop: warmups * 2))
+        count("scrub.framesOverBudget", windows(TelemetryName.frameScrubWindow, drop: warmups))
+        count("speed.framesOverBudget", windows("frame.speed_window", drop: warmups))
+        count("playback.framesOverBudget", windows("frame.playback_window", drop: warmups))
+        return FrameCounterReport(
+            budgetMs: frameBudgetMs, warmups: warmups, measured: measured,
+            counting: "per-type drop-first-N over the shared run (new harness; "
+                + "no benchmark.interaction pairing)",
+            counters: counters)
+    }
+
+    private static func overBudgetFrames(_ window: TelemetryEvent) -> Int {
+        if let gaps = window.fields["gapsMs"] {
+            return gaps.split(separator: ",")
+                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { $0 > frameBudgetMs }
+                .count
+        }
+        guard let longest = window.fields["longestGapMs"].flatMap(Double.init) else { return 0 }
+        return longest > frameBudgetMs ? 1 : 0
+    }
+
+    private static func environment(_ name: String) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        for key in ["TEST_RUNNER_\(name)", "TESTRUNNER_\(name)", name] {
+            let value = env[key]
+            if value?.isEmpty == false { return value }
+        }
+        return nil
+    }
+
+    private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
+        let env = ProcessInfo.processInfo.environment
+        return env["TEST_RUNNER_\(name)"].flatMap(Int.init)
+            ?? env[name].flatMap(Int.init)
+            ?? fallback
+    }
+}
+
+func readTelemetryEvents(_ directory: URL) -> [TelemetryEvent] {
+    let url = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+    guard let data = try? Data(contentsOf: url),
+          let text = String(data: data, encoding: .utf8)
+    else { return [] }
+    let decoder = JSONDecoder()
+    return text.split(separator: "\n").compactMap {
+        try? decoder.decode(TelemetryEvent.self, from: Data($0.utf8))
+    }
+}
+
+private final class ScrubHitchMetric: NSObject, XCTMetric {
+    private static let measurementID = "app.readlater.scrub.hitch"
+    private static let isoStyle: Date.ISO8601FormatStyle =
+        .iso8601.year().month().day().time(includingFractionalSeconds: true)
+
+    private let directory: URL
+    private let expectedWindows: Int
+    private var started: Date?
+    private var stopped: Date?
+
+    init(directory: URL, expectedWindows: Int) {
+        self.directory = directory
+        self.expectedWindows = expectedWindows
+        super.init()
+    }
+
+    func copy(with zone: NSZone? = nil) -> Any {
+        ScrubHitchMetric(directory: directory, expectedWindows: expectedWindows)
+    }
+
+    func willBeginMeasuring() {
+        started = Date()
+    }
+
+    func didStopMeasuring() {
+        stopped = Date()
+    }
+
+    func reportMeasurements(
+        from startTime: XCTPerformanceMeasurementTimestamp,
+        to endTime: XCTPerformanceMeasurementTimestamp
+    ) throws -> [XCTPerformanceMeasurement] {
+        guard let started, let stopped else {
+            throw NSError(
+                domain: Self.measurementID, code: 1,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "scrub hitch measurement was not bracketed by the metric lifecycle"
+                ])
+        }
+        let start = Self.isoStyle.format(started)
+        let end = Self.isoStyle.format(stopped)
+        let deadline = Date().addingTimeInterval(5)
+        var windows: [TelemetryEvent] = []
+        repeat {
+            windows = readTelemetryEvents(directory).filter {
+                $0.event == TelemetryName.frameScrubWindow
+                    && $0.iso >= start && $0.iso <= end
+            }
+            if windows.count >= expectedWindows || Date() >= deadline { break }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while true
+        guard windows.count >= expectedWindows,
+              let worstMs = windows.compactMap(Self.longestGapMs).max(), worstMs > 0
+        else {
+            throw NSError(
+                domain: Self.measurementID, code: 2,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "incomplete frame.scrub_window set in measured interval \(start)...\(end) "
+                        + "(windows: \(windows.count), expected: \(expectedWindows))"
+                ])
+        }
+        return [
+            XCTPerformanceMeasurement(
+                identifier: Self.measurementID,
+                displayName: "Scrub Hitch",
+                doubleValue: worstMs / 1_000.0,
+                unitSymbol: "s"
+            )
+        ]
+    }
+
+    private static func longestGapMs(_ event: TelemetryEvent) -> Double? {
+        if let gaps = event.fields["gapsMs"] {
+            return gaps.split(separator: ",")
+                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                .max()
+        }
+        return event.fields["longestGapMs"].flatMap(Double.init)
+    }
+}

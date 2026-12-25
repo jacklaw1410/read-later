@@ -114,7 +114,7 @@ jobs:
           rm -rf artifacts/native-accept
           mkdir -p artifacts/native-accept
           regressed=""
-          for suite in open; do
+          for suite in interaction; do
             dir="artifacts/native-accept/$suite"
             gh run download "$RUN_ID" --repo "$REPO" \
               --name "benchmark-$suite" --dir "$dir" 2>/dev/null || continue
