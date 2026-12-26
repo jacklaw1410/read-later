@@ -239,6 +239,9 @@ struct ReaderLayout: Equatable, Sendable {
 
         viewportHeight = newHeight
         self.offset = clampedOffset(reportedOffset)
+        if abs(self.offset - oldOffset) > 0.5 {
+            scrollAnchor = nil
+        }
         refreshRanges(force: false, preserveMounted: false)
         return heightChanged
             || abs(self.offset - oldOffset) > 0.01
@@ -314,9 +317,12 @@ struct ReaderLayout: Equatable, Sendable {
         rebuildSlots()
 
         if let oldAnchor, let oldAnchorReference, let newAnchor = slot(for: oldAnchor.id) {
-            let newAnchorReference = preservesCenter ? newAnchor.midY : newAnchor.minY
-            let correction = newAnchorReference - oldAnchorReference
-            let desired = offset + correction
+            let desired: CGFloat
+            if preservesCenter {
+                desired = newAnchor.midY - viewportHeight / 2
+            } else {
+                desired = offset + newAnchor.minY - oldAnchorReference
+            }
             offset = clampedOffset(desired)
         } else {
             offset = clampedOffset(offset)
