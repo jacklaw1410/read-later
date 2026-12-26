@@ -4,17 +4,6 @@ import ReadLaterCore
 import UIKit
 import XCTest
 
-/// Regression for the reader open crash on device. Two things were wrong in
-/// `_WashedTextView`, and both are pinned here.
-///
-/// 1. `init(usingTextLayoutManager:)` left the subclass's stored properties
-///    zeroed, so `washMarkList` held no array buffer and `bodyLength` held no
-///    value. `makeWashView()` uses the frame and container initializer, which
-///    does run the Swift defaults.
-/// 2. The mark list setter compared the new list with the captured `oldValue`
-///    inside a `didSet`. On this subclass that comparison read the bad buffer
-///    (`_ArrayBuffer.count`, address `0x10`, SIGSEGV). `setWashMarks(_:)` keeps
-///    the redraw guard without the captured array.
 @MainActor
 final class WashMarkListTests: XCTestCase {
     func testFactoryInitializesStoredProperties() {
@@ -45,7 +34,6 @@ final class WashMarkListTests: XCTestCase {
         let shortHeight = short.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height
         let longHeight = long.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height
         XCTAssertGreaterThan(shortHeight, 0)
-        // 200 words at 300 pt wrap to many lines, so the box must grow.
         XCTAssertGreaterThan(longHeight, shortHeight * 5)
     }
 
@@ -68,7 +56,6 @@ final class WashMarkListTests: XCTestCase {
     }
 
     func testFirstMarkAssignmentOnAFreshView() {
-        // The device crash was this exact call: the first marks for a block.
         let view = _WashedTextView.makeWashView()
         view.setWashMarks([WashMark(range: NSRange(location: 4, length: 2), emphasis: .paused)])
         XCTAssertEqual(view.washMarkList.count, 1)

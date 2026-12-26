@@ -1,4 +1,4 @@
-#if DEBUG || DEVELOPER
+#if DEVELOPER
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -6,26 +6,13 @@ import ReadLaterCore
 import ReadLaterUI
 import UniformTypeIdentifiers
 
-/// Debug- and Developer-only seeded article for the reader presentation revamp journey tests.
-///
-/// The demo article carries no figure alt text and no table caption, so the
-/// presentation assertions (alt-named placeholder, caption below the grid)
-/// cannot run against it. This fixture supplies one figure with alt text,
-/// one wide table with a caption, one code block, one formula shell and one
-/// tracking pixel, built through the same `SpokenPlanBuilder` the demo uses.
-/// `--debug.article=reader-presentation-fixture` seeds it into the store;
-/// production never sees the flag.
 enum ReaderPresentationFixture {
     static let title = "Reader Presentation Fixture"
     static let figureAlt = "Loss curves over three seeds"
     static let figureCaption = "Figure 1 — Training loss falls fast, then levels off."
     static let tableCaption = "Table 1 — Validation metrics, three seeds."
-    /// One linked word that hits the installed pack and one that misses,
-    /// so the lookup card's link chip can be exercised in both states.
     static let linkText = "susurrus\nzxqv"
     private static let linkWords = ["susurrus", "zxqv"]
-    /// UTF-16 ranges for the two link runs. The plan counts offsets in
-    /// UTF-16, matching the extractor's marks.
     private static var linkMarks: [InlineMark] {
         linkWords.compactMap { word in
             guard let range = linkText.range(of: word) else { return nil }
@@ -39,9 +26,6 @@ enum ReaderPresentationFixture {
         }
     }
 
-    /// A real image for the fixture. The journey runs offline, so the
-    /// screenshot evidence would otherwise show only the placeholder. Draw
-    /// a small three-seed loss chart once and serve it through `file://`.
     private static let figureImageURL: String = drawFigure()
 
     static func makeDocument() -> ReadLaterCore.Document {
@@ -136,8 +120,6 @@ enum ReaderPresentationFixture {
         )
     }
 
-    /// Minimal chart renderer. No text: the alt and caption carry the
-    /// meaning, and the screenshot only needs a real bitmap in the frame.
     private static func drawFigure() -> String {
         let width = 800
         let height = 500

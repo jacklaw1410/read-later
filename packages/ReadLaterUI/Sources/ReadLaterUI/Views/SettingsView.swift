@@ -9,8 +9,6 @@ import UIKit
 import AppKit
 #endif
 
-/// Settings content on both platforms: the macOS Settings scene shows it,
-/// and the reader screen sheet shows it on iOS.
 public struct SettingsView: View {
     private let packs: any CapabilityPacks
     private let diagnostics: any DiagnosticsExporting
@@ -72,8 +70,6 @@ public struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
         }
-        // A macOS sheet sizes to its content, and a List asks for very
-        // little. The floor keeps the sheet readable on both platforms.
         .frame(minWidth: 360, minHeight: 420)
         .background(Theme.paper)
     }
@@ -97,8 +93,6 @@ public struct SettingsView: View {
     }
 }
 
-/// The Diagnostics row: where the files came from, what is staged, and the
-/// one export action. Also the no-UI pull command, for the analyst.
 public struct DiagnosticsView: View {
     private let diagnostics: any DiagnosticsExporting
     @State private var staged: URL?
@@ -225,7 +219,6 @@ public struct DiagnosticsView: View {
 }
 
 #if canImport(UIKit)
-/// A share sheet for the staged diagnostics folder.
 struct ActivitySheet: UIViewControllerRepresentable {
     let items: [Any]
 

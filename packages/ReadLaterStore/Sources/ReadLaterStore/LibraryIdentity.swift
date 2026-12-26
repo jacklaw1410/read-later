@@ -2,27 +2,12 @@ import Foundation
 import GRDB
 import ReadLaterCore
 
-/// The Entry/Version layer that owns library identity and place.
-///
-/// Entry identity is settled (research `spec/library-identity.md` §§3, 6,
-/// `SCOPE.md` §5 2026-11-30): a link keys by its canonical URL, a paste by
-/// `paste:<content_hash>`. Every read projects the newest version under an
-/// entry, and every action writes the entry. The flat `reading_position` row
-/// was a dual-written mirror until v10 dropped it; nothing here touches it.
 enum LibraryIdentity {
-    /// Keeps paste keys out of the URL namespace. Byte-identical text can
-    /// never share an entry with a link (research `spec/library-identity.md`
-    /// §3).
     static let pastePrefix = "paste:"
 
     static let linkKind = "link"
     static let pasteKind = "paste"
 
-    // MARK: - Identity
-
-    /// The entry key for a document. A link keys by its canonical URL, a
-    /// paste by `paste:<content_hash>`. The pasted link is the fallback when
-    /// the canonical URL is absent, because it still names the article.
     static func entryKey(for document: Document) -> String {
         if let url = document.url ?? document.originalURL, !url.absoluteString.isEmpty {
             return CanonicalURL.canonicalize(url.absoluteString)
@@ -30,7 +15,6 @@ enum LibraryIdentity {
         return pastePrefix + Store.resumeKey(for: document)
     }
 
-    /// The entry key from stored row text. Empty URLs count as no identity.
     static func entryKey(urlString: String?, originalURLString: String?, contentHash: String) -> String {
         if let raw = nonEmpty(urlString) ?? nonEmpty(originalURLString) {
             return CanonicalURL.canonicalize(raw)
@@ -46,10 +30,6 @@ enum LibraryIdentity {
         nonEmpty(urlString) == nil && nonEmpty(originalURLString) == nil ? pasteKind : linkKind
     }
 
-    // MARK: - Reads
-
-    /// Columns shared by every projection. `document_url` is the live
-    /// document's URL; a released version falls back to the entry key.
     private static let projection = """
         e.entry_key AS entry_key,
         e.kind AS kind,
@@ -70,9 +50,6 @@ enum LibraryIdentity {
         d.url AS document_url
         """
 
-    /// Keeps exactly one version per entry: the newest by `fetched_at`, then
-    /// `updated_at`, then insertion order (research `spec/library-identity.md`
-    /// §6). An entry tombstone hides the entry and every version under it.
     private static let newestVersion = """
         FROM library_entry e
         JOIN library_version v ON v.entry_key = e.entry_key AND v.deleted_at IS NULL
@@ -106,7 +83,6 @@ enum LibraryIdentity {
         return try row.map { try position(from: $0) }
     }
 
-    /// The browse list: one row per entry, newest first.
     static func recent(_ db: Database, limit: Int) throws -> [ReadingPosition] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT \(projection)
@@ -117,7 +93,6 @@ enum LibraryIdentity {
         return try rows.map { try position(from: $0) }
     }
 
-    /// The saved queue: entries the reader chose.
     static func saved(_ db: Database) throws -> [ReadingPosition] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT \(projection)
@@ -128,8 +103,6 @@ enum LibraryIdentity {
         return try rows.map { try position(from: $0) }
     }
 
-    /// The newest unfinished entry, for the launch affordance. Derived from
-    /// the newest version's `furthest`, never a stored flag.
     static func latestUnfinished(_ db: Database) throws -> ReadingPosition? {
         let row = try Row.fetchOne(db, sql: """
             SELECT \(projection)
@@ -142,20 +115,11 @@ enum LibraryIdentity {
         return try row.map { try position(from: $0) }
     }
 
-    /// Other versions under the same entry whose identity still matches the
-    /// open URL. The caller absorbs only versions whose document is gone;
-    /// live versions stay untouched. A released version has no document URL,
-    /// so the entry key is its identity. A live version with no URL of its
-    /// own shares only provenance and is dropped, as before: a re-pointed
-    /// short link must never merge two articles.
     static func siblings(_ db: Database, url: String, excluding contentHash: String) throws -> [ReadingPosition] {
         let canonical = CanonicalURL.canonicalize(url)
         let direct = try siblingVersions(
             db, entryKey: canonical, canonical: canonical, excluding: contentHash)
         if !direct.isEmpty { return direct }
-        // Release-only fallback: an entry keyed by the pasted link when the
-        // document's own URL was never recorded. Scan only when the direct
-        // identity found nothing, so the common open pays one lookup.
         guard let fallback = try releasedEntryKey(db, matching: canonical) else {
             return direct
         }
@@ -190,9 +154,6 @@ enum LibraryIdentity {
         return result
     }
 
-    /// A link entry whose pasted link canonicalizes to `canonical` and whose
-    /// documents are all gone. This is the release-only fallback: a live row
-    /// that merely shares a pasted link is never an identity match.
     private static func releasedEntryKey(_ db: Database, matching canonical: String) throws -> String? {
         let rows = try Row.fetchAll(db, sql: """
             SELECT entry_key, original_url FROM library_entry
@@ -216,13 +177,6 @@ enum LibraryIdentity {
         return nil
     }
 
-    // MARK: - Writes
-
-    /// Mirrors a saved document: ensures the entry and version exist without
-    /// touching progress. A re-save of the same version keeps the stored
-    /// word; changed bytes or a new parser build add a version at word zero.
-    /// `fetchedAt` overrides the document's added time when the caller holds
-    /// the page's own fetch time.
     static func upsertDocument(_ db: Database, document: Document, fetchedAt: Date? = nil) throws {
         let key = entryKey(for: document)
         let addedAt = document.addedAt.timeIntervalSinceReferenceDate
@@ -241,10 +195,6 @@ enum LibraryIdentity {
             fetchedAt: fetched, updatedAt: fetched)
     }
 
-    /// Writes one reading tick. Entry identity prefers the version already
-    /// stored for this document, so a tick that carries no URL never invents
-    /// a second entry for the same article. A first tick on an unknown
-    /// document derives the key from the document itself.
     static func recordPosition(
         _ db: Database, document: Document, contentHash: String, totalWords: Int,
         wordIndex: Int, extractorVersion: Int, anchor: SentenceAnchor, at date: Date
@@ -283,19 +233,12 @@ enum LibraryIdentity {
             fetchedAt: updated, updatedAt: updated)
     }
 
-    /// Mirrors the human saved flag on the entry. The flag has no timestamp
-    /// of its own, so saving does not reorder the library.
     static func updateSaved(_ db: Database, entryKey: String, saved: Bool) throws {
         try db.execute(
             sql: "UPDATE library_entry SET saved = ? WHERE entry_key = ?",
             arguments: [saved, entryKey])
     }
 
-    /// Writes the human finished signal and its timestamp on the entry.
-    /// A mark stores `at`; an undo clears both fields, so null always means
-    /// "not marked" (research `spec/library-identity.md` §5). The entry upsert
-    /// writes `marked_done = max(...)`, so the place write can neither set nor
-    /// clear the mark: this setter owns it.
     static func updateMarkedDone(
         _ db: Database, entryKey: String, markedDone: Bool, at date: Date
     ) throws {
@@ -305,7 +248,6 @@ enum LibraryIdentity {
             arguments: [markedDone, markedAt, entryKey])
     }
 
-    /// Sets the pasted link as provenance on the newest entry for this hash.
     static func updateOriginalURL(_ db: Database, contentHash: String) throws {
         guard let key = try entryKey(db, forContentHash: contentHash) else { return }
         try db.execute(
@@ -313,7 +255,6 @@ enum LibraryIdentity {
             arguments: [nil, key])
     }
 
-    /// Entry key for a content hash. Nil when no version carries the hash.
     static func entryKey(_ db: Database, forContentHash contentHash: String) throws -> String? {
         try String.fetchOne(db, sql: """
             SELECT entry_key FROM library_version
@@ -328,8 +269,6 @@ enum LibraryIdentity {
             """, arguments: [entryKey])
     }
 
-    /// Retires one version after a changed-content refetch. The version row
-    /// goes; versions under another entry with the same hash are not touched.
     static func deleteVersion(
         _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int
     ) throws {
@@ -339,9 +278,6 @@ enum LibraryIdentity {
             """, arguments: [entryKey, contentHash, extractorVersion])
     }
 
-    /// Seeds the new version after a refetch. A raced first tick must keep
-    /// its live word: the stored word wins, clamped to the new length, and
-    /// `furthest` merges under the same ceiling.
     static func seedVersion(
         _ db: Database, entryKey: String, kind: String, title: String,
         contentHash: String, extractorVersion: Int, documentID: String,
@@ -376,16 +312,12 @@ enum LibraryIdentity {
             ])
     }
 
-    /// Remove: one tombstone on the entry covers every version under it.
-    /// Locally the version rows go so no query reads a live-looking row.
     static func tombstoneEntry(_ db: Database, entryKey: String, at date: Date) throws {
         try db.execute(sql: """
             UPDATE library_entry
             SET deleted_at = COALESCE(deleted_at, ?), updated_at = max(updated_at, ?)
             WHERE entry_key = ?
             """, arguments: [date.timeIntervalSinceReferenceDate, date.timeIntervalSinceReferenceDate, entryKey])
-        // A version whose document already went can still leave an orphan
-        // raw page. Drop it unless another live document reads the bytes.
         try db.execute(sql: """
             DELETE FROM raw_page
             WHERE content_hash IN (
@@ -395,20 +327,11 @@ enum LibraryIdentity {
                 SELECT 1 FROM document WHERE source_sha256 = raw_page.content_hash
             )
             """, arguments: [entryKey])
-        // Remove drops the place too. The entry tombstone covers every
-        // version, so the local rows go; a later save starts a fresh version
-        // at word zero instead of resurrecting forgotten progress.
         try db.execute(
             sql: "DELETE FROM library_version WHERE entry_key = ?",
             arguments: [entryKey])
     }
 
-    // MARK: - Row writers
-
-    /// Inserts or merges one entry. `saved` and `markedDone` merge with max:
-    /// a sibling version's tick must never clear a human signal. `title`
-    /// follows the newest version. `original_url` is last-non-nil-wins: a
-    /// tick without a link keeps the one an earlier open wrote.
     static func upsertEntry(
         _ db: Database, entryKey: String, kind: String, title: String,
         saved: Bool, markedDone: Bool, originalURL: String?,
@@ -434,9 +357,6 @@ enum LibraryIdentity {
             ])
     }
 
-    /// v8 backfill writer. The original-URL column arrives in v9, so the
-    /// migration cannot call the current upsert. Kept beside it so the two
-    /// stay visibly the same shape.
     static func upsertEntryForBackfill(
         _ db: Database, entryKey: String, kind: String, title: String,
         saved: Bool, markedDone: Bool, createdAt: Double, updatedAt: Double
@@ -459,8 +379,6 @@ enum LibraryIdentity {
             ])
     }
 
-    /// Inserts a version without changing progress. Used by document and raw
-    /// page writes, which know the extraction but not the place.
     static func ensureVersion(
         _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int,
         documentID: String, totalWords: Int, fetchedAt: Double, updatedAt: Double
@@ -481,9 +399,6 @@ enum LibraryIdentity {
             ])
     }
 
-    /// Writes one tick into its version. The current word moves; `furthest`
-    /// is monotonic and clamped to the new length, so a same-hash shrink
-    /// cannot derive a false `reachedEnd`.
     static func recordVersion(
         _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int,
         documentID: String, totalWords: Int, wordIndex: Int,
@@ -511,7 +426,6 @@ enum LibraryIdentity {
             ])
     }
 
-    /// Inserts a version with the place copied from a flat row (migration).
     static func upsertVersion(
         _ db: Database, entryKey: String, contentHash: String, extractorVersion: Int,
         documentID: String, totalWords: Int, wordIndex: Int, furthest: Int,
@@ -538,8 +452,6 @@ enum LibraryIdentity {
             ])
     }
 
-    // MARK: - Decoding
-
     private static func position(from row: Row) throws -> ReadingPosition {
         let entryKey: String = row["entry_key"]
         let kind: String = row["kind"]
@@ -559,9 +471,6 @@ enum LibraryIdentity {
         guard let documentID = UUID(uuidString: documentString) else {
             throw StoreError.planDecodingFailed
         }
-        // A live document supplies its own URL, exactly like the flat row.
-        // A released version has no document, so a link falls back to the
-        // entry key (the canonical URL); a paste stays URL-less.
         let live: String? = row["document_present"]
         let urlString: String?
         if live != nil {

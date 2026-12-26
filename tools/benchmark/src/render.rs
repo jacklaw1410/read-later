@@ -9,14 +9,11 @@ use crate::model::{Destination, Manifest, Record, Threshold};
 /// listed in `Info.plist`. One destination is enough for the pinned CI runner.
 const DESTINATION_UUID: &str = "A4B5B2D1-1A2E-4A62-9F7A-3C6D5E8B9F01";
 
-/// A baseline is usable only when every gated row in the manifest has a
-/// measured row. A partial record would leave the missing tests unbaselined
-/// and let XCTest pass them without a comparison.
 pub fn ensure_gated_rows(record: &Record, manifest: &Manifest) -> Result<(), String> {
-    if manifest.suite != record.suite {
+    if manifest.benchmark != record.benchmark {
         return Err(format!(
-            "manifest suite {} does not match record suite {}",
-            manifest.suite, record.suite
+            "manifest benchmark {} does not match record benchmark {}",
+            manifest.benchmark, record.benchmark
         ));
     }
     let missing: Vec<&str> = manifest
@@ -149,8 +146,8 @@ fn info_plist(destination: &Destination) -> String {
 
 fn baseline_plist(record: &Record, threshold: &Threshold) -> Result<String, String> {
     let display_name = match record.head_sha.as_deref() {
-        Some(sha) => format!("{} main {}", record.suite, &sha[..sha.len().min(12)]),
-        None => format!("{} baseline", record.suite),
+        Some(sha) => format!("{} main {}", record.benchmark, &sha[..sha.len().min(12)]),
+        None => format!("{} baseline", record.benchmark),
     };
 
     let mut classes: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> = BTreeMap::new();
@@ -230,8 +227,8 @@ mod tests {
 
     fn record() -> Record {
         Record {
-            schema: 2,
-            suite: "stage".to_string(),
+            schema: 3,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             rows: vec![Row {
                 test: "StagePerformanceTests/testAggregateExtract()".to_string(),
@@ -266,8 +263,8 @@ mod tests {
 
     fn manifest() -> Manifest {
         Manifest {
-            schema: 1,
-            suite: "stage".to_string(),
+            schema: 2,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             harness: Default::default(),
             rows: vec![ManifestRow {

@@ -1,6 +1,6 @@
 # Design system — Calm Editorial
 
-The design language has one source of truth and four generated outputs. A value
+The design language has one source of truth and six generated outputs. A value
 changes in one place. Every platform reads the result.
 
 ## 1 · Artifacts
@@ -11,7 +11,7 @@ changes in one place. Every platform reads the result.
 | `tools/tokens/` | Rust tool. Reads the JSON. Writes every platform file. Fails on a bad reference. |
 | `tools/tokens/Cargo.lock` | Committed, so a build uses the exact same crates. |
 | `packages/ReadLaterUI/Sources/ReadLaterUI/Generated/ThemeTokens.swift` | Swift tokens. SwiftUI reads these. |
-| `packages/ReadLaterUI/Sources/ReadLaterUI/Theme.swift` | Resolver plus UIKit and AppKit adapters. Hand-written, on purpose. |
+| `packages/ReadLaterUI/Sources/ReadLaterUI/Views/Theme.swift` | Resolver plus UIKit and AppKit adapters. Hand-written, on purpose. |
 | `design/generated/tokens.css` | CSS variables. For prototypes, docs and a future web surface. |
 | `design/generated/Tokens.kt` | Jetpack Compose colours, dp sizes, sp type sizes, motion durations and `CubicBezierEasing`. |
 | `design/generated/Tokens.xaml` | WinUI 3 theme dictionaries, doubles for size, motion in milliseconds, spline points as doubles. |
@@ -19,7 +19,7 @@ changes in one place. Every platform reads the result.
 | `design/specimen/index.html` | Generated entry point. Links the specimen, the CSS, the docs and the pinned research pages. |
 
 `readlater-tokens --check` exits non-zero when a file is out of date. The build
-does not run it, so run it by hand or in CI before a commit.
+and CI do not run it; run it by hand before a commit.
 
 ```bash
 cargo run --release --manifest-path tools/tokens/Cargo.toml            # write
@@ -73,7 +73,7 @@ from `Theme`, reader-specific geometry stays local.
 |---|---|---|
 | `tracking` | type role | Letter spacing in em, so it scales with the size. Swift converts to points once. |
 | `case` | type role | `uppercase` only. A display rule, not a copy transform. |
-| `status` | any role | `provisional` marks a mock. Every emitter writes a marker and every run prints the role. |
+| `status` | any role | `provisional` marks a mock. The specimen shows the flag and every CLI run prints the role. |
 
 `radius.sheet` carries `status: provisional` today. The value is legal to ship,
 and it is not legal to forget.
@@ -145,7 +145,7 @@ Add a platform:
 
 | Platform | State | Notes |
 |---|---|---|
-| iOS, macOS | In use | `ThemeTokens.swift` plus `Theme.swift`, plus `ThemeMotion`. 29 colours, 12 type roles, 6 spaces, 6 radii, 7 sizes, 5 motions. |
+| iOS, macOS | In use | `ThemeTokens.swift` (including `ThemeMotion`) plus `Views/Theme.swift`. 29 colours, 13 type roles, 7 spaces, 6 radii, 7 sizes, 5 motions. |
 | CSS | Generated, not imported by a live surface | Prototypes in the research repo predate it. Use it for the next prototype. |
 | Android | Generated, not compiled | Needs a Compose project to compile against. The wash chip must come from glyph bounds, not a fixed rect. Sizes are `dp`; text is `sp`. |
 | Windows | Generated, not compiled | WinUI 3 theme dictionaries. `44` is 44 epx at 100 % scaling. Scale it with the system text scale. |
@@ -160,7 +160,7 @@ Kotlin and XAML output as correct-by-construction until a project builds it.
 - Never write a hex, a point size or a radius in a view. Add a role.
 - Keep one Swift symbol per semantic role. The generator rejects a duplicate.
 - A token change is a design change. Show the owner the snapshot that proves it.
-- `Theme.swift` may hold the resolver and platform adapters. It may not hold a
+- `Views/Theme.swift` may hold the resolver and platform adapters. It may not hold a
   new value. Both adapters read generated hex pairs.
 
 ## 7 · Icon button
@@ -177,7 +177,7 @@ required at construction, because the glyph carries no text.
 | Quiet ink | `text.body` | No surface. The ink of a text button's label. |
 | Filled | `action.fill`, `action.ink` | The primary button pair. |
 | Pressed | none | Quiet at 0.7 opacity, filled at 0.82. Matches `ButtonStyles.swift`. |
-| Focus | `rule.ring` | The ring every control uses. |
+| Paused wash | `rule.ring` | Ring around the paused word wash. |
 
 Rules:
 
@@ -189,4 +189,4 @@ Rules:
   `bookmark.fill` for saved. A text character is not a glyph.
 - At a bar edge, the box sits `screenGutter − (minTarget − icon) / 2` into the
   gutter, so the glyph lands on the gutter line. At the current values that is
-  6 pt.
+  8 pt.

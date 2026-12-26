@@ -9,9 +9,6 @@ import Testing
 import ReadLaterCore
 @testable import ReadLaterStore
 
-/// Sentence anchor and position migration (research `spec/library-identity.md`
-/// §4, F43). Five sentences of ten words each: 50 spoken words, sentence
-/// starts at 0, 10, 20, 30, 40. Every head is distinct.
 @Suite("Anchor resolver")
 struct AnchorResolverTests {
     let url = URL(string: "https://example.com/anchor")!
@@ -37,7 +34,6 @@ struct AnchorResolverTests {
         return BlockPlan(source: "test", sourceSHA256: sourceSHA256, blocks: [block])
     }
 
-    /// Records a position on `plan` and reads back the stored row, anchor included.
     func storedPosition(_ plan: BlockPlan, at wordIndex: Int, in store: Store) throws -> ReadingPosition {
         let document = Document(url: url, title: "Anchor fixture", plan: plan)
         try store.save(document: document)
@@ -45,7 +41,6 @@ struct AnchorResolverTests {
         return try #require(try storedVersion(store, contentHash: Store.resumeKey(for: document)))
     }
 
-    /// Changes the seventh word ("seven" becomes "sevn"). Word count is unchanged.
     func typo(_ sentence: String) -> String {
         sentence.replacingOccurrences(of: "seven", with: "sevn")
     }
@@ -76,7 +71,6 @@ struct AnchorResolverTests {
 
         var edited = articleSentences
         edited[2] = typo(edited[2])
-        // Proportion would give 22. The head match gives the sentence start, 20.
         let resumed = AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(edited))
         #expect(resumed == 20)
     }
@@ -90,9 +84,7 @@ struct AnchorResolverTests {
 
         var edited = articleSentences
         edited[2] = typo(edited[2])
-        // Second sentence with the same five-word head: two candidates, no unique match.
         edited.append("Charlie one two three four five six eight nine ten eleven twelve.")
-        // 62 of 50 words: delta 0.24, under the gate.
         let resumed = AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(edited))
         #expect(resumed == Int(Double(22) / Double(50) * Double(62)))
         #expect(resumed == 27)
@@ -105,14 +97,10 @@ struct AnchorResolverTests {
 
         let stored = try storedPosition(makePlan(articleSentences), at: 22, in: store)
 
-        // Growth: 65 of 50 words, delta 0.30. The anchored sentence is
-        // verbatim, so resume stays at its start (20), not the top.
         var grown = articleSentences
         grown.append("Extra words here one two three four five six seven eight nine ten eleven twelve.")
         #expect(AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(grown)) == 20)
 
-        // The anchored sentence is gone and 20 of 50 words remain, delta
-        // 0.60: the gate fires and resume starts at the top.
         let truncated = Array(articleSentences.suffix(2))
         #expect(AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(truncated)) == 0)
     }
@@ -122,14 +110,10 @@ struct AnchorResolverTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Sentence 4 repeats sentence 0. The reader stopped at word 43,
-        // inside the second copy (starts at 40).
         var sentences = articleSentences
         sentences[4] = "Alpha one two three four five six seven eight nine."
         let stored = try storedPosition(makePlan(sentences), at: 43, in: store)
 
-        // Sentence 1 grows by one word: 51 of 50 words, delta 0.02.
-        // Copies now start at 0 and 41; proportion points at 43.
         var edited = sentences
         edited[1] += " extra."
         let resumed = AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(edited))
@@ -141,15 +125,10 @@ struct AnchorResolverTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Sentence 4 repeats sentence 0. The reader stopped at word 43,
-        // inside the second copy (starts at 40).
         var sentences = articleSentences
         sentences[4] = "Alpha one two three four five six seven eight nine."
         let stored = try storedPosition(makePlan(sentences), at: 43, in: store)
 
-        // Growth: 65 of 50 words, delta 0.30 — past the gate. The anchored
-        // sentence is verbatim twice, so resume lands at the nearer copy.
-        // Copies stay at 0 and 40; proportion points at 55.
         var grown = sentences
         grown.append("Extra words here one two three four five six seven eight nine ten eleven twelve.")
         let resumed = AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(grown))
@@ -163,10 +142,6 @@ struct AnchorResolverTests {
 
         let stored = try storedPosition(makePlan(articleSentences), at: 22, in: store)
 
-        // The anchored sentence is gone but its head survives verbatim at
-        // the start of a rewritten second sentence; 20 of 50 words remain,
-        // delta 0.60. The head would resume at 10; the gate fires first and
-        // returns the top, so this pins gate-before-head.
         let rewritten = [
             "Delta one two three four five six seven eight nine.",
             "Charlie one two three four totally different words here now.",
@@ -190,9 +165,6 @@ struct AnchorResolverTests {
         #expect(!stored.anchorHash.isEmpty)
         #expect(!stored.anchorHead.isEmpty)
 
-        // Sentence 0 grows by one whitespace-separated word: 6 of 5 words,
-        // delta 0.2. The stored sentence still matches exactly at its new
-        // start, 3; proportion would give 2.
         var edited = sentences
         edited[0] += " 多"
         let resumed = AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(edited))
@@ -204,17 +176,12 @@ struct AnchorResolverTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Copies of one sentence at 10, 20 and 30. The reader stopped at 22,
-        // inside the middle copy. Proportion points at 22, so nearest (20)
-        // and last (30) disagree: a last-hit implementation fails here.
         var sentences = articleSentences
         sentences[1] = "Zulu one two three four five six seven eight nine."
         sentences[2] = "Zulu one two three four five six seven eight nine."
         sentences[3] = "Zulu one two three four five six seven eight nine."
         let stored = try storedPosition(makePlan(sentences), at: 22, in: store)
 
-        // Sentence 4 grows by one word: 51 of 50 words, delta 0.02.
-        // Copies stay at 10, 20, 30; proportion points at 22.
         var edited = sentences
         edited[4] += " extra."
         let resumed = AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(edited))
@@ -223,8 +190,6 @@ struct AnchorResolverTests {
 
     @Test("NFC and NFD copies of one sentence share the anchor")
     func normalFormsShareAnchor() {
-        // String == is already canonical; the anchor must be too: NFD input
-        // normalizes to one token per word, identical to the NFC reading.
         let nfc = "caf\u{E9} au lait"
         let nfd = "cafe\u{301} au lait"
         #expect(AnchorResolver.normalizedWords(nfd) == ["caf\u{E9}", "au", "lait"])
@@ -243,11 +208,6 @@ struct AnchorResolverTests {
         let (store, dir) = try makeTemporaryStore()
         defer { removeTemporaryStore(at: dir) }
 
-        // Stored sentence (12 words, total 52): "Yes indeed and many words
-        // to fill the sentence out now here." Edited keeps the head but
-        // rewrites the tail, so the hash misses and the head is a unique
-        // match at word 20. A 2-word head is below minHeadWords: skipped,
-        // proportion wins (22/52*50 = 21). A 3-word head runs: 20.
         var sentences = articleSentences
         sentences[2] = "Yes indeed and many words to fill the sentence out now here."
         let stored = try storedPosition(makePlan(sentences), at: 22, in: store)
@@ -274,8 +234,6 @@ struct AnchorResolverTests {
         var legacy = stored
         legacy.anchorHash = ""
         legacy.anchorHead = ""
-        // 100 words, delta 1.0: a gated row would return 0. Legacy rows
-        // predate anchors, so they take proportion (22/50*100 = 44).
         let doubled = articleSentences + articleSentences
         #expect(AnchorResolver.resolveWordIndex(old: legacy, newPlan: makePlan(doubled)) == 44)
         #expect(AnchorResolver.isRewrite(old: legacy, newPlan: makePlan(doubled)) == false)
@@ -295,10 +253,8 @@ struct AnchorResolverTests {
         #expect(AnchorResolver.isRewrite(old: stored, newPlan: newPlan) == true)
         #expect(AnchorResolver.resolveWordIndex(old: stored, newPlan: newPlan) == 0)
 
-        // Same plan, anchor present: no rewrite.
         #expect(AnchorResolver.isRewrite(old: stored, newPlan: makePlan(articleSentences)) == false)
 
-        // Empty new plan: not a rewrite, just the top.
         #expect(AnchorResolver.isRewrite(old: stored, newPlan: makePlan([])) == false)
     }
 
@@ -311,7 +267,6 @@ struct AnchorResolverTests {
         stored.wordIndex = Int.max
         stored.anchorHash = ""
         stored.anchorHead = ""
-        // Ratio clamps to 1 in Double: lands on the last word, no trap.
         #expect(AnchorResolver.resolveWordIndex(old: stored, newPlan: makePlan(articleSentences)) == 49)
     }
 

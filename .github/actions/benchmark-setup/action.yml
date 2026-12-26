@@ -17,18 +17,13 @@ runs:
           cp Config/Developer.xcconfig.example Config/Developer.xcconfig
         fi
     - uses: ./.github/actions/install-xcodegen
-    - name: select Xcode 27.2
-      shell: bash
-      run: |
-        sudo xcode-select -s /Applications/Xcode_27.2.app
-        xcodebuild -version
-        version="$(xcodebuild -version)"
-        grep -qx 'Xcode 27.2' <<< "$version"
-        grep -qx 'Build version 27B52' <<< "$version"
-    - name: xcode version
+    - uses: ./.github/actions/select-xcode272
       id: xcode
-      shell: bash
-      run: echo "version=$(xcodebuild -version | head -1)" >> "$GITHUB_OUTPUT"
+    - name: restore the benchmark tool build
+      uses: actions/cache@v6
+      with:
+        path: tools/benchmark/target
+        key: benchmark-tool-${{ runner.os }}-${{ hashFiles('tools/benchmark/Cargo.lock', 'tools/benchmark/Cargo.toml', 'tools/benchmark/src/**/*.rs', 'tools/benchmark/tests/**/*.rs') }}
     - name: build the baseline tool
       shell: bash
       run: |

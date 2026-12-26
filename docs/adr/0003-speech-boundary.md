@@ -1,6 +1,6 @@
 # ADR-0003 — willSpeakRangeOfSpeechString is the wash source of truth
 
-Status: accepted · Date: 2026-11-12
+Status: superseded by ADR-0007 · Date: 2026-11-12
 
 ## Decision
 

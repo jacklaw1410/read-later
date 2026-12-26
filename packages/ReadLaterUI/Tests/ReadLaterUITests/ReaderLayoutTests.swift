@@ -2,7 +2,6 @@ import ReadLaterCore
 @testable import ReadLaterUI
 import XCTest
 
-/// Pure layout smoke checks for the windowed Reader. No SwiftUI introspection.
 @MainActor
 final class ReaderLayoutTests: XCTestCase {
     private let longText = String(repeating: "word ", count: 80)
@@ -67,8 +66,6 @@ final class ReaderLayoutTests: XCTestCase {
         return result
     }
 
-    // MARK: - Slots and estimates
-
     func testSlotsCoverHeaderBlocksNotesAndContentHeight() {
         let layout = ReaderLayout(
             items: items(blockCount: 2, noteCount: 2),
@@ -100,7 +97,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertEqual(layout.contentHeight, note1.maxY + 20, accuracy: 0.01)
         XCTAssertFalse(header.isMeasured)
 
-        // Centred reading measure: 640 total, 20 gutter each side.
         XCTAssertEqual(layout.columnWidth, 600, accuracy: 0.01)
         XCTAssertEqual(layout.columnOriginX, 100, accuracy: 0.01)
         XCTAssertEqual(layout.frame(of: .block(1))?.minY, block1.minY)
@@ -161,8 +157,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertEqual(layout.slot(for: .block(2))?.isMeasured, true)
     }
 
-    // MARK: - Windows and scrolling
-
     func testInitialWindowAtTopIsBounded() {
         let all = items(blockCount: 40)
         let layout = ReaderLayout(
@@ -212,7 +206,6 @@ final class ReaderLayoutTests: XCTestCase {
         let initialIDs = layout.mountedIDs
         XCTAssertEqual(initialRange.lowerBound, 0)
 
-        // Small movements inside the prepared window do not churn mounted IDs.
         for offset in stride(from: CGFloat(0), through: 60, by: 15) {
             _ = layout.setOffset(offset)
             XCTAssertEqual(layout.mountedIDs, initialIDs)
@@ -248,8 +241,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertLessThan(mounted.count, all.count / 4)
     }
 
-    // MARK: - Measurement and anchors
-
     func testMeasuredHeightAboveViewportPreservesAnchor() {
         var layout = ReaderLayout(
             items: items(blockCount: 20),
@@ -280,12 +271,10 @@ final class ReaderLayoutTests: XCTestCase {
         )
         XCTAssertEqual(layout.mountedIDs, oldMounted)
 
-        // Unchanged reports are ignored in one batch.
         let unchanged = layout.recordMeasuredHeights([.header: newHeaderHeight])
         XCTAssertFalse(unchanged.changed)
         XCTAssertEqual(unchanged.offsetCorrection, 0)
 
-        // Measuring the top visible slot and slots below it keeps its top fixed.
         let block1Height = layout.slot(for: .block(1))!.height
         let block2Height = layout.slot(for: .block(2))!.height
         let offsetBefore = layout.offset
@@ -327,8 +316,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertEqual(layout.offset - layout.slot(for: topID)!.minY, relativeTop, accuracy: 0.5)
         XCTAssertGreaterThan(layout.slot(for: .block(2))!.height, oldBlock2Height)
     }
-
-    // MARK: - Scroll targets, frames, Wash visibility
 
     func testScrollTargetIsCentredAndClamped() {
         let layout = ReaderLayout(
@@ -375,8 +362,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertTrue(ReaderWashVisibility.isVisible(washFrame: frame, offset: 0, viewportHeight: 0))
     }
 
-    // MARK: - Document reset
-
     func testResetClearsMeasurementsGeometryAndWindow() {
         var layout = ReaderLayout(
             items: items(blockCount: 20),
@@ -400,8 +385,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertTrue(layout.mountedIDs.contains(.header))
         XCTAssertTrue(layout.mountedIDs.contains(.block(99)))
     }
-
-    // MARK: - Scrub window
 
     func testScrubPreviewCoalescesWithoutMountingIntermediateWindows() {
         let scrubMetrics = metrics(
@@ -476,7 +459,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertTrue(layout.mountedIDs.contains(.block(4)))
         XCTAssertLessThanOrEqual(layout.mountedIDs.count, stickyCount + 2)
 
-        // The destination offset stays centred on the committed target.
         XCTAssertTrue(layout.visibleIDs.contains(.block(3)))
         layout.endScrubbing()
         XCTAssertFalse(layout.isScrubbing)
@@ -518,8 +500,6 @@ final class ReaderLayoutTests: XCTestCase {
         let movedSlot = layout.slot(for: target)!
         XCTAssertEqual(movedSlot.minY - layout.offset, screenBefore, accuracy: 0.5)
 
-        // Repeating the same measurement at the same width is free of work
-        // and cannot move the destination.
         let repeatChange = layout.recordMeasuredHeights([
             above.id: ReaderSlotMeasurement(height: newHeight, width: layout.columnWidth),
         ])
@@ -527,12 +507,38 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertEqual(repeatChange.offsetCorrection, 0)
         XCTAssertEqual(layout.slot(for: target)!.minY - layout.offset, screenBefore, accuracy: 0.5)
 
-        // Post-Scrub neighbour measurement still keeps the committed slot fixed.
         layout.endScrubbing()
         _ = layout.recordMeasuredHeights([
             above.id: ReaderSlotMeasurement(height: newHeight + 80, width: layout.columnWidth),
         ])
         XCTAssertEqual(layout.slot(for: target)!.minY - layout.offset, screenBefore, accuracy: 0.5)
+    }
+
+    func testFollowingScrollKeepsTargetCenteredAcrossHeightCorrection() {
+        let scrollMetrics = metrics(
+            bodyLineHeight: 300,
+            preparedOverscanFraction: 0,
+            hysteresisFraction: 0,
+            minimumOverscan: 0,
+            minimumHysteresis: 0
+        )
+        let all = items(blockCount: 40) { _ in "one line" }
+        var layout = ReaderLayout(
+            items: all,
+            metrics: scrollMetrics,
+            viewportWidth: 800,
+            viewportHeight: 400,
+            anchor: .block(2)
+        )
+        let target = ReaderSlotID.block(20)
+        XCTAssertNotNil(layout.scroll(to: target))
+        let centerBefore = layout.slot(for: target)!.midY - layout.offset
+        let change = layout.recordMeasuredHeights([
+            target: ReaderSlotMeasurement(height: layout.slot(for: target)!.height + 180, width: layout.columnWidth),
+        ])
+        XCTAssertTrue(change.changed)
+        XCTAssertGreaterThan(change.offsetCorrection, 0)
+        XCTAssertEqual(layout.slot(for: target)!.midY - layout.offset, centerBefore, accuracy: 0.5)
     }
 
     func testScrubFarJumpDropsOldStickyRange() {
@@ -560,8 +566,6 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertFalse(layout.mountedIDs.contains(.block(15)))
         XCTAssertLessThan(layout.mountedIDs.count, all.count / 4)
     }
-
-    // MARK: - Accessible window navigation
 
     func testAccessibilityTargetMountsOffScreenBlockAndImmediateNeighbours() {
         var layout = ReaderLayout(

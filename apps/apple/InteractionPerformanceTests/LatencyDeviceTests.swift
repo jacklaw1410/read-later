@@ -1,24 +1,8 @@
 import ReadLaterUI
 import XCTest
 
-/// Device legs of the latency plan, folded into `InteractionPerformanceTests`
-/// as an extension so one class drives both the macOS measurement harness
-/// and a physical-device run. These are the original latency drivers
-/// (read-later-research `spec/device-verification-latency.md`, M2–M16):
-/// each test seeds one article through `--debug.seedTextB64`, then runs its
-/// batch in the same launch, attaching the tap schedule to the result
-/// bundle for `devicebench align`.
-///
-/// They are a separate run of the same test class on a device
-/// destination, gated on `TEST_RUNNER_LATENCY_DEVICE_RUN=1` with the
-/// article text in `TEST_RUNNER_LATENCY_TEXT_B64`; on any other run they
-/// skip. The macOS measurement harness methods need none of this state.
-///
-/// The launch keeps the store (`--debug.reset=none`) and uses the system
-/// voice (`--debug.voice=system`).
 extension InteractionPerformanceTests {
 
-    /// M2: random pauses during playback on the 200-word article.
     func test_m2_pauseBatchOnShortArticle() throws {
         let run = try DeviceRun.read(expectedWords: 200, defaultCycles: 12)
         terminateApp()
@@ -27,7 +11,6 @@ extension InteractionPerformanceTests {
         pauseBatch(app, run: run)
     }
 
-    /// M4: random scrubs during playback on the 4,500-word article.
     func test_m4_scrubBatchOnLongArticle() throws {
         let run = try DeviceRun.read(expectedWords: 4_500, defaultCycles: 20)
         terminateApp()
@@ -36,8 +19,6 @@ extension InteractionPerformanceTests {
         scrubBatch(app, run: run)
     }
 
-    /// Control: plays the 4,500-word article with no gesture for 90 s. Shows
-    /// whether speech runs dry on its own, without a scrub.
     func test_control_playNoGestureOnLongArticle() throws {
         let run = try DeviceRun.read(expectedWords: 4_500, defaultCycles: 1)
         terminateApp()
@@ -48,8 +29,6 @@ extension InteractionPerformanceTests {
         Thread.sleep(forTimeInterval: 90)
     }
 
-    /// Control: pauses at 30 s, resumes 20 s later, and runs to about 115 s after the tap.
-    /// A wall-clock trigger stalls about 85 s after the tap. A speaking-time trigger stalls about 105 s after it.
     func test_control_pauseResumeOnLongArticle() throws {
         let run = try DeviceRun.read(expectedWords: 4_500, defaultCycles: 1)
         terminateApp()
@@ -66,8 +45,6 @@ extension InteractionPerformanceTests {
         Thread.sleep(forTimeInterval: 65)
     }
 
-    /// Control: waits 40 s after launch, then taps play, and runs 90 s.
-    /// A launch-time trigger stalls about 53 s after the tap. A play-time trigger stalls about 85 s after it.
     func test_control_lateTapOnLongArticle() throws {
         let run = try DeviceRun.read(expectedWords: 4_500, defaultCycles: 1)
         terminateApp()
@@ -79,7 +56,6 @@ extension InteractionPerformanceTests {
         Thread.sleep(forTimeInterval: 90)
     }
 
-    /// M3: play taps from the paused start on the 200-word article.
     func test_m3_playBatchOnShortArticle() throws {
         let run = try DeviceRun.read(expectedWords: 200, defaultCycles: 10)
         terminateApp()
@@ -88,13 +64,6 @@ extension InteractionPerformanceTests {
         playBatch(app, run: run)
     }
 
-    /// M10: seeks (progress taps) during playback on the 200-word article.
-    /// The gesture is the same tap the M4 batch uses; the analysis reads
-    /// release-to-sound per seek from the recording. The last tap lands at
-    /// 0.97, and the driver waits for Replay: the article ending on time
-    /// proves the voice followed the wash there. (The first-word telemetry
-    /// event needs an active telemetry run, which the seeded flow never
-    /// starts, so the telemetry side is unavailable in this build.)
     func test_m10_seekBatchOnShortArticle() throws {
         let run = try DeviceRun.read(expectedWords: 200, defaultCycles: 20)
         terminateApp()
@@ -103,8 +72,6 @@ extension InteractionPerformanceTests {
         seekBatch(app, run: run)
     }
 
-    /// M14: word taps end to end on the 200-word article. Each counted tap
-    /// opens a card (hit or miss), closes it, and restores playback.
     func test_m14_lookupBatchOnSeededArticle() throws {
         let run = try DeviceRun.read(expectedWords: 200, defaultCycles: 20)
         terminateApp()
@@ -113,9 +80,6 @@ extension InteractionPerformanceTests {
         lookupBatch(app, run: run)
     }
 
-    /// M14 rerun: same batch on a 600-word article. The 200-word article
-    /// ended at lookup 12 in sessA; 600 words keep all 20 taps in playback
-    /// at 1x (about 4.3 min of speech for about 2 min of tapping).
     func test_m14_lookupBatchOnLongArticle() throws {
         let run = try DeviceRun.read(expectedWords: 600, defaultCycles: 20)
         terminateApp()
@@ -124,8 +88,6 @@ extension InteractionPerformanceTests {
         lookupBatch(app, run: run)
     }
 
-    /// M15: warm opens of the long article from the library. The first open
-    /// after install is the cold sample; the rest are warm.
     func test_m15_openBatchOnLongArticle() throws {
         let run = try DeviceRun.read(expectedWords: 3_160, defaultCycles: 20)
         terminateApp()
@@ -133,8 +95,6 @@ extension InteractionPerformanceTests {
         openBatch(app, run: run)
     }
 
-    /// M16: rate legs 1x -> 1.5x -> 1x on the 200-word article. Five plus
-    /// taps step 1.0 to 1.5; five minus taps step back. Each leg counts once.
     func test_m16_rateBatchOnSeededArticle() throws {
         let run = try DeviceRun.read(expectedWords: 200, defaultCycles: 10)
         terminateApp()
@@ -143,19 +103,10 @@ extension InteractionPerformanceTests {
         rateBatch(app, run: run)
     }
 
-    // MARK: - Launch
-
-    /// A run left over from an earlier iteration makes `launch()` fail with
-    /// "Failed to terminate". Terminating first makes each launch start clean.
     private func terminateApp() {
         XCUIApplication(bundleIdentifier: "app.readlater.reader").terminate()
     }
 
-    // MARK: - Seeding
-
-    /// Opens the seeded article through the newest library row. The seed
-    /// flag writes the article and its place (word zero) before the library
-    /// refresh, so its row is on top on launch. No typing.
     private func openSeeded(_ app: XCUIApplication, run: DeviceRun) {
         JourneySteps.openLibraryRow(app, title: run.articleTitle)
 
@@ -164,8 +115,6 @@ extension InteractionPerformanceTests {
             "the seeded article did not open"
         )
     }
-
-    // MARK: - Batches
 
     private func pauseBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
@@ -186,7 +135,6 @@ extension InteractionPerformanceTests {
                 break
             }
             if play.label == "Play" {
-                // The reader stopped without a tap. Resume, and do not count it as a pause.
                 log.append("resumed before pause \(pauses + 1): the reader had stopped")
                 guard startPlayback(app, play) else { break }
                 continue
@@ -197,7 +145,6 @@ extension InteractionPerformanceTests {
             }
 
             Thread.sleep(forTimeInterval: Double.random(in: 0.8...2.5, using: &rng))
-            // Read again: the reader may have ended during the wait.
             guard play.label == "Pause" else { continue }
 
             pauses += 1
@@ -251,11 +198,6 @@ extension InteractionPerformanceTests {
             guard play.label == "Pause" else { continue }
 
             scrubs += 1
-            // The rail scrubber is vertical (fraction = location.y / height):
-            // the drag runs vertically with fixed dx, and both
-            // ends vary. A horizontal drag releases at 0.5 every time
-            // (sessA-m4: 40/40 commits at 0.5000); a tap-only driver would
-            // not exercise the release path the gate measures.
             let from = Double.random(in: 0.05...0.95, using: &rng)
             let to = Double.random(in: 0.05...0.95, using: &rng)
             let start = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
@@ -269,7 +211,6 @@ extension InteractionPerformanceTests {
         attach(log, name: "m4-schedule-seed-\(run.seed)")
     }
 
-    /// M3 play batch: tap play from paused, let speech run, tap pause.
     private func playBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         var log: [String] = []
@@ -282,7 +223,6 @@ extension InteractionPerformanceTests {
                 break
             }
             if play.label == "Pause" {
-                // Left over from a previous leg. Pause first, then count the leg.
                 JourneySteps.tap(app, play)
                 _ = waitForLabel("Play", on: play)
                 Thread.sleep(forTimeInterval: 0.5)
@@ -305,7 +245,6 @@ extension InteractionPerformanceTests {
         attach(log, name: "m3-schedule-seed-\(run.seed)")
     }
 
-    /// M14 lookup batch: tap a word, wait for a card, close it, resume.
     private func lookupBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         let wash = app.scrollViews[AccessibilityID.readerWash]
@@ -361,7 +300,6 @@ extension InteractionPerformanceTests {
             _ = card.waitForNonExistence(timeout: Waits.state)
             _ = miss.waitForNonExistence(timeout: Waits.state)
             if play.label == "Play" {
-                // Close restores only when playback was live. Tap back into it.
                 JourneySteps.tap(app, play)
                 _ = waitForLabel("Pause", on: play)
                 let resumeMs = Date().timeIntervalSince(closeStart) * 1000.0
@@ -375,7 +313,6 @@ extension InteractionPerformanceTests {
         attach(log, name: "m14-schedule-seed-\(run.seed)")
     }
 
-    /// Closes a lookup or miss card through its Close button when present.
     private func dismissCardIfPresent(_ app: XCUIApplication) {
         for prefix in ["Close", "Not now"] {
             let button = app.buttons.matching(
@@ -388,7 +325,6 @@ extension InteractionPerformanceTests {
         }
     }
 
-    /// M15 open batch: library row in, back out, once per cycle.
     private func openBatch(_ app: XCUIApplication, run: DeviceRun) {
         var log: [String] = []
         for cycle in 1...run.cycles {
@@ -429,7 +365,6 @@ extension InteractionPerformanceTests {
         attach(log, name: "m15-schedule-seed-\(run.seed)")
     }
 
-    /// M16 rate batch: plus legs up to 1.5x, minus legs back to 1.0x.
     private func rateBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         let speed = app.buttons[AccessibilityID.readerSpeed]
@@ -472,7 +407,6 @@ extension InteractionPerformanceTests {
         attach(log, name: "m16-schedule-seed-\(run.seed)")
     }
 
-    /// M10 seek batch: varied taps, then a 0.97 tap with a Replay wait.
     private func seekBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
@@ -512,7 +446,6 @@ extension InteractionPerformanceTests {
             log.append("seek \(seeks): tap at dy \(String(format: "%.3f", at)); label \(play.label)")
         }
 
-        // Voice-follow proof: park near the end and wait for Replay.
         if play.label == "Pause" {
             progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
             let ended = waitForLabel("Replay", on: play, timeout: 30)
@@ -523,8 +456,6 @@ extension InteractionPerformanceTests {
         attach(log, name: "m10-schedule-seed-\(run.seed)")
     }
 
-    /// Taps play from the paused start and waits for the pause label. Returns
-    /// false when the article already ended, so the batch does not start.
     private func startPlayback(_ app: XCUIApplication, _ play: XCUIElement) -> Bool {
         if play.label == "Pause" { return true }
         if play.label == "Replay" { return false }
@@ -532,9 +463,6 @@ extension InteractionPerformanceTests {
         return waitForLabel("Pause", on: play)
     }
 
-    // MARK: - Helpers
-
-    /// True when the element reads `expected` before the timeout.
     @discardableResult
     private func waitForLabel(_ expected: String, on element: XCUIElement, timeout: TimeInterval = Waits.state) -> Bool {
         let predicate = NSPredicate(format: "label == %@", expected)
@@ -551,11 +479,6 @@ extension InteractionPerformanceTests {
     }
 }
 
-/// The environment for one device run. Missing `TEST_RUNNER_LATENCY_DEVICE_RUN`
-/// skips the test; a missing or wrong-length article also skips it, so a run
-/// never seeds the wrong text. The base64 text rides to the app as
-/// `--debug.seedTextB64`; `reset=none` keeps the store, and the seed write
-/// is the newest row, so every run starts at word zero.
 private struct DeviceRun {
     let cycles: Int
     let seed: UInt64
@@ -565,8 +488,6 @@ private struct DeviceRun {
         ["--debug.reset=none", "--debug.voice=system", "--debug.marker=10", "--debug.seedTextB64=\(encodedText)"]
     }
 
-    /// The library row title for the seeded article: same rule the app
-    /// uses to derive it, so the test taps the seeded row and no other.
     var articleTitle: String {
         guard let data = Data(base64Encoded: encodedText),
               let text = String(data: data, encoding: .utf8) else { return "" }
@@ -594,7 +515,6 @@ private struct DeviceRun {
     }
 }
 
-/// A fixed generator, so the same seed gives the same schedule on any Mac.
 private struct SplitMix64: RandomNumberGenerator {
     var state: UInt64
 

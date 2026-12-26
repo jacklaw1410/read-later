@@ -7,16 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-/// Fetch-on-view figure. Placeholder first (calm type, alt-named), image
-/// only if bytes arrive. Image load never blocks the wash: the loader runs
-/// async and the caption below is tappable from the first frame.
-///
-/// The short placeholder is a tappable button with a zoom-in
-/// affordance; the figcaption sits below it. Tap enlarges into a fixed-height
-/// dialog (viewport 88%, capped at 700 pt) with layout-width zoom — `+`/`-`
-/// controls plus Close, each a 44 pt target — and a pinch gesture where the
-/// platform offers one. Pixel/beacon URLs stay on the inert placeholder:
-/// there is nothing to enlarge.
 public struct FigureImageView: View {
     private let imageURL: String?
     private let alt: String?
@@ -29,7 +19,6 @@ public struct FigureImageView: View {
     @State private var zoom: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Button zoom step and clamp. The prototype zooms 1x–3x in halves.
     private static let minZoom: CGFloat = 1
     private static let maxZoom: CGFloat = 3
     private static let zoomStep: CGFloat = 0.5
@@ -58,8 +47,6 @@ public struct FigureImageView: View {
             }
         }
         .onAppear {
-            // Fetch once when the block scrolls into view (§4). No
-            // prefetch anywhere else; the loader dedups repeats.
             loader.load(url: imageURL, alt: alt, pixelHint: pixelHint)
         }
         .sheet(isPresented: $enlarged) {
@@ -67,8 +54,6 @@ public struct FigureImageView: View {
         }
     }
 
-    /// True when the URL names a real image worth fetching and enlarging.
-    /// Pixel/beacon URLs render the inert placeholder instead.
     private var isEnlargeable: Bool {
         ArticleImageFilter.shouldFetch(url: imageURL, alt: alt, pixelHint: pixelHint)
     }
@@ -126,8 +111,6 @@ public struct FigureImageView: View {
         }
     }
 
-    /// Zoom-in affordance: a small stroked badge pinned to the placeholder's
-    /// trailing corner, so the tap target reads tappable before VoiceOver.
     private var zoomBadge: some View {
         Image(systemName: "magnifyingglass")
             .font(.system(size: 12, weight: .medium))
@@ -145,8 +128,6 @@ public struct FigureImageView: View {
         return alt
     }
 
-    // MARK: - Enlarge dialog
-
     private var enlargedDialog: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
@@ -158,9 +139,6 @@ public struct FigureImageView: View {
                             alignment: .center
                         )
                 }
-                // The dialog marker lives on the image area, not the outer
-                // stack: an identifier on the stack shadows the zoom bar
-                // buttons below it, and the three controls lose their IDs.
                 .accessibilityIdentifier(AccessibilityID.figureEnlarge)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -200,8 +178,6 @@ public struct FigureImageView: View {
         .padding(.top, 12)
     }
 
-    /// Layout-width zoom: the figure's width is the viewport times the zoom,
-    /// so `+`/`-` reflow the scroll area and recenter like the prototype.
     @ViewBuilder
     private func dialogFigure(viewport size: CGSize) -> some View {
         if let data = loader.imageData, let image = platformImage(from: data) {
@@ -228,8 +204,6 @@ public struct FigureImageView: View {
         }
     }
 
-    /// Screen height for the fixed dialog height. Falls back to 800 pt when
-    /// no screen answers (tests, previews).
     private var viewportHeight: CGFloat {
         #if canImport(UIKit)
         let height = UIScreen.main.bounds.height
@@ -255,9 +229,6 @@ public struct FigureImageView: View {
     }
 }
 
-/// Pinch-to-zoom on the enlarged figure, where the platform offers a
-/// magnification gesture (iOS 18 / macOS 15 and later). Older systems keep
-/// the `+`/`-` controls, so zoom is never gesture-only.
 private struct FigurePinchModifier: ViewModifier {
     @Binding var zoom: CGFloat
     var range: ClosedRange<CGFloat>

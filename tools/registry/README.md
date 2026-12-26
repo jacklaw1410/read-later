@@ -1,94 +1,55 @@
 # Pack registry
 
-Where the dictionary pack lives so a device can download it. The research
-decision is Cloudflare R2 (`findings/F13`, `spec/dictionary-packs.md` §7).
+The dictionary pack is served from Cloudflare R2. `RegistryClient` in `ReadLaterPacks` reads the public base URL `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev` and the pack id `dictionary.en-zh-HK.lexical`.
 
 ## Layout
 
-```
+```text
 packs/dictionary.en-zh-HK.lexical/manifest.json
-packs/dictionary.en-zh-HK.lexical/2026-11-10.1/dictionary.en-zh-HK.lexical.pack.gz
+packs/dictionary.en-zh-HK.lexical/<version>/dictionary.en-zh-HK.lexical.pack.gz
 ```
 
-Two rules:
-
-1. **The archive path carries the version.** A version that is published never
-   changes, so an installed pack keeps working with no manifest re-fetch.
-2. **The manifest path does not.** It is the pointer to the current version, and
-   it is short-cached (5 minutes).
-
-The manifest has no download URL. The installer builds the URL from the base,
-the pack id and the version in the manifest. The research spec gives the fields
-(`spec/dictionary-packs.md` §2).
+- The archive path carries the version. Treat a published version as immutable; installed packs do not re-fetch their archive.
+- The manifest path does not carry the version. It points at the current version and is uploaded with `Cache-Control: public, max-age=300`.
+- The manifest has no download URL. The client builds the archive URL from the base URL, pack id and version.
 
 ## Publish
 
-```bash
-BUCKET=read-later-dev tools/registry/publish.sh \
-  /Users/jack.law/Projects/read-later-research/evidence/2026-11-10-pack-zh-hk/artifacts
-```
-
-The script checks `size_bytes` and `sha256` against the archive before it
-uploads. A mismatch stops the run.
-
-## Bucket
-
-| Field | Value |
-|---|---|
-| Name | `read-later-dev` |
-| Account id | `c77a4d6bb743471e72f2e9805aaeac5d` |
-| Public URL | `https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev` |
-| Created | 2026-11-12 |
-
-The bucket is created and the public URL is enabled with:
+`publish.sh` takes a pack directory containing `<id>.manifest.json` and `<id>.pack.gz` for each pack. `BUCKET` defaults to `read-later-dev`; `WRANGLER` overrides the `wrangler` binary.
 
 ```bash
-wrangler r2 bucket create read-later-dev
-wrangler r2 bucket dev-url enable read-later-dev
+BUCKET=read-later-dev tools/registry/publish.sh <pack-dir>
 ```
 
-The `r2.dev` address is the development endpoint. It is rate limited and it is
-not a production address. Replace it with a custom domain before release.
+For each manifest, the script:
 
-## What is published
+1. reads `id`, `version`, `size_bytes` and `sha256`;
+2. checks the archive exists and matches the manifest size and SHA-256;
+3. uploads the archive to `packs/<id>/<version>/<id>.pack.gz` with `application/gzip`;
+4. uploads the manifest to `packs/<id>/manifest.json` with `application/json` and a five-minute cache lifetime.
 
-Both packs from `evidence/2026-11-10-pack-zh-hk/artifacts`, version `2026-11-10.1`.
+The uploads use `wrangler r2 object put ... --remote` and do not check whether an object already exists. The script overwrites an existing key. Do not publish an already-published version through it.
 
-| Pack | Archive bytes | sha256 (first 12) |
-|---|---|---|
-| `dictionary.en-zh-HK.lexical` | 15,171,897 | `769256b3f334` |
-| `dictionary.en-zh-HK.gloss` | 13,499,239 | see its manifest |
+## App install path
 
-The `lexical` pack is the one the app installs. The `gloss` pack has no surface
-and no document quotes its size (`spec/dictionary-packs.md` §1).
+`PackRegistry` in the app implements the network path:
 
-## Check a deploy
+- On init it opens the installed pack index if the stored version and SQLite file exist.
+- `checkForUpdate()` fetches the manifest at most every 300 seconds when a pack is installed, checks the pack id, allowlist kind and minimum app version, and offers an update when the remote version is newer.
+- `startInstall()` fetches the manifest, checks the allowlist (`dictionary.en-zh-HK.lexical` and the app version), downloads or resumes the archive through `PackInstaller`, checks the download size and SHA-256, builds the SQLite index, then opens `PackIndexStore` and saves the installed version.
+- Paused downloads survive in memory and resume with the installer state.
+- Lookup uses the installed pack index when present, then falls back to the bundled `demo-pack.tsv` when no entry is found.
+
+## Release check
+
+After publishing, fetch the manifest and archive from the public URL and compare status, size and SHA-256 with the manifest:
 
 ```bash
 BASE=https://pub-2965e1ed8e124382ae9d91ea1e8637ce.r2.dev
 curl -fsS "$BASE/packs/dictionary.en-zh-HK.lexical/manifest.json" | python3 -m json.tool
-curl -fsS "$BASE/packs/dictionary.en-zh-HK.lexical/2026-11-10.1/dictionary.en-zh-HK.lexical.pack.gz" -o /tmp/pack.gz
+curl -fsS "$BASE/packs/dictionary.en-zh-HK.lexical/<version>/dictionary.en-zh-HK.lexical.pack.gz" -o /tmp/pack.gz
 wc -c < /tmp/pack.gz
 shasum -a 256 /tmp/pack.gz
 ```
 
-The release check in `spec/dictionary-packs.md` §3 rule 8 fetches the manifest
-and one archive, and compares the status, the size and the sha256. A failure
-stops the release.
-
-**Measured 2026-11-12.** Manifest 200. Archive 200, `Content-Type:
-application/gzip`, `Content-Length: 15171897`. Downloaded size 15,171,897 bytes.
-Downloaded sha256 `769256b3f33470a0271c8b3f74fe1e0eb7e9dd53ae58bc42292ca305168359a7`,
-equal to the manifest. Both match the file on disk.
-
-## Cost
-
-R2 charges for storage and for reads outside the free tier. At 30 MB stored and
-a few hundred downloads a day, the monthly cost stays under the free allowance.
-Check the spending limit in the dashboard before the first public build.
-
-## Next
-
-`PackRegistry` still installs the bundled demo pack. D11 needs the network path:
-fetch the manifest, verify every field, download the archive, verify the
-`sha256`, then install. The URL stays out of the tap path.
+The public `r2.dev` address is a development endpoint and is rate-limited; production needs a custom domain.

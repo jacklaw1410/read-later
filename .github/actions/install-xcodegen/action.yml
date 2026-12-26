@@ -4,6 +4,14 @@ description: Install the pinned XcodeGen version and assert the documented versi
 runs:
   using: composite
   steps:
+    - name: restore XcodeGen 2.46.0
+      id: xcodegen-cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ runner.temp }}/xcodegen-2.46.0.zip
+          ${{ runner.temp }}/xcodegen-prefix-2.46.0
+        key: xcodegen-${{ runner.os }}-2.46.0-4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
     - name: install and assert XcodeGen 2.46.0
       shell: bash
       run: |
@@ -12,14 +20,21 @@ runs:
         archive="$RUNNER_TEMP/xcodegen-$version.zip"
         extracted="$RUNNER_TEMP/xcodegen-$version"
         prefix="$RUNNER_TEMP/xcodegen-prefix-$version"
-        curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
-          "https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip" \
-          -o "$archive"
-        echo "$sha256  $archive" | shasum -a 256 -c -
-        rm -rf "$extracted" "$prefix"
-        mkdir -p "$extracted" "$prefix"
-        unzip -q "$archive" -d "$extracted"
-        PREFIX="$prefix" bash "$extracted/xcodegen/install.sh"
+        if [ -f "$archive" ]; then
+          echo "$sha256  $archive" | shasum -a 256 -c -
+        else
+          mkdir -p "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip" \
+            -o "$archive"
+          echo "$sha256  $archive" | shasum -a 256 -c -
+        fi
+        if [ ! -x "$prefix/bin/xcodegen" ]; then
+          rm -rf "$extracted" "$prefix"
+          mkdir -p "$extracted" "$prefix"
+          unzip -q "$archive" -d "$extracted"
+          PREFIX="$prefix" bash "$extracted/xcodegen/install.sh"
+        fi
         echo "$prefix/bin" >> "$GITHUB_PATH"
         actual="$("$prefix/bin/xcodegen" --version)"
         if [ "$actual" != "Version: $version" ]; then

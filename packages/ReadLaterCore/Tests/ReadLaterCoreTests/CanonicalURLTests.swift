@@ -27,15 +27,11 @@ import ReadLaterCore
 }
 
 @Test func percentEncodingSurvivesCanonicalization() {
-    // `%2B` decodes to `+` but must not be rewritten as one: a server
-    // that reads `+` as a space would fetch a different resource.
     #expect(CanonicalURL.canonicalize("https://example.com/a?q=a%2Bb") == "https://example.com/a?q=a%2Bb")
     #expect(CanonicalURL.canonicalize("https://example.com/a?q=a%2Bb&r=x") == "https://example.com/a?q=a%2Bb&r=x")
-    // Hex case alone never splits an entry; unreserved escapes decode.
     #expect(CanonicalURL.canonicalize("https://example.com/a?q=a%2bb")
         == CanonicalURL.canonicalize("https://example.com/a?q=a%2Bb"))
     #expect(CanonicalURL.canonicalize("https://example.com/a?q=%7Ehome") == "https://example.com/a?q=~home")
-    // Encoded separators stay data: no split, no tracker false-positive.
     #expect(CanonicalURL.canonicalize("https://example.com/a?q=a%26b") == "https://example.com/a?q=a%26b")
     #expect(CanonicalURL.canonicalize("https://example.com/a?%75tm_source=x&q=1") == "https://example.com/a?q=1")
 }

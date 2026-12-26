@@ -3,9 +3,7 @@ import ReadLaterCore
 import ReadLaterUI
 import XCTest
 
-/// Transport bar logic: labels, ladder, persistence, hold detection.
 final class PlayerTests: XCTestCase {
-    // MARK: - PlayerProgress.timeLabel
 
     func testTimeLabelAtStart() {
         let progress = PlayerProgress(wordIndex: 0, totalWords: 447, speed: 1, isFinished: false)
@@ -45,8 +43,6 @@ final class PlayerTests: XCTestCase {
         )
     }
 
-    // MARK: - PlayerProgress.clockText(mode)
-
     func testClockTextModes() {
         let progress = PlayerProgress(wordIndex: 138, totalWords: 447, speed: 1, isFinished: false)
         XCTAssertEqual(progress.clockText(mode: 0), progress.timeLabel)
@@ -61,8 +57,6 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(progress.clockText(mode: 2), "100%")
     }
 
-    // MARK: - Rail ladder + ID aliases
-
     func testRailLadderHoldsFourValues() {
         XCTAssertEqual(PlayerProgress.speedLadder, [0.5, 1.0, 1.2, 1.5])
     }
@@ -74,8 +68,6 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(AccessibilityID.readerStepForward, AccessibilityID.railNextSentence)
         XCTAssertEqual(AccessibilityID.readerStepBack, AccessibilityID.railPrevSentence)
     }
-
-    // MARK: - PlayerProgress.fraction
 
     func testFractionAtStart() {
         let progress = PlayerProgress(wordIndex: 0, totalWords: 447, speed: 1, isFinished: false)
@@ -91,8 +83,6 @@ final class PlayerTests: XCTestCase {
         let progress = PlayerProgress(wordIndex: 500, totalWords: 447, speed: 1, isFinished: false)
         XCTAssertEqual(progress.fraction, 1, accuracy: 0.0001)
     }
-
-    // MARK: - Pace ladder
 
     func testNextWalksLadderAndWraps() {
         XCTAssertEqual(Pace.next(after: 0.5), 0.6)
@@ -110,8 +100,6 @@ final class PlayerTests: XCTestCase {
         XCTAssertTrue(Pace.steps.contains(Pace.reference))
         XCTAssertFalse(Pace.steps.isEmpty)
     }
-
-    // MARK: - SpeedStore
 
     private func scratchStore(key: String = "rl-speed-test") throws -> (SpeedStore, UserDefaults) {
         let suite = "test-speed-\(UUID().uuidString)"
@@ -138,8 +126,6 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(store.speed, Pace.reference)
     }
 
-    // MARK: - HandednessStore
-
     private func scratchHandedness(key: String = "rl-play-trailing-test") throws -> (HandednessStore, UserDefaults) {
         let suite = "test-handedness-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
@@ -162,8 +148,6 @@ final class PlayerTests: XCTestCase {
         store.save(trailing: true)
         XCTAssertTrue(store.playOnTrailing)
     }
-
-    // MARK: - HoldDetector
 
     func testHoldDetectorSetsBaselineOnFirstEvent() {
         var detector = HoldDetector()
@@ -219,8 +203,6 @@ final class PlayerTests: XCTestCase {
         )
     }
 
-    // MARK: - Wash resume control
-
     func testWashResumeControlShowsWhenWashOffScreenAndPaused() {
         XCTAssertTrue(shouldShowWashResumeControl(washVisible: false, isPlaying: false))
     }
@@ -233,8 +215,6 @@ final class PlayerTests: XCTestCase {
     func testWashResumeControlHidesWhilePlaying() {
         XCTAssertFalse(shouldShowWashResumeControl(washVisible: false, isPlaying: true))
     }
-
-    // MARK: - Unit navigation
 
     func testSentenceStepClampsBothEnds() {
         XCTAssertEqual(

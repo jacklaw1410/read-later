@@ -1,4 +1,3 @@
-# Build products
 .build/
 build-device/
 .swiftpm/
@@ -8,29 +7,22 @@ build/
 *.xcworkspace
 target/
 
-# macOS
 .DS_Store
 
-# Secrets
 *.p12
 *.mobileprovision
 Secrets.xcconfig
 apps/apple/Config/*.xcconfig
 !apps/apple/Config/*.example
 
-# Test output
 *.xcresult
 TestResults/
 apps/apple/VisualTests/**/__Failures__/
 
-# Editor
 .vscode/
 
-# Wrangler
 .wrangler/
 
-# Per-session agent configs written by the opencode-kiro provider
 .kiro/agents/opencode-*.json
 
-# Local device/simulator build output
 apps/apple/build-sim/

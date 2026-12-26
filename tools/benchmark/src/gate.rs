@@ -1,12 +1,3 @@
-//! Robust baseline aggregation and failure classification for the native gate.
-//!
-//! The gate records one immutable sample per `main` run. A single record is too
-//! noisy to compare against on a hosted runner, so the gate compares the
-//! current measurement against the median of the last few `main` records. The
-//! classification separates a measurement whose average moved for every sample
-//! (a regression) from a measurement distorted by one outlier sample or a wide
-//! relative standard deviation (variance).
-
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -17,16 +8,13 @@ use crate::model::{
     DEFAULT_MAX_REGRESSION_SECONDS, Record, Row, Samples, Threshold,
 };
 
-/// The gate keeps at most this many recent `main` records.
 pub const BASELINE_RECORDS: usize = 3;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Pass,
-    /// One retry is allowed before the gate fails.
     Variance,
-    /// Fail without a retry.
     Regression,
     Inconclusive,
 }
@@ -58,10 +46,6 @@ impl Classification {
     }
 }
 
-/// Aggregate records newest first. Each row in the newest record takes the
-/// median of its mean across every record that measured the same test and
-/// metric. A missing older row leaves the median of the records that did
-/// measure it, so a newly added manifest row does not poison the baseline.
 pub fn aggregate(records: &[Record]) -> Result<Record, String> {
     let newest = records
         .first()
@@ -73,16 +57,16 @@ pub fn aggregate(records: &[Record]) -> Result<Record, String> {
         ));
     }
     for record in records {
-        if record.schema != 2 {
+        if record.schema != 3 {
             return Err(format!(
                 "record schema {} is not readable by this gate",
                 record.schema
             ));
         }
-        if record.suite != newest.suite {
+        if record.benchmark != newest.benchmark {
             return Err(format!(
-                "cannot aggregate suites {} and {}",
-                newest.suite, record.suite
+                "cannot aggregate benchmarks {} and {}",
+                newest.benchmark, record.benchmark
             ));
         }
     }
@@ -126,7 +110,6 @@ pub fn aggregate(records: &[Record]) -> Result<Record, String> {
     Ok(record)
 }
 
-/// Classify the current measurement against the aggregated baseline.
 pub fn classify(current: &Record, baseline: &Record) -> Classification {
     let threshold = current.threshold.clone().unwrap_or(Threshold {
         max_percent_regression: DEFAULT_MAX_PERCENT_REGRESSION,
@@ -235,8 +218,6 @@ pub fn classify(current: &Record, baseline: &Record) -> Classification {
     }
 }
 
-/// A mean can cross the limit while only one sample is above it. That is noise
-/// from one iteration, not a measured slowdown of the whole run.
 fn single_sample_outlier(samples: &Samples, limit: f64) -> bool {
     if samples.values.len() < 2 {
         return false;
@@ -249,8 +230,6 @@ fn single_sample_outlier(samples: &Samples, limit: f64) -> bool {
         <= 1
 }
 
-/// Median of a small slice. An even count uses the mean of the two middle
-/// values. The gate records at most three means, so the odd path is the norm.
 pub fn median(values: &[f64]) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -287,8 +266,8 @@ mod tests {
 
     fn record(means: &[f64]) -> Record {
         Record {
-            schema: 2,
-            suite: "stage".to_string(),
+            schema: 3,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             rows: vec![Row {
                 test: "StagePerformanceTests/testAggregateExtract()".to_string(),
@@ -420,8 +399,6 @@ mod tests {
         );
     }
 
-    // Mirrors the enforce step: only these finding kinds describe the 25
-    // percent comparison. Any other kind is a structural failure.
     fn enforce_warns(classification: &Classification) -> bool {
         let comparison = ["mean-regression", "single-sample-outlier", "rsd"];
         let structural = classification

@@ -177,7 +177,6 @@ struct LibraryTests {
         try store.setSaved(entryKey: entryKey, saved: true)
         #expect(try storedVersion(store, contentHash: key)?.saved == true)
 
-        // The reader keeps reading: the flag must not be reset by a write.
         try store.recordPosition(of: document, wordIndex: 4)
         #expect(try storedVersion(store, contentHash: key)?.saved == true)
         #expect(try store.savedPositions().count == 1)

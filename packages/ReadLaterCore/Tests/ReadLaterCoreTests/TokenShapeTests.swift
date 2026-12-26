@@ -1,9 +1,6 @@
 import Testing
 import ReadLaterCore
 
-// A one-letter token is a word. The non-word rules still hold for URLs,
-// paths, code identifiers, digit runs and symbols.
-
 @Test func singleLetterTokenIsAWord() {
     #expect(TokenShape.shape(of: "a") == .word)
     #expect(TokenShape.shape(of: "I") == .word)

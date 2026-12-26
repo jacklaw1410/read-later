@@ -5,24 +5,11 @@ import ReadLaterCore
 import CryptoKit
 #endif
 
-/// Fetch-on-view image support for figure/image blocks (§4).
-///
-/// Extract keeps `imageURL`, alt and a pixel hint. This file fetches once
-/// when the block scrolls into view and the network is up, into a 7-day disk
-/// cache that lives OUTSIDE the offline-safe assets (Caches). Offline serves
-/// the cache; a miss renders the calm placeholder, never a spinner that
-/// blocks the wash. No prefetch, no srcset sweep beyond the first candidate
-/// (the extractor keeps one URL).
 public enum ArticleImageFilter {
-    /// 7-day cache TTL, §4.
     public static let cacheTTL: TimeInterval = 7 * 24 * 60 * 60
 
-    /// Substrings that mark a tracking/beacon image. Matched against the
-    /// URL plus the alt text, lowercased.
     static let pixelTokens = ["trans_1x1", "trans1x1", "spacer", "pixel", "beacon", "1x1"]
 
-    /// True when the block should attempt a fetch. False for a missing URL
-    /// and for every tracking pixel.
     public static func shouldFetch(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) -> Bool {
         guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty
@@ -30,9 +17,6 @@ public enum ArticleImageFilter {
         return !isTrackingPixel(url: raw, alt: alt, pixelHint: pixelHint)
     }
 
-    /// True for a tracking/beacon image: a pixel/beacon name, or one of the
-    /// three structural hints the extractor records (a 1x1 size,
-    /// `aria-hidden`, or hidden CSS). The reader draws nothing for these.
     public static func isTrackingPixel(url urlString: String?, alt: String?, pixelHint: PixelHint? = nil) -> Bool {
         if let hint = pixelHint {
             if hint.hidden == true || hint.ariaHidden == true { return true }
@@ -43,9 +27,6 @@ public enum ArticleImageFilter {
     }
 }
 
-/// 7-day disk cache for fetched article images. One file per URL, keyed by
-/// hash, with the TTL enforced on modification date. Kept in Caches, never
-/// in the offline-safe asset directory, so an OS purge costs images only.
 public final class ArticleImageCache: Sendable {
     public static let shared = ArticleImageCache()
 
@@ -69,7 +50,6 @@ public final class ArticleImageCache: Sendable {
         self.clock = clock
     }
 
-    /// Stable filename for a URL. SHA-256 hex on Apple platforms.
     public func cacheKey(for urlString: String) -> String {
         #if canImport(CryptoKit)
         let digest = SHA256.hash(data: Data(urlString.utf8))
@@ -88,8 +68,6 @@ public final class ArticleImageCache: Sendable {
         directory.appendingPathComponent(cacheKey(for: urlString))
     }
 
-    /// Cached bytes, or nil on miss/expiry. Expiry reads the file's
-    /// modification date against `ttl`.
     public func data(for urlString: String) -> Data? {
         let url = fileURL(for: urlString)
         guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),

@@ -33,6 +33,24 @@ struct RootView: View {
             packs: registry, connectivity: connectivity, telemetry: telemetry, speedStore: speedStore))
     }
 
+    private var entryPrefillLink: String {
+        #if DEVELOPER
+        if let fixture = DebugLaunch.options.entryFixture {
+            return fixture.url.absoluteString
+        }
+        #endif
+        return LibraryCopy.prefillLink(seenDemo: seenDemo)
+    }
+
+    private var entryFetcher: (any PageFetching)? {
+        #if DEVELOPER
+        if let fixture = DebugLaunch.options.entryFixture {
+            return EntryFixturePageFetcher(fixture: fixture, telemetry: telemetry)
+        }
+        #endif
+        return nil
+    }
+
     var body: some View {
         @Bindable var bound = model
         Group {
@@ -43,14 +61,6 @@ struct RootView: View {
                     onExit: model.closeDocument, notice: model.readerNotice)
                     .id(model.openToken)
                     .transition(.opacity)
-                    // Escape closes card/note from any focus inside the
-                    // reader. Kept on the root branch: ReaderScreen.body no
-                    // longer ticks per wash word, but the handler moves into
-                    // the KeyPress environment each time that body does run.
-                    // A/B device trace: moving it there added 225 writes over
-                    // the 3 screen-body evaluations in 70 s. RootView runs
-                    // once per document, so input stays clear of the reader
-                    // body. Same focus scope as before.
                     .onKeyPress(.escape) {
                         session.lookup.dismissOverlay() ? .handled : .ignored
                     }
@@ -62,28 +72,19 @@ struct RootView: View {
                     },
                     onSettings: { model.isSettingsPresented = true },
                     onLibrary: { model.isLibraryPresented = true },
-                    prefillLink: LibraryCopy.prefillLink(seenDemo: seenDemo)
+                    prefillLink: entryPrefillLink,
+                    fetcher: entryFetcher
                 )
                 .transition(.opacity)
             }
         }
 #if os(macOS)
-        // macOS window floor only. On iOS a fixed minHeight fights the
-        // keyboard-shrunk viewport and keyboard avoidance translates the
-        // whole view up under the status bar (#193 E1).
         .frame(minWidth: 380, minHeight: 560)
         .onAppear {
-            #if DEBUG || DEVELOPER
+            #if DEVELOPER
             let options = LaunchOptions()
             if options.isActive {
                 DispatchQueue.main.async {
-                    // The e2e suite drives clicks at screen coordinates. A
-                    // window on another display can sit in a full-screen
-                    // Space, where XCUI cannot hit it at all, and a restored
-                    // frame can hang past a screen edge, where no display
-                    // owns the point. Keep the whole test window inside the
-                    // built-in display so the host desktop elsewhere does
-                    // not block the run.
                     let home = NSScreen.screens.first
                     for window in NSApplication.shared.windows where window.isVisible {
                         window.level = .floating
@@ -122,8 +123,6 @@ struct RootView: View {
             )
         }
         .animation((debugDisablesMotion || reduceMotion) ? nil : ThemeMotion.screen, value: model.session == nil)
-        // One demo open sets the first-run flag, whichever path opened it:
-        // entry or the library.
         .onChange(of: model.session?.document.url) { _, url in
             if LibraryCopy.isDemo(url: url) { seenDemo = true }
         }
@@ -137,8 +136,6 @@ struct RootView: View {
                 telemetry.record(TelemetryName.appReturn)
                 model.session?.reconcileOnReturn()
             case .inactive:
-                // Lock and overlays pass through here before background; a
-                // kill in between sends no callback, so pause and record now.
                 model.session?.pauseForBackground()
                 model.flushPosition()
 
@@ -146,7 +143,7 @@ struct RootView: View {
                 break
             }
         }
-        #if os(iOS) && (DEBUG || DEVELOPER)
+        #if os(iOS) && DEVELOPER
         .task { @MainActor in
             guard let delay = DebugLaunch.options.autoPlayAfterMs else { return }
             do {
@@ -154,8 +151,6 @@ struct RootView: View {
             } catch {
                 return
             }
-            // Same path as the entry tap and the play button. The tap starts
-            // the telemetry run, so speech.first_word lands in the trace.
             telemetry.record(TelemetryName.entryTap)
             if model.session == nil {
                 await model.openLatestSavedPlace()
@@ -165,7 +160,7 @@ struct RootView: View {
             }
         }
         #endif
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         .task {
             if SnapshotHarness.isEnabled {
                 await SnapshotHarness.run(app: model, registry: registry, telemetry: telemetry)
@@ -174,15 +169,11 @@ struct RootView: View {
         #endif
     }
 
-    /// Debug overrides. Nil in every Production Release build, so the modifiers below
-    /// fall back to the stored choice and the system environment. A snapshot
-    /// launch owns its appearance, locale, and motion, ignoring debug flags and
-    /// host settings.
     private var debugAppearance: Appearance? {
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         if SnapshotHarness.isEnabled { return SnapshotHarness.appearance }
         #endif
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         return DebugLaunch.options.appearance
         #else
         return nil
@@ -190,10 +181,10 @@ struct RootView: View {
     }
 
     private var debugLocale: Locale? {
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         if SnapshotHarness.isEnabled { return Locale(identifier: "en") }
         #endif
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         return DebugLaunch.options.locale.map(Locale.init(identifier:))
         #else
         return nil
@@ -201,10 +192,10 @@ struct RootView: View {
     }
 
     private var debugDisablesMotion: Bool {
-        #if (os(macOS) || os(iOS)) && (DEBUG || DEVELOPER)
+        #if (os(macOS) || os(iOS)) && DEVELOPER
         if SnapshotHarness.isEnabled { return true }
         #endif
-        #if DEBUG || DEVELOPER
+        #if DEVELOPER
         let options = DebugLaunch.options
         return options.isActive && !options.animations
         #else
@@ -213,7 +204,6 @@ struct RootView: View {
     }
 }
 
-/// The reader: chrome, blocks, transport, and the one overlay layer.
 struct ReaderScreen: View {
     let session: ReaderSession
     let registry: any CapabilityPacks
@@ -221,8 +211,6 @@ struct ReaderScreen: View {
     let telemetry: TelemetryHub
     let source: EntrySource
     let onExit: () -> Void
-    /// Set when the open reset the place (rewrite gate) or lost the
-    /// library row. Shown under the chrome; cleared on close.
     var notice: String? = nil
 
     @Environment(\.openURL) private var openURL
@@ -245,8 +233,6 @@ struct ReaderScreen: View {
                         .padding(.vertical, 6)
                         .accessibilityIdentifier(AccessibilityID.readerNotice)
                 }
-                // The rail stops above the full-width bottom bar, which holds the
-                // clock and the transport.
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         reader
@@ -255,11 +241,6 @@ struct ReaderScreen: View {
                     bottomBar
                 }
             }
-            // Screen-level layer above chrome + reader + rail + bottomBar, so
-            // the scrim dims everything and the card stays on top. Previously
-            // this lived inside ReaderView's reader-column ZStack, whose frame
-            // is only the left column: ignoresSafeArea could not escape that
-            // column, leaving chrome/rail/transport white.
             overlay
         }
     }
@@ -280,9 +261,6 @@ struct ReaderScreen: View {
             onTapNote: { session.openNote($0) },
             onOpenExternal: { openURL($0) },
             onHold: {
-                // Programmatic scroll guard (spec: 500 ms). A reveal
-                // kicked by Return/Follow just moved the page; the
-                // settling scroll events must not re-hold.
                 guard Date().timeIntervalSince(lastProgrammaticFollow) >= 0.5 else { return }
                 session.userScrolled()
             },
@@ -315,8 +293,6 @@ struct ReaderScreen: View {
         ReaderRail(session: session, arrowHandler: scrubArrowHandler)
     }
 
-    /// Reads `session.progress` in its own body. A wash tick rebuilds this
-    /// rail and nothing in `ReaderScreen`.
     private struct ReaderRail: View {
         let session: ReaderSession
         let arrowHandler: (KeyPress) -> KeyPress.Result
@@ -335,10 +311,6 @@ struct ReaderScreen: View {
         }
     }
 
-    /// Arrow-key handler for the rail scrubber. Captures only the session, so
-    /// its content is identical on every wash tick; passing it straight
-    /// through keeps the KeyPress environment stable (M7 third cut). Reads
-    /// the live wash position at press time, same word as the old handler.
     private var scrubArrowHandler: (KeyPress) -> KeyPress.Result {
         { [session] press in
             switch press.key {
@@ -354,10 +326,6 @@ struct ReaderScreen: View {
         }
     }
 
-    /// Bottom bar: clock at the left edge, transport at the right. Tapping the
-    /// clock cycles 0 time+count, 1 count, 2 percent. The trailing edge matches
-    /// the rail's gutter. The top and bottom gaps keep the play button off the
-    /// hairline and the window border.
     private var bottomBar: some View {
         HStack(spacing: 0) {
             clockButton
@@ -385,7 +353,6 @@ struct ReaderScreen: View {
         ReaderClock(session: session, mode: $clockMode)
     }
 
-    /// Reads `session.progress` in its own body, like `ReaderRail`.
     private struct ReaderClock: View {
         let session: ReaderSession
         @Binding var mode: Int
@@ -438,15 +405,10 @@ struct ReaderScreen: View {
         .equatable()
     }
 
-    /// One value for the follow dot's icon, label and action.
     private var isFollowing: Bool {
         session.playbackState.autoScroll && !session.playbackState.isHeld
     }
 
-    /// Leaves Hold: the page follows the wash again, and scrolls it into view
-    /// when it is off-screen. One path for the follow dot, the Hold resume
-    /// control and the wash resume control, so the invariant holds for every
-    /// exit.
     private func leaveHold(forceScroll: Bool = false) {
         lastProgrammaticFollow = Date()
         session.endHold()
@@ -504,9 +466,6 @@ struct ReaderScreen: View {
                         )
                     }
                 }
-                // A new card is a new identity, so its `didLogShown` starts false.
-                // Without this, a card that swaps in the same slot keeps the
-                // previous card's state and never logs `card.shown`.
                 .id(card.id)
             }
             .animation(reduceMotion ? nil : ThemeMotion.sheet, value: session.lookup.state.card == nil)
@@ -537,21 +496,10 @@ struct ReaderScreen: View {
     }
 }
 
-/// Reader top bar. Takes plain values, never the session, so a wash tick
-/// cannot invalidate it. The dot reads follow state, the menu reads finished
-/// state, and neither reads per-word state. The dot now follows follow state
-/// alone; an off-screen wash is the wash resume control's job.
-///
-/// Data-only (closures ignored): these plain values often stay equal while
-/// the screen re-evaluates for playback or lookup. Call sites apply
-/// `.equatable()` so those evaluations skip this bar and its buttons.
 struct ReaderChrome: View, Equatable {
     let title: String
     let isFollowing: Bool
     let isFinished: Bool
-    /// The human signal only: true while `markedDone` is set. Keeping it apart
-    /// from `isFinished` is what lets undo appear exactly when there is a mark
-    /// to undo.
     let isMarkedFinished: Bool
     let onExit: () -> Void
     let onRestart: () -> Void
@@ -586,8 +534,6 @@ struct ReaderChrome: View, Equatable {
 
             Spacer(minLength: 8)
 
-            // Persistent follow dot (C1 revised). Filled only while
-            // following; hollow while held.
             Button(action: onToggleFollow) {
                 Image(systemName: isFollowing ? "circle.fill" : "circle")
                     .font(.system(size: 14, weight: .bold))
@@ -602,11 +548,6 @@ struct ReaderChrome: View, Equatable {
                 Button("Restart from the first word") {
                     onRestart()
                 }
-                // The label names the action, never the state: the derived
-                // end-of-article finish and the human mark must not share a
-                // word. Undo appears only while a mark exists, so the checkmark
-                // that stays from `reachedEnd` never gets a control that
-                // cannot clear it.
                 Button(isMarkedFinished ? "Undo mark finished" : "Mark finished") {
                     onToggleMarked()
                 }

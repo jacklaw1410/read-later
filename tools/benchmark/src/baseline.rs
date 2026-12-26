@@ -1,17 +1,3 @@
-//! The window and median/MAD baseline command core.
-//!
-//! One command takes the downloaded `main` records plus the current run and
-//! owns every statistical decision, so the workflow only downloads, calls,
-//! and reports. The baseline center is the median of the window's run
-//! medians. The mean is never the center statistic. p95 is recorded in the
-//! baseline and is never gated.
-//!
-//! The gated statistic is one aggregate across the series rows: the
-//! geometric mean of the four fixture journey medians when the current
-//! record carries four journey totals, and the geometric mean of the gated
-//! row medians otherwise. The fallback keeps the command usable on the
-//! stage and launch suites before the journey harness lands.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -21,20 +7,12 @@ use crate::model::{
     AggregateBaseline, MedianBaseline, Record, Row, RowBaseline, Samples, Threshold,
 };
 
-/// Most recent runs kept in the window.
 pub const WINDOW_MAX: usize = 20;
-/// Below this many runs the verdict is inconclusive and nothing is gated.
 pub const WINDOW_MIN: usize = 10;
-/// Consistency constant that turns a MAD into a standard-deviation scale.
 pub const MAD_CONSISTENCY: f64 = 1.4826;
 pub const EFFECT_FLOOR_FRACTION: f64 = 0.05;
-/// Practical floor, in seconds (samples are stored in seconds).
 pub const EFFECT_FLOOR_SECONDS: f64 = 0.005;
-/// A run whose within-run scale exceeds this multiple of the baseline
-/// within-run scale is variance, whatever its center did.
 pub const VARIANCE_WITHIN_FACTOR: f64 = 1.5;
-/// Journey arms. The journey harness (#153) writes the total under one of
-/// these names; segment rows use the segment arm names instead.
 const JOURNEY_ARMS: [&str; 2] = ["total", "journey"];
 
 /// Effectively unbounded limits for the rendered XCTest baseline. XCTest
@@ -55,28 +33,21 @@ pub struct FixtureMove {
     pub current_median: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delta: Option<f64>,
-    /// `ln(current / baseline_center)`. The geometric mean moves on the log
-    /// scale, so contribution is attributed there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_delta: Option<f64>,
-    /// This fixture solely drives the aggregate move: its log-delta is over
-    /// half the sum of positive log-deltas, and holding it at its baseline
-    /// center drops the aggregate delta to within the threshold.
     pub drives_aggregate: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Provenance {
-    pub suite: String,
+    pub benchmark: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_head_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_run_id: Option<String>,
-    /// Window record keys, newest first.
     pub window_keys: Vec<String>,
 }
 
-/// The verdict for one current run against the window baseline.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct JourneyClassification {
     pub kind: Kind,
@@ -85,7 +56,6 @@ pub struct JourneyClassification {
     pub window_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regime_version: Option<String>,
-    /// Current aggregate minus the baseline center, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delta: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,7 +66,6 @@ pub struct JourneyClassification {
     pub multiplier: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub between_scale: Option<f64>,
-    /// Baseline within-run scale (`s_w`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within_scale: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,8 +105,6 @@ fn row_key(row: &Row) -> RowKey {
     )
 }
 
-/// Median of one row's samples. A row with no samples, or a non-finite or
-/// negative sample, is malformed input, not a run to skip silently.
 fn run_median(row: &Row, context: &str) -> Result<f64, String> {
     if row.samples.values.is_empty() {
         return Err(format!("{context}: row {} has no samples", row.test));
@@ -161,7 +128,6 @@ fn scaled_mad(values: &[f64], center: f64) -> f64 {
     MAD_CONSISTENCY * median(&deviations).unwrap_or(0.0)
 }
 
-/// `k(N) = 3 * sqrt(1 + 2 / (N - 1))`. No value below two runs.
 fn multiplier(window_count: usize) -> Option<f64> {
     if window_count < 2 {
         return None;
@@ -188,9 +154,6 @@ struct Stats {
     threshold: f64,
 }
 
-/// Statistics for a series of per-run values. `within_deviations` are the
-/// pooled absolute deviations in the series' own units (raw seconds for a
-/// single row, log ratios times the center for the aggregate).
 fn stats(run_values: &[f64], within_deviations: &[f64]) -> Option<Stats> {
     if run_values.is_empty() {
         return None;
@@ -220,7 +183,7 @@ fn record_label(record: &Record) -> String {
 }
 
 fn validate(record: &Record, context: &str) -> Result<(), String> {
-    if record.schema != 2 {
+    if record.schema != 3 {
         return Err(format!(
             "{context}: record schema {} is not readable by this command",
             record.schema
@@ -229,7 +192,6 @@ fn validate(record: &Record, context: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Newest first: recording time, then run ID, then head SHA.
 fn sort_newest_first(records: &mut [&Record]) {
     records.sort_by(|left, right| {
         right
@@ -248,10 +210,6 @@ fn sort_newest_first(records: &mut [&Record]) {
     });
 }
 
-/// Canonical run identity for exclusion and dedupe: `(head_sha, run_id)`
-/// when both are present, else the record key, else recording time plus
-/// whichever of SHA/run ID exists. A record with none of these cannot be
-/// told apart from another run, so it is an error, never a silent collapse.
 fn run_identity(record: &Record) -> Result<String, String> {
     if let (Some(sha), Some(run)) = (&record.head_sha, &record.run_id) {
         return Ok(format!("run:{sha}-{run}"));
@@ -270,8 +228,6 @@ fn run_identity(record: &Record) -> Result<String, String> {
     }
 }
 
-/// Same run, in either form: matching `(head_sha, run_id)` pairs, or
-/// matching keys when both sides carry one.
 fn same_run(left: &Record, right: &Record) -> bool {
     if let (Some(a_sha), Some(a_run), Some(b_sha), Some(b_run)) =
         (&left.head_sha, &left.run_id, &right.head_sha, &right.run_id)
@@ -284,8 +240,6 @@ fn same_run(left: &Record, right: &Record) -> bool {
     }
 }
 
-/// The regime-matched window: at most the most recent [`WINDOW_MAX`] runs,
-/// newest first. The current run itself never pools into its own baseline.
 fn select_window<'a>(records: &'a [Record], current: &Record) -> Result<Vec<&'a Record>, String> {
     let mut matching: Vec<&Record> = records
         .iter()
@@ -314,20 +268,19 @@ fn is_journey_total(row: &Row) -> bool {
         && !row.test.starts_with("derived/")
 }
 
-/// The gated series. If any journey rows are present, the journey shape is
-/// mandatory: exactly four distinct fixtures, gated, one journey row each.
-/// A partial or doubled journey measurement is a hard error, never a silent
-/// swap to a different statistic. Only a record with zero journey rows (the
-/// pre-journey stage and launch suites) falls back to every gated row, and
-/// that fallback still requires at least one gated row.
 fn series_rows(current: &Record) -> Result<Vec<RowKey>, String> {
-    let journey: Vec<&Row> = current
+    let journey_rows: Vec<&Row> = current
         .rows
         .iter()
         .filter(|row| is_journey_total(row))
         .collect();
+    let journey: Vec<&Row> = journey_rows
+        .iter()
+        .copied()
+        .filter(|row| row.gated)
+        .collect();
     if !journey.is_empty() {
-        for row in &journey {
+        for row in &journey_rows {
             if !row.gated {
                 return Err(format!(
                     "current record: journey row {} ({}) is not gated",
@@ -366,8 +319,6 @@ fn find_row<'a>(record: &'a Record, key: &RowKey) -> Option<&'a Row> {
     record.rows.iter().find(|row| &row_key(row) == key)
 }
 
-/// Geometric mean of the series rows' medians in one record. `None` when the
-/// record did not measure every series row.
 fn series_value(
     record: &Record,
     series: &[RowKey],
@@ -391,10 +342,6 @@ fn series_value(
     Ok(Some((log_mean.exp(), medians)))
 }
 
-/// Pooled within-run deviations for a series, in log space scaled by the
-/// series center: `|ln(sample / run median)| * center` per sample. The
-/// geometric mean's own within-run scale, without pretending the fixture
-/// samples align by iteration.
 fn series_within_deviations(
     record: &Record,
     series: &[RowKey],
@@ -419,7 +366,6 @@ fn series_within_deviations(
     Ok(deviations)
 }
 
-/// Per-row baselines for every gated row in the current record.
 fn row_baselines(
     window: &[&Record],
     current: &Record,
@@ -432,8 +378,6 @@ fn row_baselines(
         let mut deviations = Vec::new();
         let mut p95s = Vec::new();
         for record in window {
-            // One coherent rule: a window record that did not measure a
-            // gated row the current record carries is malformed input.
             let measured = find_row(record, &key).ok_or_else(|| {
                 format!("{}: missing gated row {}", record_label(record), row.test)
             })?;
@@ -508,8 +452,6 @@ fn aggregate_data(
             )
         })?;
         values.push(value);
-        // Deviations are scaled by the aggregate center below, once known;
-        // collect the log ratios now and scale after the center exists.
         pooled_deviations.extend(series_within_deviations(record, series, 1.0, &context)?);
     }
     let center = median(&values);
@@ -551,8 +493,6 @@ fn aggregate_data(
         None => 0.0,
     };
 
-    // Fixture moves name the fixture that moved. Each fixture's value is the
-    // geometric mean of its series rows in one run.
     let mut fixture_keys: BTreeMap<String, Vec<RowKey>> = BTreeMap::new();
     for key in series {
         fixture_keys
@@ -590,10 +530,6 @@ fn aggregate_data(
         });
     }
 
-    // Driver attribution on the log scale the geometric mean actually
-    // uses: a fixture drives the move iff its log-delta is over half the
-    // sum of positive log-deltas and holding it at its baseline center
-    // drops the aggregate delta to within the threshold.
     let mut driver: Option<String> = None;
     if fixture_keys.len() >= 2
         && let Some(stats) = &aggregate_stats
@@ -658,17 +594,15 @@ fn aggregate_data(
     })
 }
 
-/// Build the portable baseline record and the classification for `current`
-/// from the downloaded `main` records. Malformed input is a hard error.
 pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, String> {
     validate(current, "current record")?;
     for record in records {
         validate(record, &record_label(record))?;
-        if record.suite != current.suite {
+        if record.benchmark != current.benchmark {
             return Err(format!(
-                "cannot baseline suite {} from a {} record ({})",
-                current.suite,
-                record.suite,
+                "cannot baseline benchmark {} from a {} record ({})",
+                current.benchmark,
+                record.benchmark,
                 record_label(record)
             ));
         }
@@ -681,7 +615,6 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
             ));
         }
     }
-    // The current record must itself be measurable.
     for row in current.gated_rows() {
         run_median(row, "current record")?;
     }
@@ -694,7 +627,7 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
     let aggregate = Some(aggregate_data(&window, current, &series)?);
 
     let provenance = Provenance {
-        suite: current.suite.clone(),
+        benchmark: current.benchmark.clone(),
         current_head_sha: current.head_sha.clone(),
         current_run_id: current.run_id.clone(),
         window_keys: window.iter().map(|record| record_label(record)).collect(),
@@ -739,9 +672,6 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
             )
         })
         .collect();
-    // A gated row the window never measured is omitted, never manufactured
-    // from the current run: `render::ensure_gated_rows` then hard-fails
-    // instead of silently baselining future runs against this one.
     let record_rows: Vec<Row> = current
         .rows
         .iter()
@@ -749,8 +679,6 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
             let mut row = row.clone();
             if row.gated {
                 let baseline = rows_by_key.get(&row_key(&row))?;
-                // The portable baseline carries the center where the old
-                // aggregate carried a mean, so `render` reads it directly.
                 row.samples = Samples::derived(
                     baseline.window_count,
                     baseline.center,
@@ -845,8 +773,6 @@ fn classify(
         return result;
     }
 
-    // No baseline within-run scale means no ratio to breach: a constant
-    // window must not make every jittered run variance forever.
     let within_breach = stats.within_scale > 0.0
         && data.current_within_scale > VARIANCE_WITHIN_FACTOR * stats.within_scale;
     if within_breach {
@@ -902,8 +828,6 @@ fn classify(
     result
 }
 
-/// Human-readable report printed by the `baseline` command. One line per
-/// field a reviewer needs to audit the verdict.
 pub fn report(output: &BaselineOutput) -> String {
     let classification = &output.classification;
     let baseline = output.record.median_baseline.as_ref();
@@ -1003,7 +927,6 @@ mod tests {
         ]
     }
 
-    /// One journey record: one `total` row per fixture around each center.
     fn journey_record(
         run_id: u64,
         minute: u64,
@@ -1024,8 +947,8 @@ mod tests {
             })
             .collect();
         Record {
-            schema: 2,
-            suite: "journey".to_string(),
+            schema: 3,
+            benchmark: "journey".to_string(),
             configuration: "release".to_string(),
             rows,
             destination: destination(),
@@ -1050,7 +973,6 @@ mod tests {
         }
     }
 
-    /// `count` clean runs whose centers cycle 98..102 ms around 100 ms.
     fn window(count: u64, regime: &str) -> Vec<Record> {
         (0..count)
             .map(|index| {
@@ -1081,11 +1003,9 @@ mod tests {
         let aggregate = aggregate(&output);
         assert_eq!(aggregate.window_count, 20);
         assert!((aggregate.center - 0.100).abs() < 1e-9);
-        // Run centers cycle -2..+2 ms; MAD of the medians is 1 ms.
         assert!((aggregate.between_scale - 1.4826 * 0.001).abs() < 1e-9);
         assert!((aggregate.multiplier.unwrap() - multiplier(20).unwrap()).abs() < 1e-12);
         assert!((aggregate.effect_floor - 0.005).abs() < 1e-12);
-        // k * s_b is below the floor, so the floor is the threshold.
         assert!((aggregate.threshold - EFFECT_FLOOR_SECONDS).abs() < 1e-12);
         assert!(aggregate.within_scale > 0.0);
         assert!(aggregate.p95.unwrap() > aggregate.center);
@@ -1113,7 +1033,6 @@ mod tests {
     #[test]
     fn the_window_keeps_at_most_twenty_newest_regime_matching_runs() {
         let mut records = window(25, REGIME);
-        // Newer runs from another regime must not enter or shorten the window.
         records.push(journey_record(2000, 50, OTHER_REGIME, &[0.5; 4], 0.002));
         records.push(journey_record(2001, 51, OTHER_REGIME, &[0.5; 4], 0.002));
         records.reverse();
@@ -1144,7 +1063,6 @@ mod tests {
     #[test]
     fn a_move_inside_the_effect_floor_passes_with_a_tiny_between_scale() {
         let mut records = window(20, REGIME);
-        // Flatten every run center to exactly 100 ms so s_b is zero.
         for record in &mut records {
             for row in &mut record.rows {
                 row.samples = Samples::from_values(symmetric(0.100, 0.002)).unwrap();
@@ -1173,7 +1091,6 @@ mod tests {
         .unwrap();
         assert_eq!(output.classification.kind_label(), "variance");
         assert!(output.classification.retry);
-        // Geometric mean of 160/100/100/100 ms.
         let expected = 0.100 * 1.6f64.powf(0.25);
         assert!((output.classification.delta.unwrap() - (expected - 0.100)).abs() < 1e-9);
         assert!(output.classification.summary.contains(FIXTURES[0]));
@@ -1220,7 +1137,7 @@ mod tests {
     fn a_single_gated_row_series_classifies_without_a_fixture_driver() {
         fn launch_record(run_id: u64, minute: u64, center: f64) -> Record {
             let mut record = journey_record(run_id, minute, REGIME, &[center; 4], 0.002);
-            record.suite = "launch".to_string();
+            record.benchmark = "launch".to_string();
             record.rows = vec![Row {
                 test: "LaunchPerformanceTests/testLaunchPerformance()".to_string(),
                 metric: "signpost".to_string(),
@@ -1239,21 +1156,114 @@ mod tests {
     }
 
     #[test]
+    fn ungated_open_diagnostics_cannot_mask_the_active_verdict() {
+        fn open_record(run_id: u64, minute: u64, active: f64, diagnostics: f64) -> Record {
+            let mut record = journey_record(run_id, minute, REGIME, &[active; 4], 0.002);
+            record.benchmark = "open".to_string();
+            record.rows = vec![
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.active".to_string(),
+                    arm: "reader.open.active".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: true,
+                    samples: Samples::from_values(symmetric(active, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.total".to_string(),
+                    arm: "reader.open.total".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(diagnostics, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.hold".to_string(),
+                    arm: "reader.open.hold".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(diagnostics, 0.002)).unwrap(),
+                },
+            ];
+            record
+        }
+        let records: Vec<Record> = (0..20)
+            .map(|index| open_record(5000 + index, index + 1, 0.100, 0.100))
+            .collect();
+        let current = open_record(9997, 57, 0.150, 0.020);
+        let output = build(&records, &current).unwrap();
+        assert_eq!(output.classification.kind_label(), "regression");
+        assert_eq!(output.record.rows.len(), 3);
+        assert_eq!(output.record.gated_rows().count(), 1);
+        assert_eq!(
+            output.record.median_baseline.as_ref().unwrap().rows.len(),
+            1
+        );
+        assert!(output.classification.findings.iter().all(|finding| {
+            !finding.detail.contains("reader.open.total")
+                && !finding.detail.contains("reader.open.hold")
+        }));
+    }
+
+    #[test]
+    fn ungated_stage_journey_diagnostics_cannot_mask_the_active_verdict() {
+        fn open_with_journey_record(run_id: u64, minute: u64, active: f64) -> Record {
+            let mut record = journey_record(run_id, minute, REGIME, &[0.100; 4], 0.002);
+            record.benchmark = "interaction".to_string();
+            record.rows = vec![
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.active".to_string(),
+                    arm: "reader.open.active".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: true,
+                    samples: Samples::from_values(symmetric(active, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "JourneyPerformanceTests/testJourney027Hn()".to_string(),
+                    metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+                    arm: "total".to_string(),
+                    fixture: "027-hn".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(0.900, 0.002)).unwrap(),
+                },
+            ];
+            record
+        }
+        let records: Vec<Record> = (0..20)
+            .map(|index| open_with_journey_record(6000 + index, index + 1, 0.100))
+            .collect();
+        let current = open_with_journey_record(9996, 56, 0.150);
+        let output = build(&records, &current).unwrap();
+        assert_eq!(output.classification.kind_label(), "regression");
+        assert_eq!(output.record.gated_rows().count(), 1);
+        assert_eq!(
+            output.record.median_baseline.as_ref().unwrap().rows.len(),
+            1
+        );
+        assert!(
+            output
+                .classification
+                .findings
+                .iter()
+                .all(|finding| !finding.detail.contains("JourneyPerformanceTests"))
+        );
+    }
+
+    #[test]
     fn malformed_records_are_hard_errors_not_skips() {
-        // A window row with no samples.
         let mut records = window(12, REGIME);
         records[0].rows[0].samples.values.clear();
         assert!(build(&records, &current([0.100; 4], 0.002)).is_err());
 
-        // A different suite.
         let mut records = window(12, REGIME);
-        records[0].suite = "stage".to_string();
+        records[0].benchmark = "stage".to_string();
         let error = build(&records, &current([0.100; 4], 0.002)).unwrap_err();
         assert!(error.contains("cannot baseline"), "{error}");
 
-        // An unreadable schema.
         let mut records = window(12, REGIME);
-        records[0].schema = 3;
+        records[0].schema = 4;
         assert!(build(&records, &current([0.100; 4], 0.002)).is_err());
     }
 
@@ -1267,9 +1277,6 @@ mod tests {
 
     #[test]
     fn gated_rows_without_window_stats_are_omitted_never_manufactured() {
-        // Regime mismatch: no window run measured any gated row. The
-        // baseline record must carry no gated row (so render hard-fails),
-        // and certainly not the current run's 200 ms as a "baseline".
         let output = build(&window(20, OTHER_REGIME), &current([0.200; 4], 0.002)).unwrap();
         assert_eq!(output.record.gated_rows().count(), 0);
         assert!(
@@ -1283,13 +1290,11 @@ mod tests {
 
     #[test]
     fn a_partial_or_doubled_journey_current_is_a_hard_error() {
-        // Three journey fixtures.
         let mut three = current([0.100; 4], 0.002);
         three.rows.truncate(3);
         let error = build(&window(20, REGIME), &three).unwrap_err();
         assert!(error.contains("exactly 4"), "{error}");
 
-        // Five journey fixtures.
         let mut five = current([0.100; 4], 0.002);
         let mut extra = five.rows[0].clone();
         extra.fixture = "999-extra".to_string();
@@ -1297,7 +1302,6 @@ mod tests {
         five.rows.push(extra);
         assert!(build(&window(20, REGIME), &five).is_err());
 
-        // total + journey double-counting one fixture.
         let mut doubled = current([0.100; 4], 0.002);
         let mut second = doubled.rows[0].clone();
         second.arm = "journey".to_string();
@@ -1306,7 +1310,6 @@ mod tests {
         let error = build(&window(20, REGIME), &doubled).unwrap_err();
         assert!(error.contains("exactly 1"), "{error}");
 
-        // A journey row that is not gated.
         let mut ungated = current([0.100; 4], 0.002);
         ungated.rows[0].gated = false;
         let error = build(&window(20, REGIME), &ungated).unwrap_err();
@@ -1340,19 +1343,16 @@ mod tests {
     #[test]
     fn self_exclusion_and_dedupe_work_keyed_and_keyless() {
         let base = window(12, REGIME);
-        // Keyed current present in its own records: excluded.
         let mut keyed_current = journey_record(9999, 59, REGIME, &[0.100; 4], 0.002);
         let mut records = base.clone();
         records.push(keyed_current.clone());
         let output = build(&records, &keyed_current).unwrap();
         assert_eq!(output.classification.window_count, 12);
 
-        // Keyless current (sha+run still present) + keyed copy: excluded.
         keyed_current.key = None;
         let output = build(&records, &keyed_current).unwrap();
         assert_eq!(output.classification.window_count, 12);
 
-        // The same run once keyed and once keyless dedupes to one.
         let mut duplicate = records[0].clone();
         duplicate.key = None;
         let mut records = base.clone();
@@ -1360,7 +1360,6 @@ mod tests {
         let output = build(&records, &current([0.100; 4], 0.002)).unwrap();
         assert_eq!(output.classification.window_count, 12);
 
-        // Two runs on one SHA with different run IDs both count.
         let mut twin = base[0].clone();
         twin.run_id = Some("424242".to_string());
         twin.key = Some(format!(
@@ -1388,10 +1387,6 @@ mod tests {
 
     #[test]
     fn a_sole_driver_below_its_own_threshold_is_variance_naming_it() {
-        // Fixtures A/B anticorrelate in the window, so the aggregate barely
-        // moves (s_b ~ 0, threshold = floor) while A's own s_b is huge:
-        // A's own move stays under A's own threshold, yet A solely drives
-        // the aggregate move. Contribution, not own-threshold crossing.
         let records: Vec<Record> = (0..20)
             .map(|index| {
                 let offset = ((index % 5) as f64 - 2.0) * 0.010;

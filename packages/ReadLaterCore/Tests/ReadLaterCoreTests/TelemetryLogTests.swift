@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import ReadLaterCore
 
-/// A clock the test drives. No test waits on wall-clock time: `now` moves
-/// only when the test moves it, and `today` never moves.
 private final class FakeClock: @unchecked Sendable {
     private let lock = NSLock()
     private var nowValue: TimeInterval
@@ -50,7 +48,6 @@ private func allEvents(_ log: TelemetryLog) throws -> [TelemetryEvent] {
     try log.logFiles().reversed().flatMap { try readLines($0) }
 }
 
-/// Fractional milliseconds from either stamp shape, with or without a `Z`.
 private func fractionMillis(_ iso: String) -> Int? {
     let core = iso.hasSuffix("Z") ? String(iso.dropLast()) : iso
     guard let fraction = core.split(separator: ".").last,
@@ -202,9 +199,6 @@ struct TelemetryLogTests {
         let expected = Date.ISO8601FormatStyle.iso8601
             .year().month().day().time(includingFractionalSeconds: true)
             .format(date)
-        // On Swift 6.4.2 this is "2023-11-14T22:13:20.122" — no trailing Z.
-        // The old formatter writes "2023-11-14T22:13:20.123Z": fractional
-        // milliseconds differ by at most 1 ms, and the trailing Z can be absent.
         #expect(event.iso == expected)
 
         let old = ISO8601DateFormatter()
@@ -245,6 +239,51 @@ struct TelemetryLogTests {
         hub.endRunIfActive(outcome: "stopped")
         #expect(!hub.hasActiveRun)
         #expect(hub.telemetryLog.tail(1).first?.fields == ["outcome": "stopped"])
+    }
+
+    @Test("Reader open events pair only with the active attempt")
+    func readerOpenAttemptPairing() throws {
+        let fake = FakeClock()
+        let hub = TelemetryHub(
+            directory: nil, sessionID: "open-test",
+            clock: fake.clock, wall: fake.wall, originUptime: 1_000
+        )
+        hub.beginReaderOpen(attempt: "a", source: "link")
+        hub.record(TelemetryName.readerOpenHoldStart, fields: ["attempt": "a"])
+        hub.record(TelemetryName.readerOpenHoldEnd, fields: ["attempt": "a"])
+        hub.record(TelemetryName.readerFirstFrame)
+        let tail = hub.telemetryLog.tail(4)
+        #expect(tail.map(\.event) == [
+            TelemetryName.readerOpenBegin,
+            TelemetryName.readerOpenHoldStart,
+            TelemetryName.readerOpenHoldEnd,
+            TelemetryName.readerFirstFrame,
+        ])
+        #expect(tail.last?.fields["attempt"] == "a")
+    }
+
+    @Test("Aborted and superseded reader opens never pair with a later first frame")
+    func readerOpenAbortAndSupersede() throws {
+        let fake = FakeClock()
+        let hub = TelemetryHub(
+            directory: nil, sessionID: "open-test",
+            clock: fake.clock, wall: fake.wall, originUptime: 1_000
+        )
+        hub.beginReaderOpen(attempt: "a", source: "link")
+        hub.abortReaderOpen(attempt: "a", reason: "cancelled")
+        #expect(hub.telemetryLog.tail(1).first?.event == TelemetryName.readerOpenAbort)
+        #expect(hub.telemetryLog.tail(1).first?.fields == ["attempt": "a", "reason": "cancelled"])
+
+        hub.beginReaderOpen(attempt: "b", source: "link")
+        hub.beginReaderOpen(attempt: "c", source: "link")
+        let superseded = hub.telemetryLog.tail(3).map(\.event)
+        #expect(superseded == [
+            TelemetryName.readerOpenBegin,
+            TelemetryName.readerOpenAbort,
+            TelemetryName.readerOpenBegin,
+        ])
+        hub.record(TelemetryName.readerFirstFrame)
+        #expect(hub.telemetryLog.tail(1).first?.fields["attempt"] == "c")
     }
 
     @Test("Reader-entry event carries session and source")

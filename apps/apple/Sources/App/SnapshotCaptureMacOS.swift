@@ -1,12 +1,9 @@
-#if os(macOS) && (DEBUG || DEVELOPER)
+#if os(macOS) && DEVELOPER
 import AppKit
 import Foundation
 import ReadLaterCore
 import ReadLaterUI
 
-/// AppKit capture adapter for `SnapshotHarness`. It pins the content frame to
-/// the design's phone size and renders either the main window or its attached
-/// sheet window with AppKit's own bitmap cache.
 @MainActor
 enum SnapshotCapture {
     private static let pinnedContentSize = NSSize(width: 430, height: 760)
@@ -17,12 +14,6 @@ enum SnapshotCapture {
         )
     }
 
-    /// Sets the window to the design's phone-sized frame, and holds it there.
-    ///
-    /// AppKit can restore a frame from the previous run, and SwiftUI can apply
-    /// `.defaultSize` after the first layout pass. Both arrive late, so this
-    /// polls until the content size is the one the capture expects. The
-    /// capture's pixel-size check is the single failure if it never lands.
     static func pinWindowSize() async {
         let size = pinnedContentSize
         func fits(_ actual: NSSize) -> Bool {
@@ -34,11 +25,6 @@ enum SnapshotCapture {
                 continue
             }
             window.isRestorable = false
-            // A resizable titled window is clamped to the screen's visible
-            // height. Drop resizability while pinning so a 760-point content
-            // frame still fits on a short CI display; the captured content is
-            // unchanged, and a window that still refuses the size fails at
-            // capture.
             window.styleMask = window.styleMask.subtracting(.resizable)
             let actual = window.contentView?.bounds.size ?? .zero
             if fits(actual) { return }
@@ -64,32 +50,21 @@ enum SnapshotCapture {
         mainWindow()?.attachedSheet != nil
     }
 
-    /// Sends a click into the window's own event queue. No accessibility
-    /// permission is involved, so this works in a headless-ish launch.
-    ///
-    /// The button is found in this process's own accessibility tree, so the
-    /// click follows the layout instead of a remembered coordinate.
     static func triggerPrimaryAction(app: AppModel, name: String) async throws {
         guard let window = mainWindow() else {
             throw SnapshotError.missingWindow(name)
         }
-        // SwiftUI does not populate the accessibility tree for a window that
-        // was never focused, so the button is found by sweeping the column it
-        // must occupy. The form is vertically centred, so the button lies
-        // between half and four fifths of the height. A click on anything
-        // else on this screen only moves focus.
         let height = window.frame.height
         let width = window.frame.width
         for fraction in stride(from: 0.52, through: 0.80, by: 0.035) {
             click(at: NSPoint(x: width / 2, y: height * (1 - fraction)), in: window)
             await SnapshotHarness.pause(0.05)
-            // Stop once the reader opens; later clicks in the sweep would hit
-            // the reader or start a second open and make the frame vary.
             if app.session != nil { return }
         }
     }
 
     static func capture(name: String, surface: SnapshotSurface) async throws -> SnapshotCaptureResult {
+        await waitForScrollToSettle()
         guard let main = mainWindow() else {
             throw SnapshotError.missingWindow(name)
         }
@@ -155,12 +130,36 @@ enum SnapshotCapture {
         }
     }
 
+    private static func waitForScrollToSettle(timeout: Double = 5) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = scrollOffsetText()
+        var stable = 0
+        while Date() < deadline {
+            await SnapshotHarness.pause(0.05)
+            mainWindow()?.contentView?.layoutSubtreeIfNeeded()
+            let now = scrollOffsetText()
+            if now == last {
+                stable += 1
+                if stable >= 8 { return }
+            } else {
+                stable = 0
+                last = now
+            }
+        }
+    }
+
     private static func scrollOffsetText() -> String {
         guard let window = mainWindow(),
               let scrollView = findScrollView(in: window.contentView)
         else { return "none" }
         let doc = scrollView.documentView?.frame.height ?? -1
-        return "offset=\(Int(scrollView.contentView.bounds.origin.y)) clip=\(Int(scrollView.contentSize.height)) doc=\(Int(doc)) count=\(scrollViewCount(in: window.contentView))"
+        return String(
+            format: "offset=%.3f clip=%.3f doc=%.3f count=%ld",
+            Double(scrollView.contentView.bounds.origin.y),
+            Double(scrollView.contentSize.height),
+            Double(doc),
+            scrollViewCount(in: window.contentView)
+        )
     }
 
     private static func scrollViewCount(in view: NSView?) -> Int {
@@ -212,8 +211,6 @@ extension NSRect {
     var center: NSPoint { NSPoint(x: midX, y: midY) }
 }
 
-/// Depth-first search of this process's accessibility tree. SwiftUI builds the
-/// tree from the view hierarchy, and a visible button carries its label.
 @MainActor
 func accessibilityElement(labelled label: String, in window: NSWindow) -> NSAccessibilityElement? {
     guard let root = window.contentView else { return nil }
@@ -226,8 +223,6 @@ private func search(element: Any, label: String, depth: Int) -> NSAccessibilityE
     if let object = element as? NSAccessibilityProtocol,
        object.accessibilityLabel() == label
     {
-        // The protocol is shared, but only the concrete element type carries
-        // the frame we need for a synthetic click.
         if let concrete = element as? NSAccessibilityElement {
             return concrete
         }

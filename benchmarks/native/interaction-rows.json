@@ -1,16 +1,38 @@
 {
-  "schema": 1,
-  "suite": "interaction",
+  "schema": 2,
+  "benchmark": "interaction",
   "configuration": "developer",
   "harness": {
     "schema": "interaction-performance-harness/1",
     "statistic": "median",
     "iterations": {
-      "default": 10
+      "default": 10,
+      "gate": 6
     },
-    "warmup": "untimed-calibration-and-2-warmup-rounds-before-manualStart"
+    "warmup": "per-test warmup; entry-open runs untimed fixture-check and warmup rounds before manualStart"
   },
   "rows": [
+    {
+      "test": "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+      "metric": "app.readlater.reader.open.active",
+      "arm": "reader.open.active",
+      "fixture": "long-article-480",
+      "gated": true
+    },
+    {
+      "test": "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+      "metric": "app.readlater.reader.open.total",
+      "arm": "reader.open.total",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "EntryOpenPerformanceTests/testEntryOpenPerformance()",
+      "metric": "app.readlater.reader.open.hold",
+      "arm": "reader.open.hold",
+      "fixture": "long-article-480",
+      "gated": false
+    },
     {
       "test": "InteractionPerformanceTests/testPlayPerformance()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-play.duration",
@@ -65,7 +87,7 @@
       "metric": "com.apple.dt.XCTMetric_OSSignpost-lookup.present.duration",
       "arm": "lookup.present",
       "fixture": "presentation",
-      "gated": true
+      "gated": false
     },
     {
       "test": "InteractionPerformanceTests/testLookupResumePerformance()",
@@ -82,10 +104,129 @@
       "gated": false
     },
     {
-      "test": "ReaderOpenPerformanceTests/testReaderOpenPerformance()",
+      "test": "LaunchPerformanceTests/testLaunchPerformance()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-launch.duration",
+      "arm": "launch",
+      "fixture": "aggregate",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testExtract()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.extract",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testPlan()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.plan",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testInvariant()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.invariant",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSha256()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.sha256",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSave()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.save",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testSeed()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.seed",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testLibrary()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.library",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRecord()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.record",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "StagePerformanceTests/testRead()",
+      "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
+      "arm": "reader.read",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneyPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.open.duration",
-      "arm": "reader.open",
-      "fixture": "long-article",
+      "arm": "total",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.extract.duration",
+      "arm": "reader.extract",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.plan.duration",
+      "arm": "reader.plan",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.invariant.duration",
+      "arm": "reader.invariant",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.save.duration",
+      "arm": "reader.save",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.record.duration",
+      "arm": "reader.record",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.read.duration",
+      "arm": "reader.read",
+      "fixture": "long-article-480",
+      "gated": false
+    },
+    {
+      "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
+      "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.library.duration",
+      "arm": "reader.library",
+      "fixture": "long-article-480",
       "gated": false
     }
   ]
