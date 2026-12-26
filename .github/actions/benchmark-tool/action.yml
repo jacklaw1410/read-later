@@ -1,0 +1,24 @@
+name: Native benchmark tool
+description: Restore, test, and build the Rust benchmark tool.
+
+inputs:
+  test:
+    description: Run the benchmark tool tests before building.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: restore the benchmark tool build
+      uses: actions/cache@v6
+      with:
+        path: tools/benchmark/target
+        key: benchmark-tool-${{ runner.os }}-${{ hashFiles('tools/benchmark/Cargo.lock', 'tools/benchmark/Cargo.toml', 'tools/benchmark/src/**/*.rs', 'tools/benchmark/tests/**/*.rs') }}
+    - name: build the benchmark tool
+      shell: bash
+      run: |
+        if [ "${{ inputs.test }}" = "true" ]; then
+          cargo test --manifest-path tools/benchmark/Cargo.toml
+        fi
+        cargo build --manifest-path tools/benchmark/Cargo.toml

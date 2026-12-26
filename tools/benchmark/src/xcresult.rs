@@ -18,10 +18,36 @@ pub fn measurements_excluding(
     metric: &str,
     failed_tests: &BTreeSet<String>,
 ) -> Result<Measurement, String> {
-    let tests = json
-        .as_array()
-        .or_else(|| json.get("tests").and_then(Value::as_array))
-        .ok_or_else(|| "the metrics file is not a list of tests".to_string())?;
+    match measurements_if_present(json, test_filter, metric, failed_tests)? {
+        Some(measurement) => Ok(measurement),
+        None => {
+            let tests = metrics_tests(json)?;
+            let seen: Vec<&str> = tests
+                .iter()
+                .filter_map(|test| test.get("testIdentifier").and_then(Value::as_str))
+                .collect();
+            Err(format!(
+                "no test matched {test_filter}; available tests: {}",
+                if seen.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    seen.join(", ")
+                }
+            ))
+        }
+    }
+}
+
+/// Like [`measurements_excluding`], but returns `None` when no test in
+/// the metrics document matches the filter. Sharded exports use this to
+/// keep only the rows whose tests ran in their shard.
+pub fn measurements_if_present(
+    json: &Value,
+    test_filter: &str,
+    metric: &str,
+    failed_tests: &BTreeSet<String>,
+) -> Result<Option<Measurement>, String> {
+    let tests = metrics_tests(json)?;
 
     let matching: Vec<&Value> = tests
         .iter()
@@ -40,18 +66,7 @@ pub fn measurements_excluding(
         .collect();
 
     if matching.is_empty() {
-        let seen: Vec<&str> = tests
-            .iter()
-            .filter_map(|test| test.get("testIdentifier").and_then(Value::as_str))
-            .collect();
-        return Err(format!(
-            "no test matched {test_filter}; available tests: {}",
-            if seen.is_empty() {
-                "(none)".to_string()
-            } else {
-                seen.join(", ")
-            }
-        ));
+        return Ok(None);
     }
 
     let mut identifier = None;
@@ -118,10 +133,21 @@ pub fn measurements_excluding(
             }
         ));
     }
-    Ok(Measurement {
+    Ok(Some(Measurement {
         identifier: identifier.unwrap_or_else(|| metric.to_string()),
         values,
-    })
+    }))
+}
+
+fn metrics_tests(json: &Value) -> Result<&[Value], String> {
+    json.as_array()
+        .map(Vec::as_slice)
+        .or_else(|| {
+            json.get("tests")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+        })
+        .ok_or_else(|| "the metrics file is not a list of tests".to_string())
 }
 
 fn failure_marker(value: &Value) -> bool {
