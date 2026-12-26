@@ -35,10 +35,6 @@ on:
         description: "Rollback opt-out for this dispatch: gate comparison verdicts warn instead of failing (default: enforced)"
         type: boolean
         default: false
-      retry_variance:
-        description: "Diagnostic opt-in: retry a variance failure once (default: no automatic retry)"
-        type: boolean
-        default: false
 
 concurrency:
   group: >-
@@ -1280,7 +1276,6 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          echo "retry=false" >> "$GITHUB_OUTPUT"
           if [ ! -f artifacts/benchmark/current.json ]; then
             echo "::notice::no current measurement to classify"
             exit 0
@@ -1292,78 +1287,6 @@ jobs:
             --out-classification artifacts/benchmark/classification-1.json
           kind="$(jq -r '.kind' artifacts/benchmark/classification-1.json)"
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          # A variance retry is a diagnostic, never the default: a red
-          # required check must reflect the measurement that ran.
-          if [ "${{ steps.gate.outcome }}" = "success" ] \
-            && [ "${{ inputs.retry_variance }}" = "true" ] \
-            && [ "$kind" = "variance" ] \
-            && [ "$(jq -r '.retry // false' artifacts/benchmark/classification-1.json)" = "true" ]; then
-            echo "retry=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: retry the measured benchmark
-        id: retry-gate
-        if: steps.classify.outputs.retry == 'true'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          rm -rf "artifacts/benchmark/$RESULT"
-          mkdir -p artifacts/benchmark
-          xcodebuild test-without-building \
-            -project apps/apple/ReadLater.xcodeproj \
-            -scheme "$SCHEME" \
-            -destination "$DESTINATION" \
-            -configuration "$CONFIGURATION" \
-            -derivedDataPath apps/apple/build/benchmark \
-            -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
-            CODE_SIGNING_ALLOWED=NO \
-            MACOSX_DEPLOYMENT_TARGET=14.0 \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-      - name: export the retry measurement
-        id: retry-export
-        if: always() && steps.classify.outputs.retry == 'true'
-        run: |
-          set -euo pipefail
-          rm -f artifacts/benchmark/current.json
-          if [ ! -d "artifacts/benchmark/$RESULT" ]; then
-            echo "::warning::the retry produced no result bundle"
-            exit 0
-          fi
-          xcrun xcresulttool get test-results metrics \
-            --path "artifacts/benchmark/$RESULT" \
-            --format json --compact > artifacts/benchmark/metrics.json
-          xcrun xcresulttool get test-results summary \
-            --path "artifacts/benchmark/$RESULT" \
-            --format json --compact > artifacts/benchmark/summary.json
-          tools/benchmark/target/debug/benchmark export \
-            --metrics artifacts/benchmark/metrics.json \
-            --manifest "$MANIFEST" \
-            --summary artifacts/benchmark/summary.json \
-            --runner-image "xcode-27-${ImageVersion:-unknown}" \
-            --xcode "${{ steps.setup.outputs.xcode }}" \
-            --runner-os "${ImageOS:-macos}" \
-            --architecture "$(uname -m)" \
-            --head-sha "$HEAD_SHA" \
-            --run-id "${{ github.run_id }}" \
-            --max-percent-regression "$MAX_PERCENT_REGRESSION" \
-            --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
-            --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
-            --out artifacts/benchmark/current.json
-      - name: classify the retry
-        id: retry-classify
-        if: always() && steps.classify.outputs.retry == 'true'
-        run: |
-          set -euo pipefail
-          if [ ! -f artifacts/benchmark/current.json ]; then
-            echo "kind=inconclusive" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          tools/benchmark/target/debug/benchmark baseline \
-            --records "${{ steps.window.outputs.records }}" \
-            --current artifacts/benchmark/current.json \
-            --out-baseline artifacts/benchmark/baseline.json \
-            --out-classification artifacts/benchmark/classification-2.json
-          echo "kind=$(jq -r '.kind' artifacts/benchmark/classification-2.json)" >> "$GITHUB_OUTPUT"
       - name: report
         if: always()
         run: |
@@ -1375,10 +1298,6 @@ jobs:
           outcome=failed
           gate_outcome="${{ steps.gate.outcome }}"
           classification=artifacts/benchmark/classification-1.json
-          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
-            gate_outcome="${{ steps.retry-gate.outcome }}"
-            classification=artifacts/benchmark/classification-2.json
-          fi
           if [ "$gate_outcome" = "success" ] &&
              [ -f "$classification" ] &&
              [ "$(jq -r '.kind // empty' "$classification" 2>/dev/null)" = "pass" ]; then
@@ -1390,9 +1309,6 @@ jobs:
           fi
           if [ -f artifacts/benchmark/classification-1.json ]; then
             args+=(--journey-classification artifacts/benchmark/classification-1.json)
-          fi
-          if [ -f artifacts/benchmark/classification-2.json ]; then
-            args+=(--journey-retry-classification artifacts/benchmark/classification-2.json)
           fi
           tools/benchmark/target/debug/benchmark report "${args[@]}"
           cat artifacts/benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
@@ -1406,10 +1322,6 @@ jobs:
           fi
           gate_outcome="${{ steps.gate.outcome }}"
           classification=artifacts/benchmark/classification-1.json
-          if [ "${{ steps.classify.outputs.retry }}" = "true" ]; then
-            gate_outcome="${{ steps.retry-gate.outcome }}"
-            classification=artifacts/benchmark/classification-2.json
-          fi
           if [ ! -f "$classification" ]; then
             echo "::error::the performance comparison produced no classification"
             exit 1

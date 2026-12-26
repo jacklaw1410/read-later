@@ -185,8 +185,6 @@ jobs:
               exit 1
             fi
           fi
-          # Rerun only the failed gate job. Rerunning the whole workflow
-          # repays for every unrelated passing job.
           jobs="$(gh run view "$RUN_ID" --repo "$REPO" --json jobs \
             --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv')"
           job_id="$(awk -F '\t' -v name="gate" \
