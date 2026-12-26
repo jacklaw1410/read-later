@@ -29,7 +29,8 @@ Subcommands:
 | Command | Purpose |
 |---|---|
 | `generate --manifest <json> --out <swift> [--classes <Class,Class>] [--check]` | Emit generated XCTest source for selected classes, or fail if it is stale. |
-| `export` | Read XCTest metrics JSON, test-results summary and manifest; write a record. Excludes tests that the summary reports as failed. |
+| `export [--partial]` | Read XCTest metrics JSON, test-results summary and manifest; write a record. Excludes tests that the summary reports as failed; `--partial` keeps only rows whose tests ran in a shard. |
+| `merge --manifest <json> --records <a.json,b.json> --out <json>` | Combine partial shard records into one complete manifest-ordered record, rejecting missing, duplicate or mismatched rows. |
 | `render` | Rewrite a record's rows or check it against a manifest. |
 | `baseline --records <a.json,b.json> --current <json> --out-baseline <json> --out-classification <json>` | Build a median/MAD baseline from the rolling window and classify the current record. |
 | `classify --current <json> --baseline <json> --out <json>` | Fixed-percentage comparison retained as legacy tooling; the workflow does not call it. |
@@ -43,7 +44,8 @@ Default thresholds are 25% regression, 0.01 s minimum regression and 25% relativ
 
 `.github/workflows/apple.yml` runs the native benchmark jobs:
 
-- `gate` runs on pull requests and workflow dispatches unless `record_only` is set. It downloads the recent window from the public R2 prefix, runs the interaction benchmark from the shared Developer artifact, exports the current record, builds the baseline, classifies the single active entry-open row, and posts a report to the job summary.
+- `gate_shard` fans the interaction benchmark out across a matrix of `xcode-27` jobs on pull requests and workflow dispatches unless `record_only` is set. Each shard runs its selected tests from the shared Developer artifact and exports a partial record.
+- `gate` runs after the shards on Ubuntu. It downloads the shard records and the recent window from the public R2 prefix, merges the current record, builds the baseline, classifies the single active entry-open row, and posts a report to the job summary.
 - `record` runs on main pushes and qualifying dispatches, not on the nightly schedule. It runs the interaction benchmark, publishes a new record, updates the benchmark history and moves the latest pointer. An existing immutable record is verified, not overwritten. It publishes the pointer last and refuses to move it backward in time.
 - Acceptance for a regressed head SHA is handled by `.github/workflows/benchmark-accept.yml`. An OWNER, MEMBER or COLLABORATOR comments `/benchmark accept <reason>` on the pull request. The workflow verifies the run, writes an accepted record for the benchmark under `<prefix>/<benchmark>/records/accepted/<sha>.json`, and reruns only the failed gate job. An acceptance applies only to that head SHA. A new window with no regression verdict has nothing to accept.
 

@@ -1042,22 +1042,39 @@ jobs:
   # `DEBUG_INFORMATION_FORMAT=dwarf` and `COMPILER_INDEX_STORE_ENABLE=NO` skip
   # dSYM and index-store work. Neither changes the `#if DEVELOPER` condition, so
   # the build still proves the debug surface is compiled out.
-  gate:
-    name: gate
+  gate_shard:
+    name: gate-shard (${{ matrix.shard.name }})
     if: >-
       (github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch') &&
       inputs.record_only != true
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 30
     needs: build-developer-macos
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: lookup-resume
+            only: "-only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testLookupResumePerformance"
+          - name: journey-launch-stage
+            only: "-only-testing:ReadLaterEntryOpenPerformanceTests/JourneyPerformanceTests/testJourneyLongArticle480 -only-testing:ReadLaterLaunchPerformanceTests/LaunchPerformanceTests/testLaunchPerformance -only-testing:ReadLaterPerformanceTests/StagePerformanceTests"
+          - name: scrub-speed
+            only: "-only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testScrubPerformance -only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testSpeedPerformance"
+          - name: entry-open-journey-segments
+            only: "-only-testing:ReadLaterEntryOpenPerformanceTests/EntryOpenPerformanceTests/testEntryOpenPerformance -only-testing:ReadLaterPerformanceTests/JourneySegmentsPerformanceTests/testJourneyLongArticle480"
+          - name: card-close-lookup-present
+            only: "-only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testCardClosePerformance -only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testLookupPresentPerformance"
+          - name: pause-lookup-miss
+            only: "-only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testPausePerformance -only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testLookupMissPerformance"
+          - name: play-lookup-hit
+            only: "-only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testPlayPerformance -only-testing:ReadLaterInteractionPerformanceTests/InteractionPerformanceTests/testLookupHitPerformance"
     env:
-      ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BENCHMARK: interaction
       SCHEME: ReadLater-InteractionPerformance
       MANIFEST: benchmarks/native/interaction-rows.json
-      RESULT: ReadLaterInteractionPerformance.xcresult
+      RESULT: ReadLaterInteractionPerformance-${{ matrix.shard.name }}.xcresult
       CONFIGURATION: Developer
       TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: "6"
       READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
@@ -1067,8 +1084,11 @@ jobs:
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/benchmark-setup
+      - uses: ./.github/actions/select-xcode272
         id: setup
+      - uses: ./.github/actions/benchmark-tool
+        with:
+          test: "false"
       - name: download the Developer products
         uses: actions/download-artifact@v7
         with:
@@ -1084,82 +1104,6 @@ jobs:
           ditto "build/developer-unzip/artifact-staging/ReadLater.xcodeproj" "ReadLater.xcodeproj"
           test -d "build/benchmark/Build/Products/Developer/ReadLater.app"
           ls build/benchmark/Build/Products/*.xctestrun
-      - name: download the window records from R2
-        id: window
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/benchmark/window
-          records=""
-          count=0
-          record_list=artifacts/benchmark/history-records.txt
-          : > "$record_list"
-          history=artifacts/benchmark/history.json
-          code="$(curl -sSL -o "$history" -w '%{http_code}' \
-            "$PUBLIC/$PREFIX/$BENCHMARK/history.json" || true)"
-          history_code="$code"
-          case "$code" in
-            200)
-              if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
-                echo "::error::malformed window history"
-                exit 1
-              fi
-              if ! jq -e '([.records[]? | select(type == "object") | select(((.key | type) != "string") or ((.key // "") == ""))] | length) == 0' \
-                "$history" >/dev/null; then
-                echo "::error::window history entry has no key"
-                exit 1
-              fi
-              jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
-                | head -n 40 > "$record_list"
-              ;;
-            404) ;;
-            *)
-              echo "::error::cannot read the window history: HTTP $code"
-              exit 1
-              ;;
-          esac
-          if [ ! -s "$record_list" ]; then
-            latest=artifacts/benchmark/latest.json
-            latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
-              "$PUBLIC/$PREFIX/$BENCHMARK/latest.json" || true)"
-            case "$latest_code" in
-              200) jq -r '.key // empty' "$latest" > "$record_list" ;;
-              404) ;;
-              *)
-                echo "::error::cannot read the latest pointer: HTTP $latest_code"
-                exit 1
-                ;;
-            esac
-          fi
-          configuration="$(jq -r '.configuration' "$MANIFEST")"
-          while IFS= read -r key; do
-            [ -n "$key" ] || continue
-            count=$((count + 1))
-            target="artifacts/benchmark/window/main-$count.json"
-            code="$(curl -sSL -o "$target" -w '%{http_code}' \
-              "$PUBLIC/$PREFIX/$BENCHMARK/$key" || true)"
-            if [ "$code" != "200" ]; then
-              echo "::error::cannot read window record $key: HTTP $code"
-              exit 1
-            fi
-            if ! jq -e --arg benchmark "$BENCHMARK" --arg configuration "$configuration" \
-              '.schema == 3 and .benchmark == $benchmark and .configuration == $configuration and ([.rows[] | select(.gated)] | length > 0)' \
-              "$target" >/dev/null; then
-              echo "::error::malformed window record $key"
-              exit 1
-            fi
-            records="${records:+$records,}$target"
-          done < "$record_list"
-          if [ -z "$records" ]; then
-            if [ "$history_code" = "404" ]; then
-              echo "::notice::empty $BENCHMARK window: benchmark never recorded (no history or latest pointer in R2); the baseline command reports an empty window"
-            else
-              echo "::notice::empty $BENCHMARK window: history lists no downloadable records; the baseline command reports an empty window"
-            fi
-          else
-            echo "::notice::downloaded $count window record(s) for the Rust baseline command"
-          fi
-          echo "records=$records" >> "$GITHUB_OUTPUT"
-          echo "count=$count" >> "$GITHUB_OUTPUT"
       - name: run the measured benchmark
         id: gate
         continue-on-error: true
@@ -1174,6 +1118,7 @@ jobs:
             -configuration "$CONFIGURATION" \
             -derivedDataPath apps/apple/build/benchmark \
             -resultBundlePath "$PWD/artifacts/benchmark/$RESULT" \
+            ${{ matrix.shard.only }} \
             CODE_SIGNING_ALLOWED=NO \
             MACOSX_DEPLOYMENT_TARGET=14.0 \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
@@ -1270,7 +1215,131 @@ jobs:
             --max-percent-regression "$MAX_PERCENT_REGRESSION" \
             --max-regression-seconds "$MAX_REGRESSION_SECONDS" \
             --max-relative-standard-deviation "$MAX_RELATIVE_STANDARD_DEVIATION" \
+            --partial \
             --out artifacts/benchmark/current.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-shard-${{ matrix.shard.name }}
+          path: artifacts/benchmark
+          if-no-files-found: ignore
+      - name: fail the shard when the measurement failed
+        if: always() && (steps.gate.outcome != 'success' || steps.export.outcome != 'success')
+        run: exit 1
+  gate:
+    name: gate
+    if: >-
+      !cancelled() &&
+      needs.gate_shard.result != 'skipped' &&
+      (github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch') &&
+      inputs.record_only != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: gate_shard
+    env:
+      ENFORCE_GATE: ${{ inputs.report_only != true && vars.BENCHMARK_GATE_REPORT_ONLY != 'true' }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BENCHMARK: interaction
+      MANIFEST: benchmarks/native/interaction-rows.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/benchmark-tool
+      - name: download the shard measurements
+        uses: actions/download-artifact@v7
+        with:
+          pattern: benchmark-shard-*
+          path: artifacts/benchmark/shards
+      - name: merge the measurements
+        id: merge
+        if: always()
+        run: |
+          set -euo pipefail
+          records="$(find artifacts/benchmark/shards -name current.json -print | sort | paste -sd, -)"
+          if [ -z "$records" ]; then
+            echo "::error::the performance test produced no measurement"
+            exit 1
+          fi
+          tools/benchmark/target/debug/benchmark merge \
+            --manifest "$MANIFEST" \
+            --records "$records" \
+            --out artifacts/benchmark/current.json
+      - name: download the window records from R2
+        id: window
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/benchmark/window
+          records=""
+          count=0
+          record_list=artifacts/benchmark/history-records.txt
+          : > "$record_list"
+          history=artifacts/benchmark/history.json
+          code="$(curl -sSL -o "$history" -w '%{http_code}' \
+            "$PUBLIC/$PREFIX/$BENCHMARK/history.json" || true)"
+          history_code="$code"
+          case "$code" in
+            200)
+              if ! jq -e '(.records | type) == "array"' "$history" >/dev/null; then
+                echo "::error::malformed window history"
+                exit 1
+              fi
+              if ! jq -e '([.records[]? | select(type == "object") | select(((.key | type) != "string") or ((.key // "") == ""))] | length) == 0' \
+                "$history" >/dev/null; then
+                echo "::error::window history entry has no key"
+                exit 1
+              fi
+              jq -r '.records[]? | if type == "object" then (.key // empty) else "records/main/\(.).json" end' "$history" \
+                | head -n 40 > "$record_list"
+              ;;
+            404) ;;
+            *)
+              echo "::error::cannot read the window history: HTTP $code"
+              exit 1
+              ;;
+          esac
+          if [ ! -s "$record_list" ]; then
+            latest=artifacts/benchmark/latest.json
+            latest_code="$(curl -sSL -o "$latest" -w '%{http_code}' \
+              "$PUBLIC/$PREFIX/$BENCHMARK/latest.json" || true)"
+            case "$latest_code" in
+              200) jq -r '.key // empty' "$latest" > "$record_list" ;;
+              404) ;;
+              *)
+                echo "::error::cannot read the latest pointer: HTTP $latest_code"
+                exit 1
+                ;;
+            esac
+          fi
+          configuration="$(jq -r '.configuration' "$MANIFEST")"
+          while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            count=$((count + 1))
+            target="artifacts/benchmark/window/main-$count.json"
+            code="$(curl -sSL -o "$target" -w '%{http_code}' \
+              "$PUBLIC/$PREFIX/$BENCHMARK/$key" || true)"
+            if [ "$code" != "200" ]; then
+              echo "::error::cannot read window record $key: HTTP $code"
+              exit 1
+            fi
+            if ! jq -e --arg benchmark "$BENCHMARK" --arg configuration "$configuration" \
+              '.schema == 3 and .benchmark == $benchmark and .configuration == $configuration and ([.rows[] | select(.gated)] | length > 0)' \
+              "$target" >/dev/null; then
+              echo "::error::malformed window record $key"
+              exit 1
+            fi
+            records="${records:+$records,}$target"
+          done < "$record_list"
+          if [ -z "$records" ]; then
+            if [ "$history_code" = "404" ]; then
+              echo "::notice::empty $BENCHMARK window: benchmark never recorded (no history or latest pointer in R2); the baseline command reports an empty window"
+            else
+              echo "::notice::empty $BENCHMARK window: history lists no downloadable records; the baseline command reports an empty window"
+            fi
+          else
+            echo "::notice::downloaded $count window record(s) for the Rust baseline command"
+          fi
+          echo "records=$records" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
       - name: classify the measurement
         id: classify
         if: always()
@@ -1296,7 +1365,7 @@ jobs:
             exit 0
           fi
           outcome=failed
-          gate_outcome="${{ steps.gate.outcome }}"
+          gate_outcome="${{ needs.gate_shard.result }}"
           classification=artifacts/benchmark/classification-1.json
           if [ "$gate_outcome" = "success" ] &&
              [ -f "$classification" ] &&
@@ -1320,7 +1389,7 @@ jobs:
             echo "::error::the performance test produced no measurement"
             exit 1
           fi
-          gate_outcome="${{ steps.gate.outcome }}"
+          gate_outcome="${{ needs.gate_shard.result }}"
           classification=artifacts/benchmark/classification-1.json
           if [ ! -f "$classification" ]; then
             echo "::error::the performance comparison produced no classification"
@@ -1391,13 +1460,21 @@ jobs:
               ;;
             pass) ;;
           esac
+      - name: collect interaction diagnostics
+        if: always()
+        run: |
+          set -uo pipefail
+          if [ -d artifacts/benchmark/shards ]; then
+            find artifacts/benchmark/shards -name interaction-telemetry.jsonl -exec cat {} + > artifacts/benchmark/interaction-telemetry.jsonl 2>/dev/null || true
+            first="$(find artifacts/benchmark/shards -name frame-counters.json -size +0c -print | sort | head -1)"
+            if [ -n "$first" ]; then cp "$first" artifacts/benchmark/frame-counters.json; fi
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: benchmark-interaction
           path: artifacts/benchmark
           if-no-files-found: ignore
-
   record:
     name: record
     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'

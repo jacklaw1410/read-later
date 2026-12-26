@@ -10,6 +10,7 @@ mod render;
 mod report;
 mod xcresult;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -32,7 +33,8 @@ usage:
                    [--head-sha <sha>] [--run-id <id>]
                    [--max-percent-regression <percent>]
                    [--max-regression-seconds <seconds>]
-                   [--max-relative-standard-deviation <percent>] --out <json>
+                   [--max-relative-standard-deviation <percent>] [--partial] --out <json>
+  benchmark merge --manifest <json> --records <a.json,b.json> --out <json>
   benchmark render --record <json> --manifest <json>
                    --project <ReadLater.xcodeproj> --target <name>
                    [--destination <json>]
@@ -63,6 +65,7 @@ fn main() -> ExitCode {
         "render" => command_render(rest),
         "report" => command_report(rest),
         "aggregate" => command_aggregate(rest),
+        "merge" => command_merge(rest),
         "classify" => command_classify(rest),
         "baseline" => command_baseline(rest),
         "history" => command_history(rest),
@@ -101,7 +104,7 @@ fn command_export(raw: &[String]) -> Result<(), String> {
             "max-relative-standard-deviation",
             "out",
         ],
-        &[],
+        &["partial"],
     )?;
 
     let metrics: serde_json::Value = read_json(Path::new(args.required("metrics")?))?;
@@ -112,11 +115,20 @@ fn command_export(raw: &[String]) -> Result<(), String> {
 
     let summary: serde_json::Value = read_json(Path::new(args.required("summary")?))?;
     let failed_tests = xcresult::failed_tests(&summary);
+    let partial = args.flag("partial");
 
     let mut rows = Vec::with_capacity(manifest.rows.len());
     for row in &manifest.rows {
-        let measurement =
-            xcresult::measurements_excluding(&metrics, &row.test, &row.metric, &failed_tests)?;
+        let measurement = if partial {
+            let Some(measurement) =
+                xcresult::measurements_if_present(&metrics, &row.test, &row.metric, &failed_tests)?
+            else {
+                continue;
+            };
+            measurement
+        } else {
+            xcresult::measurements_excluding(&metrics, &row.test, &row.metric, &failed_tests)?
+        };
         rows.push(Row {
             test: row.test.clone(),
             metric: measurement.identifier,
@@ -125,6 +137,9 @@ fn command_export(raw: &[String]) -> Result<(), String> {
             gated: row.gated,
             samples: Samples::from_values(measurement.values)?,
         });
+    }
+    if rows.is_empty() {
+        return Err("no manifest row produced a measurement".to_string());
     }
 
     let destination = match args.value("destination") {
@@ -306,6 +321,91 @@ fn command_aggregate(raw: &[String]) -> Result<(), String> {
     let aggregate = gate::aggregate(&records)?;
     write_json(Path::new(args.required("out")?), &aggregate)?;
     println!("aggregated {} record(s)", records.len());
+    Ok(())
+}
+
+fn command_merge(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    args.reject_unknown(&["manifest", "records", "out"], &[])?;
+    let manifest: Manifest = read_json(Path::new(args.required("manifest")?))?;
+    if manifest.rows.is_empty() {
+        return Err("the manifest has no rows".to_string());
+    }
+    let paths: Vec<&str> = args
+        .required("records")?
+        .split(',')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .collect();
+    if paths.is_empty() {
+        return Err("merge needs at least one --records path".to_string());
+    }
+    let mut records = Vec::with_capacity(paths.len());
+    for path in &paths {
+        records.push(read_json::<Record>(Path::new(path))?);
+    }
+    let first = &records[0];
+    let mut canonical = first.clone();
+    canonical.rows.clear();
+    canonical.recorded_at = None;
+    for (index, record) in records.iter().enumerate().skip(1) {
+        let mut other = record.clone();
+        other.rows.clear();
+        other.recorded_at = None;
+        if other != canonical {
+            return Err(format!(
+                "merged record {} does not match the metadata of {}",
+                paths[index], paths[0]
+            ));
+        }
+    }
+
+    let mut by_key: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    for record in &records {
+        for row in &record.rows {
+            let key = (row.test.clone(), row.arm.clone(), row.fixture.clone());
+            if by_key.insert(key.clone(), row.clone()).is_some() {
+                return Err(format!(
+                    "merged records contain duplicate row {} / {} / {}",
+                    row.test, row.arm, row.fixture
+                ));
+            }
+        }
+    }
+    let mut rows = Vec::with_capacity(manifest.rows.len());
+    for expected in &manifest.rows {
+        let key = (
+            expected.test.clone(),
+            expected.arm.clone(),
+            expected.fixture.clone(),
+        );
+        let row = by_key.remove(&key).ok_or_else(|| {
+            format!(
+                "merged records are missing row {} / {} / {}",
+                expected.test, expected.arm, expected.fixture
+            )
+        })?;
+        rows.push(row);
+    }
+    if let Some(((test, arm, fixture), _)) = by_key.into_iter().next() {
+        return Err(format!(
+            "merged records contain a row not in the manifest: {test} / {arm} / {fixture}"
+        ));
+    }
+
+    let mut merged = first.clone();
+    merged.rows = rows;
+    merged.recorded_at = records
+        .iter()
+        .filter_map(|record| record.recorded_at.as_ref())
+        .max()
+        .cloned();
+    write_json(Path::new(args.required("out")?), &merged)?;
+    println!(
+        "merged {} record(s) into {} rows",
+        records.len(),
+        merged.rows.len()
+    );
     Ok(())
 }
 
