@@ -185,10 +185,16 @@ jobs:
               exit 1
             fi
           fi
-          if gh run rerun "$RUN_ID" --repo "$REPO"; then
-            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the apple workflow. The new gate run reads the acceptance; a new commit does not."
+          jobs="$(gh run view "$RUN_ID" --repo "$REPO" --json jobs \
+            --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv')"
+          job_id="$(awk -F '\t' -v name="gate" \
+            '$2 == name && $3 == "failure" { print $1; exit }' <<<"$jobs")"
+          if [ -z "$job_id" ]; then
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed), but no failed gate job could be rerun. Push a commit to run the gate again."
+          elif gh run rerun "$RUN_ID" --repo "$REPO" --job "$job_id"; then
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed) and reran the failed gate job. The new gate run reads the acceptance; a new commit does not."
           else
-            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed). The rerun failed; push a commit to run the gate again."
+            message "Accepted head '$SHA' for native gate run #$RUN_ID by @$LOGIN (regressed:$regressed), but the failed gate job could not be rerun. Push a commit to run the gate again."
           fi
       - name: comment the outcome
         if: always()
