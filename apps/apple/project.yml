@@ -102,6 +102,7 @@ targets:
     sources:
       - path: PerformanceTests
       - path: Sources/App/LongArticleFixture.swift
+      - path: Sources/Platform/WordPronouncer.swift
     dependencies:
       - package: ReadLaterCore
       - package: ReadLaterUI

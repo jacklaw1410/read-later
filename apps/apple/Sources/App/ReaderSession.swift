@@ -62,7 +62,6 @@ final class ReaderSession {
             telemetry: telemetry
         )
         self.playbackState.speed = speedStore.speed
-        pronouncer.prepare()
 
         speech.rate = playbackState.speed
         if let adapter = speech as? AVSpeechController {

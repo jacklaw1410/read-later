@@ -45,6 +45,7 @@ final class EntryOpenPerformanceTests: XCTestCase {
     }
 
     func testEntryOpenPerformance() {
+        defer { publishTelemetry() }
         let preflights = max(1, warmups)
         for index in 0 ..< preflights {
             prepareEntry()
@@ -93,6 +94,13 @@ final class EntryOpenPerformanceTests: XCTestCase {
             $0.event == TelemetryName.readerFirstFrame
         }.count
         JourneySteps.tap(app, open)
+        // Wait for the app's first-frame event before querying the reader
+        // accessibility tree. Walking that tree during load runs on the app's
+        // main thread and would perturb the measured open.
+        XCTAssertTrue(
+            pollFirstFrame(after: firstFramesBefore, timeout: 60),
+            "the Reader never reported its first frame"
+        )
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
         XCTAssertTrue(
             title.waitForExistence(timeout: 60),
@@ -101,10 +109,6 @@ final class EntryOpenPerformanceTests: XCTestCase {
         XCTAssertEqual(
             JourneySteps.displayed(title), Self.fixtureTitle,
             "the Reader opened a different document"
-        )
-        XCTAssertTrue(
-            pollFirstFrame(after: firstFramesBefore, timeout: 60),
-            "the Reader never reported its first frame"
         )
     }
 
@@ -149,6 +153,31 @@ final class EntryOpenPerformanceTests: XCTestCase {
 
     private func telemetryEvents() -> [TelemetryEvent] {
         readEntryTelemetry(directory)
+    }
+
+    private func publishTelemetry() {
+        let telemetryURL = directory.appendingPathComponent(TelemetryLog.defaultFileName)
+        guard let telemetry = try? Data(contentsOf: telemetryURL) else { return }
+        let attachment = XCTAttachment(data: telemetry, uniformTypeIdentifier: "public.jsonl")
+        attachment.name = "entry-telemetry.jsonl"
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: "entry telemetry") { activity in
+            activity.add(attachment)
+        }
+        if let out = Self.environment("READ_LATER_BENCH_ENTRY_TELEMETRY_OUT") {
+            let url = URL(fileURLWithPath: out)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? telemetry.write(to: url)
+        }
+    }
+
+    private static func environment(_ name: String) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        for key in ["TEST_RUNNER_\(name)", "TESTRUNNER_\(name)", name] {
+            if let value = env[key], !value.isEmpty { return value }
+        }
+        return nil
     }
 
     private static func integerEnvironment(_ name: String, fallback: Int) -> Int {

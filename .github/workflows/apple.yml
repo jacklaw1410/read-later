@@ -1062,8 +1062,10 @@ jobs:
       TEST_RUNNER_READ_LATER_BENCH_ITERATIONS: "6"
       READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      READ_LATER_BENCH_ENTRY_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/entry-telemetry.jsonl
       TEST_RUNNER_READ_LATER_BENCH_FRAME_COUNTERS_OUT: ${{ github.workspace }}/artifacts/benchmark/frame-counters.json
       TEST_RUNNER_READ_LATER_BENCH_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/interaction-telemetry.jsonl
+      TEST_RUNNER_READ_LATER_BENCH_ENTRY_TELEMETRY_OUT: ${{ github.workspace }}/artifacts/benchmark/entry-telemetry.jsonl
       DESTINATION: platform=macOS,arch=arm64
     steps:
       - uses: actions/checkout@v7
