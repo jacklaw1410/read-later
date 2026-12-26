@@ -20,7 +20,6 @@ struct LaunchOptions: Equatable, Sendable {
     enum ArticleFixture: String, Equatable, Sendable {
         case readerPresentationFixture = "reader-presentation-fixture"
         case titleRepeatFixture = "title-repeat-fixture"
-        case longArticleFixture = "long-article-fixture"
     }
 
     static let flagPrefix = "--debug."
@@ -34,6 +33,7 @@ struct LaunchOptions: Equatable, Sendable {
     private(set) var locale: String?
     private(set) var seedTextB64: String?
     private(set) var articleFixture: ArticleFixture?
+    private(set) var entryFixture: EntryFixture?
     private(set) var seedPasteboard: String?
     private(set) var autoPlayAfterMs: Int?
     private(set) var telemetryDirectory: String?
@@ -127,6 +127,14 @@ struct LaunchOptions: Equatable, Sendable {
             }
         }
 
+        if let raw = values["entryFixture"] {
+            if let parsed = EntryFixture(rawValue: raw) {
+                entryFixture = parsed
+            } else {
+                warnings.append("ignored entryFixture=\(raw): expected long-article-fixture")
+            }
+        }
+
         if let raw = values["seedPasteboard"] {
             if raw.isEmpty {
                 warnings.append("ignored seedPasteboard: the value is empty")
@@ -187,7 +195,7 @@ struct LaunchOptions: Equatable, Sendable {
 
     private static let knownKeys: Set<String> = [
         "preset", "reset", "voice", "voice-pace", "animations", "appearance", "locale",
-        "seedTextB64", "seedPasteboard", "article", "autoplay",
+        "seedTextB64", "seedPasteboard", "article", "entryFixture", "autoplay",
         "telemetryDir", "storeDir", "snapshot",
     ]
 

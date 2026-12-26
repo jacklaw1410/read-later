@@ -33,6 +33,24 @@ struct RootView: View {
             packs: registry, connectivity: connectivity, telemetry: telemetry, speedStore: speedStore))
     }
 
+    private var entryPrefillLink: String {
+        #if DEVELOPER
+        if let fixture = DebugLaunch.options.entryFixture {
+            return fixture.url.absoluteString
+        }
+        #endif
+        return LibraryCopy.prefillLink(seenDemo: seenDemo)
+    }
+
+    private var entryFetcher: (any PageFetching)? {
+        #if DEVELOPER
+        if let fixture = DebugLaunch.options.entryFixture {
+            return EntryFixturePageFetcher(fixture: fixture, telemetry: telemetry)
+        }
+        #endif
+        return nil
+    }
+
     var body: some View {
         @Bindable var bound = model
         Group {
@@ -54,7 +72,8 @@ struct RootView: View {
                     },
                     onSettings: { model.isSettingsPresented = true },
                     onLibrary: { model.isLibraryPresented = true },
-                    prefillLink: LibraryCopy.prefillLink(seenDemo: seenDemo)
+                    prefillLink: entryPrefillLink,
+                    fetcher: entryFetcher
                 )
                 .transition(.opacity)
             }

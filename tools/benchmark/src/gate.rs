@@ -57,16 +57,16 @@ pub fn aggregate(records: &[Record]) -> Result<Record, String> {
         ));
     }
     for record in records {
-        if record.schema != 2 {
+        if record.schema != 3 {
             return Err(format!(
                 "record schema {} is not readable by this gate",
                 record.schema
             ));
         }
-        if record.suite != newest.suite {
+        if record.benchmark != newest.benchmark {
             return Err(format!(
-                "cannot aggregate suites {} and {}",
-                newest.suite, record.suite
+                "cannot aggregate benchmarks {} and {}",
+                newest.benchmark, record.benchmark
             ));
         }
     }
@@ -266,8 +266,8 @@ mod tests {
 
     fn record(means: &[f64]) -> Record {
         Record {
-            schema: 2,
-            suite: "stage".to_string(),
+            schema: 3,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             rows: vec![Row {
                 test: "StagePerformanceTests/testAggregateExtract()".to_string(),

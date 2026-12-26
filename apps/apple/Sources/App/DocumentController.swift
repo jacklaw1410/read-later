@@ -92,8 +92,12 @@ final class DocumentController {
         absorb row: ReadingPosition? = nil,
         current: ReaderSession?
     ) -> OpenOutcome {
+        if source == .library {
+            telemetry.abortActiveReaderOpen(reason: "superseded")
+            telemetry.beginInteraction(TelemetryName.readerOpen)
+            telemetry.record(TelemetryName.readerOpen, fields: ["source": source.rawValue])
+        }
         openSequence += 1
-        telemetry.beginInteraction(TelemetryName.readerOpen)
         let sequence = openSequence
         flushPosition(session: current, wait: false)
         current?.stop()
@@ -165,6 +169,7 @@ final class DocumentController {
     }
 
     func close(current: ReaderSession?) -> LibraryUpdate {
+        telemetry.abortActiveReaderOpen(reason: "closed")
         flushPosition(session: current)
         current?.stop()
         let library = librarySnapshot()

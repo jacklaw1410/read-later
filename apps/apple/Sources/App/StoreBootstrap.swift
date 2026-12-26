@@ -36,8 +36,6 @@ enum StoreBootstrap {
                 document = ReaderPresentationFixture.makeDocument()
             case .titleRepeatFixture:
                 document = TitleRepeatFixture.makeDocument()
-            case .longArticleFixture:
-                document = LongArticleFixture.makeDocument()
             }
             guard let document else { return }
             try? store.save(document: document)

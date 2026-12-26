@@ -101,14 +101,7 @@ targets:
     bundleId: app.readlater.reader.perftests
     sources:
       - path: PerformanceTests
-      - path: ../../fixtures/pages/027-hn.html
-        buildPhase: resources
-      - path: ../../fixtures/pages/095-sciencedaily.html
-        buildPhase: resources
-      - path: ../../fixtures/pages/004-averages.html
-        buildPhase: resources
-      - path: ../../fixtures/pages/005-great-work.html
-        buildPhase: resources
+      - path: Sources/App/LongArticleFixture.swift
     dependencies:
       - package: ReadLaterCore
       - package: ReadLaterUI
@@ -117,6 +110,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.perftests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
 
@@ -146,6 +140,7 @@ targets:
       - path: InteractionPerformanceTests
       - path: E2ETests/Support
       - path: Sources/App/LaunchOptions.swift
+      - path: Sources/App/LongArticleFixture.swift
     dependencies:
       - target: ReadLater
       - package: ReadLaterCore
@@ -153,6 +148,32 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.interactionperftests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
+        TEST_TARGET_NAME: ReadLater
+        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
+        CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
+        CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
+        CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+
+  ReadLaterEntryOpenPerformanceTests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS, macOS]
+    bundleId: app.readlater.reader.entryopenperftests
+    sources:
+      - path: EntryOpenPerformanceTests
+      - path: E2ETests/Support
+      - path: PerformanceTests/StagePerformanceHarness.swift
+      - path: Sources/App/LaunchOptions.swift
+      - path: Sources/App/LongArticleFixture.swift
+    dependencies:
+      - target: ReadLater
+      - package: ReadLaterCore
+      - package: ReadLaterUI
+      - package: ReadLaterStore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.readlater.reader.entryopenperftests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
         TEST_TARGET_NAME: ReadLater
@@ -234,47 +255,24 @@ schemes:
     analyze:
       config: Developer
 
-  ReadLater-Performance:
-    build:
-      targets:
-        ReadLaterPerformanceTests: [test]
-    run:
-      config: Release
-    test:
-      config: Release
-      gatherCoverageData: false
-      targets:
-        - ReadLaterPerformanceTests
-    analyze:
-      config: Release
-
-  ReadLater-LaunchPerformance:
-    build:
-      targets:
-        ReadLater: all
-        ReadLaterLaunchPerformanceTests: [test]
-    run:
-      config: Release
-    test:
-      config: Release
-      gatherCoverageData: false
-      targets:
-        - ReadLaterLaunchPerformanceTests
-    analyze:
-      config: Release
-
   ReadLater-InteractionPerformance:
     build:
       targets:
         ReadLater: all
+        ReadLaterPerformanceTests: [test]
+        ReadLaterLaunchPerformanceTests: [test]
         ReadLaterInteractionPerformanceTests: [test]
+        ReadLaterEntryOpenPerformanceTests: [test]
     run:
       config: Developer
     test:
       config: Developer
       gatherCoverageData: false
       targets:
+        - ReadLaterPerformanceTests
+        - ReadLaterLaunchPerformanceTests
         - ReadLaterInteractionPerformanceTests
+        - ReadLaterEntryOpenPerformanceTests
     analyze:
       config: Developer
 

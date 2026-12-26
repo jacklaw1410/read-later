@@ -7,7 +7,13 @@ use crate::model::{
     DEFAULT_MAX_REGRESSION_SECONDS, Record, Row, RowBaseline, Samples, Threshold,
 };
 
-const TOTAL_ARMS: [&str; 5] = ["extract", "plan", "sha256", "save", "seed"];
+const TOTAL_ARMS: [&str; 5] = [
+    "reader.extract",
+    "reader.plan",
+    "reader.sha256",
+    "reader.save",
+    "reader.seed",
+];
 
 pub fn markdown_with(
     current: &Record,
@@ -80,8 +86,8 @@ pub fn markdown_with(
     }
 
     text.push_str(&format!(
-        "\nSuite: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
-        current.suite,
+        "\nBenchmark: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
+        current.benchmark,
         current.configuration,
         current.runner.image,
         current.runner.xcode,
@@ -257,8 +263,8 @@ pub fn markdown_journey(
     }
 
     text.push_str(&format!(
-        "\nSuite: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
-        current.suite,
+        "\nBenchmark: `{}`  \nConfiguration: `{}`  \nRunner: `{}` / `{}` / `{}`  \nDestination: `{}` (`{}`)  \nNative gate: **{}**\n",
+        current.benchmark,
         current.configuration,
         current.runner.image,
         current.runner.xcode,
@@ -388,6 +394,7 @@ fn with_derived_totals(record: &Record) -> Vec<Row> {
 
 fn is_journey(row: &Row) -> bool {
     row.test.starts_with("JourneyPerformanceTests/")
+        || row.test.starts_with("JourneySegmentsPerformanceTests/")
 }
 
 fn fixture_rank(fixture: &str) -> (u8, &str) {
@@ -399,7 +406,7 @@ fn fixture_rank(fixture: &str) -> (u8, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{markdown_journey, markdown_with, with_derived_totals};
+    use super::{is_journey, markdown_journey, markdown_with, with_derived_totals};
     use crate::baseline::{FixtureMove, JourneyClassification, Provenance};
     use crate::gate::{Classification, Kind};
     use crate::model::{
@@ -430,8 +437,8 @@ mod tests {
 
     fn record(rows: Vec<Row>) -> Record {
         Record {
-            schema: 2,
-            suite: "stage".to_string(),
+            schema: 3,
+            benchmark: "stage".to_string(),
             configuration: "release".to_string(),
             rows,
             destination: destination(),
@@ -475,12 +482,12 @@ mod tests {
     #[test]
     fn derives_total_from_component_means() {
         let rows = vec![
-            row("extract", "aggregate", 0.010, true),
-            row("plan", "aggregate", 0.002, true),
-            row("sha256", "aggregate", 0.001, true),
-            row("save", "aggregate", 0.003, true),
-            row("seed", "aggregate", 0.004, true),
-            row("read", "aggregate", 0.050, false),
+            row("reader.extract", "aggregate", 0.010, true),
+            row("reader.plan", "aggregate", 0.002, true),
+            row("reader.sha256", "aggregate", 0.001, true),
+            row("reader.save", "aggregate", 0.003, true),
+            row("reader.seed", "aggregate", 0.004, true),
+            row("reader.read", "aggregate", 0.050, false),
         ];
         let derived = with_derived_totals(&record(rows));
         let total = derived
@@ -504,18 +511,31 @@ mod tests {
     }
 
     #[test]
+    fn journey_segment_class_rows_are_listed_as_journeys() {
+        let row = Row {
+            test: "JourneySegmentsPerformanceTests/testJourneyLongArticle480()".to_string(),
+            metric: "com.apple.dt.XCTMetric_OSSignpost-reader.extract.duration".to_string(),
+            arm: "reader.extract".to_string(),
+            fixture: "long-article-480".to_string(),
+            gated: false,
+            samples: samples(0.010),
+        };
+        assert!(is_journey(&row));
+    }
+
+    #[test]
     fn journey_totals_and_segments_are_listed_without_a_derived_duplicate() {
         let mut rows = vec![
             journey_row("total", "027-hn", 0.030, true),
-            journey_row("extract", "027-hn", 0.010, false),
-            journey_row("library", "027-hn", 0.005, false),
+            journey_row("reader.extract", "027-hn", 0.010, false),
+            journey_row("reader.library", "027-hn", 0.005, false),
         ];
         for (arm, mean) in [
-            ("extract", 0.011),
-            ("plan", 0.002),
-            ("sha256", 0.001),
-            ("save", 0.003),
-            ("seed", 0.004),
+            ("reader.extract", 0.011),
+            ("reader.plan", 0.002),
+            ("reader.sha256", 0.001),
+            ("reader.save", 0.003),
+            ("reader.seed", 0.004),
         ] {
             rows.push(row(arm, "027-hn", mean, false));
         }
@@ -533,29 +553,32 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("| journey extract / 027-hn | reference |"),
+            text.contains("| journey reader.extract / 027-hn | reference |"),
             "{text}"
         );
         assert!(
-            text.contains("| journey library / 027-hn | reference |"),
+            text.contains("| journey reader.library / 027-hn | reference |"),
             "{text}"
         );
-        assert!(text.contains("| extract / 027-hn | reference |"), "{text}");
+        assert!(
+            text.contains("| reader.extract / 027-hn | reference |"),
+            "{text}"
+        );
     }
 
     #[test]
     fn report_keeps_reference_rows_and_shows_the_limit() {
         let current = record(vec![
-            row("extract", "aggregate", 0.010, true),
-            row("read", "aggregate", 0.050, false),
+            row("reader.extract", "aggregate", 0.010, true),
+            row("reader.read", "aggregate", 0.050, false),
         ]);
         let baseline = record(vec![
-            row("extract", "aggregate", 0.008, true),
-            row("read", "aggregate", 0.040, false),
+            row("reader.extract", "aggregate", 0.008, true),
+            row("reader.read", "aggregate", 0.040, false),
         ]);
         let text = markdown_with(&current, Some(&baseline), None, None, "pass");
-        assert!(text.contains("| extract / aggregate | gated |"));
-        assert!(text.contains("| read / aggregate | reference |"));
+        assert!(text.contains("| reader.extract / aggregate | gated |"));
+        assert!(text.contains("| reader.read / aggregate | reference |"));
         assert!(text.contains("10.000 ms"));
         assert!(text.contains("50.000 ms"));
         assert!(text.contains("+25.0%"));
@@ -563,8 +586,8 @@ mod tests {
 
     #[test]
     fn report_states_the_aggregate_baseline_and_classification() {
-        let current = record(vec![row("extract", "aggregate", 0.010, true)]);
-        let mut baseline = record(vec![row("extract", "aggregate", 0.008, true)]);
+        let current = record(vec![row("reader.extract", "aggregate", 0.010, true)]);
+        let mut baseline = record(vec![row("reader.extract", "aggregate", 0.008, true)]);
         baseline.baseline_records = Some(3);
         let classification = Classification {
             kind: Kind::Variance,
@@ -598,7 +621,7 @@ mod tests {
         let reference = Row {
             test: "StagePerformanceTests/testExtract027Hn()".to_string(),
             metric: "clock".to_string(),
-            arm: "extract".to_string(),
+            arm: "reader.extract".to_string(),
             fixture: "027-hn".to_string(),
             gated: false,
             samples: Samples::from_values(vec![0.050, 0.050]).unwrap(),
@@ -666,7 +689,7 @@ mod tests {
                 },
             ],
             provenance: Provenance {
-                suite: "stage".to_string(),
+                benchmark: "stage".to_string(),
                 current_head_sha: None,
                 current_run_id: None,
                 window_keys: vec![],
@@ -698,7 +721,7 @@ mod tests {
         assert!(text.contains("Moved fixture(s): `027-hn`"), "{text}");
         assert!(!text.contains("095-sciencedaily` (+"), "{text}");
         assert!(text.contains("| journey total / 027-hn | gated | 110.000 ms | 110.000 ms | 3 | 100.000 ms | +10.000 ms | 6.000 ms | gated · over threshold |"), "{text}");
-        assert!(text.contains("| extract / 027-hn | reference | 50.000 ms | 50.000 ms | 2 | — | — | — | reference |"), "{text}");
+        assert!(text.contains("| reader.extract / 027-hn | reference | 50.000 ms | 50.000 ms | 2 | — | — | — | reference |"), "{text}");
     }
 
     #[test]
@@ -727,7 +750,7 @@ mod tests {
             current_within_scale: None,
             fixtures: vec![],
             provenance: Provenance {
-                suite: "launch".to_string(),
+                benchmark: "launch".to_string(),
                 current_head_sha: None,
                 current_run_id: None,
                 window_keys: vec![],
@@ -759,11 +782,11 @@ mod tests {
     #[test]
     fn baseline_lookup_uses_the_test_identity() {
         let current = record(vec![
-            row("extract", "aggregate", 0.010, true),
-            row("plan", "aggregate", 0.002, true),
-            row("sha256", "aggregate", 0.001, true),
-            row("save", "aggregate", 0.003, true),
-            row("seed", "aggregate", 0.004, true),
+            row("reader.extract", "aggregate", 0.010, true),
+            row("reader.plan", "aggregate", 0.002, true),
+            row("reader.sha256", "aggregate", 0.001, true),
+            row("reader.save", "aggregate", 0.003, true),
+            row("reader.seed", "aggregate", 0.004, true),
         ]);
         let baseline_map: BTreeMap<_, _> = with_derived_totals(&current)
             .into_iter()

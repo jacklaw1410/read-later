@@ -39,8 +39,8 @@ fn record(run_id: u64, minute: u64, regime: &str, centers: &[f64; 4], spread: f6
         .collect();
     let sha = format!("{run_id:040x}");
     serde_json::json!({
-        "schema": 2,
-        "suite": "journey",
+        "schema": 3,
+        "benchmark": "journey",
         "configuration": "release",
         "rows": rows,
         "destination": {

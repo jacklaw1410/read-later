@@ -40,7 +40,7 @@ pub struct FixtureMove {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Provenance {
-    pub suite: String,
+    pub benchmark: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_head_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,7 +183,7 @@ fn record_label(record: &Record) -> String {
 }
 
 fn validate(record: &Record, context: &str) -> Result<(), String> {
-    if record.schema != 2 {
+    if record.schema != 3 {
         return Err(format!(
             "{context}: record schema {} is not readable by this command",
             record.schema
@@ -269,13 +269,18 @@ fn is_journey_total(row: &Row) -> bool {
 }
 
 fn series_rows(current: &Record) -> Result<Vec<RowKey>, String> {
-    let journey: Vec<&Row> = current
+    let journey_rows: Vec<&Row> = current
         .rows
         .iter()
         .filter(|row| is_journey_total(row))
         .collect();
+    let journey: Vec<&Row> = journey_rows
+        .iter()
+        .copied()
+        .filter(|row| row.gated)
+        .collect();
     if !journey.is_empty() {
-        for row in &journey {
+        for row in &journey_rows {
             if !row.gated {
                 return Err(format!(
                     "current record: journey row {} ({}) is not gated",
@@ -593,11 +598,11 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
     validate(current, "current record")?;
     for record in records {
         validate(record, &record_label(record))?;
-        if record.suite != current.suite {
+        if record.benchmark != current.benchmark {
             return Err(format!(
-                "cannot baseline suite {} from a {} record ({})",
-                current.suite,
-                record.suite,
+                "cannot baseline benchmark {} from a {} record ({})",
+                current.benchmark,
+                record.benchmark,
                 record_label(record)
             ));
         }
@@ -622,7 +627,7 @@ pub fn build(records: &[Record], current: &Record) -> Result<BaselineOutput, Str
     let aggregate = Some(aggregate_data(&window, current, &series)?);
 
     let provenance = Provenance {
-        suite: current.suite.clone(),
+        benchmark: current.benchmark.clone(),
         current_head_sha: current.head_sha.clone(),
         current_run_id: current.run_id.clone(),
         window_keys: window.iter().map(|record| record_label(record)).collect(),
@@ -942,8 +947,8 @@ mod tests {
             })
             .collect();
         Record {
-            schema: 2,
-            suite: "journey".to_string(),
+            schema: 3,
+            benchmark: "journey".to_string(),
             configuration: "release".to_string(),
             rows,
             destination: destination(),
@@ -1132,7 +1137,7 @@ mod tests {
     fn a_single_gated_row_series_classifies_without_a_fixture_driver() {
         fn launch_record(run_id: u64, minute: u64, center: f64) -> Record {
             let mut record = journey_record(run_id, minute, REGIME, &[center; 4], 0.002);
-            record.suite = "launch".to_string();
+            record.benchmark = "launch".to_string();
             record.rows = vec![Row {
                 test: "LaunchPerformanceTests/testLaunchPerformance()".to_string(),
                 metric: "signpost".to_string(),
@@ -1151,18 +1156,114 @@ mod tests {
     }
 
     #[test]
+    fn ungated_open_diagnostics_cannot_mask_the_active_verdict() {
+        fn open_record(run_id: u64, minute: u64, active: f64, diagnostics: f64) -> Record {
+            let mut record = journey_record(run_id, minute, REGIME, &[active; 4], 0.002);
+            record.benchmark = "open".to_string();
+            record.rows = vec![
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.active".to_string(),
+                    arm: "reader.open.active".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: true,
+                    samples: Samples::from_values(symmetric(active, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.total".to_string(),
+                    arm: "reader.open.total".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(diagnostics, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.hold".to_string(),
+                    arm: "reader.open.hold".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(diagnostics, 0.002)).unwrap(),
+                },
+            ];
+            record
+        }
+        let records: Vec<Record> = (0..20)
+            .map(|index| open_record(5000 + index, index + 1, 0.100, 0.100))
+            .collect();
+        let current = open_record(9997, 57, 0.150, 0.020);
+        let output = build(&records, &current).unwrap();
+        assert_eq!(output.classification.kind_label(), "regression");
+        assert_eq!(output.record.rows.len(), 3);
+        assert_eq!(output.record.gated_rows().count(), 1);
+        assert_eq!(
+            output.record.median_baseline.as_ref().unwrap().rows.len(),
+            1
+        );
+        assert!(output.classification.findings.iter().all(|finding| {
+            !finding.detail.contains("reader.open.total")
+                && !finding.detail.contains("reader.open.hold")
+        }));
+    }
+
+    #[test]
+    fn ungated_stage_journey_diagnostics_cannot_mask_the_active_verdict() {
+        fn open_with_journey_record(run_id: u64, minute: u64, active: f64) -> Record {
+            let mut record = journey_record(run_id, minute, REGIME, &[0.100; 4], 0.002);
+            record.benchmark = "interaction".to_string();
+            record.rows = vec![
+                Row {
+                    test: "EntryOpenPerformanceTests/testEntryOpenPerformance()".to_string(),
+                    metric: "app.readlater.reader.open.active".to_string(),
+                    arm: "reader.open.active".to_string(),
+                    fixture: "long-article-480".to_string(),
+                    gated: true,
+                    samples: Samples::from_values(symmetric(active, 0.002)).unwrap(),
+                },
+                Row {
+                    test: "JourneyPerformanceTests/testJourney027Hn()".to_string(),
+                    metric: "com.apple.dt.XCTMetric_Clock.time.monotonic".to_string(),
+                    arm: "total".to_string(),
+                    fixture: "027-hn".to_string(),
+                    gated: false,
+                    samples: Samples::from_values(symmetric(0.900, 0.002)).unwrap(),
+                },
+            ];
+            record
+        }
+        let records: Vec<Record> = (0..20)
+            .map(|index| open_with_journey_record(6000 + index, index + 1, 0.100))
+            .collect();
+        let current = open_with_journey_record(9996, 56, 0.150);
+        let output = build(&records, &current).unwrap();
+        assert_eq!(output.classification.kind_label(), "regression");
+        assert_eq!(output.record.gated_rows().count(), 1);
+        assert_eq!(
+            output.record.median_baseline.as_ref().unwrap().rows.len(),
+            1
+        );
+        assert!(
+            output
+                .classification
+                .findings
+                .iter()
+                .all(|finding| !finding.detail.contains("JourneyPerformanceTests"))
+        );
+    }
+
+    #[test]
     fn malformed_records_are_hard_errors_not_skips() {
         let mut records = window(12, REGIME);
         records[0].rows[0].samples.values.clear();
         assert!(build(&records, &current([0.100; 4], 0.002)).is_err());
 
         let mut records = window(12, REGIME);
-        records[0].suite = "stage".to_string();
+        records[0].benchmark = "stage".to_string();
         let error = build(&records, &current([0.100; 4], 0.002)).unwrap_err();
         assert!(error.contains("cannot baseline"), "{error}");
 
         let mut records = window(12, REGIME);
-        records[0].schema = 3;
+        records[0].schema = 4;
         assert!(build(&records, &current([0.100; 4], 0.002)).is_err());
     }
 

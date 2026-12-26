@@ -128,7 +128,8 @@ The debug launch parser compiles only when `DEVELOPER` is set, in the app target
 | `--debug.snapshot` | output directory for the snapshot harness |
 | `--debug.telemetryDir` | telemetry output directory override |
 | `--debug.storeDir` | store directory override |
-| `--debug.article` | `reader-presentation-fixture`, `title-repeat-fixture`, `long-article-fixture` |
+| `--debug.article` | `reader-presentation-fixture`, `title-repeat-fixture` |
+| `--debug.entryFixture` | `long-article-fixture`: serves deterministic HTML through the entry path |
 | `--debug.seedTextB64` | base64 seed text |
 | `--debug.seedPasteboard` | seed pasteboard text |
 | `--debug.autoplay` | delay in milliseconds, 0 to 600000 |
