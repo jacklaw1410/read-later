@@ -550,7 +550,7 @@ jobs:
           retention-days: 1
 
   e2e-core:
-    name: e2e-core (${{ matrix.platform }})
+    name: e2e-core (${{ matrix.platform }} ${{ matrix.shard }})
     if: >-
       github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch' ||
@@ -563,10 +563,16 @@ jobs:
       matrix:
         include:
           - platform: macos
+            shard: entry-snapshot
             destination: "platform=macOS"
+            classes: "EntryTests:2 SnapshotCaptureTests:1"
+          - platform: macos
+            shard: launch-lookup
+            destination: "platform=macOS"
+            classes: "LaunchSurfaceTests:1 LookupTests:1"
     env:
       SUITE: core
-      E2E_CLASS_METHODS: "EntryTests:2 LaunchSurfaceTests:1 LookupTests:1 SnapshotCaptureTests:1"
+      E2E_CLASS_METHODS: ${{ matrix.classes }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode272
@@ -604,14 +610,14 @@ jobs:
             fi
           done
           printf 'selecting:%s\n' "${ONLY[*]:-none}"
-          rm -rf "artifacts/e2e-${{ matrix.platform }}.xcresult"
+          rm -rf "artifacts/e2e-${{ matrix.platform }}-${{ matrix.shard }}.xcresult"
           mkdir -p artifacts
           xcodebuild test-without-building \
             -project ReadLater.xcodeproj -scheme ReadLater \
             -configuration Developer \
             -destination '${{ matrix.destination }}' \
             -derivedDataPath build/e2e \
-            -resultBundlePath "artifacts/e2e-${{ matrix.platform }}.xcresult" \
+            -resultBundlePath "artifacts/e2e-${{ matrix.platform }}-${{ matrix.shard }}.xcresult" \
             "${ONLY[@]}" \
             CODE_SIGNING_ALLOWED=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
@@ -620,7 +626,7 @@ jobs:
         if: always()
         working-directory: apps/apple
         run: |
-          BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
+          BUNDLE="artifacts/e2e-${{ matrix.platform }}-${{ matrix.shard }}.xcresult"
           SUMMARY=$(mktemp)
           TESTS=$(mktemp)
           xcrun xcresulttool get test-results summary --path "$BUNDLE" --format json > "$SUMMARY"
@@ -635,7 +641,7 @@ jobs:
             | select(.nodeType? == "Test Case" and .result? == "Failed")
             | .name] | first // "—"' "$TESTS")
           {
-            echo "### e2e-$SUITE · ${{ matrix.platform }}"
+            echo "### e2e-$SUITE · ${{ matrix.platform }} · ${{ matrix.shard }}"
             echo
             echo "| Platform | Suite | Passed | Failed | Skipped | Time | Failed Scenario |"
             echo "|----------|-------|--------|--------|---------|------|-----------------|"
@@ -662,7 +668,7 @@ jobs:
         if: always()
         working-directory: apps/apple
         run: |
-          BUNDLE="artifacts/e2e-${{ matrix.platform }}.xcresult"
+          BUNDLE="artifacts/e2e-${{ matrix.platform }}-${{ matrix.shard }}.xcresult"
           [ -d "$BUNDLE" ] || exit 0
           mkdir -p screenshots
           xcrun xcresulttool export attachments --path "$BUNDLE" --output-path screenshots || true
@@ -670,9 +676,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-${{ matrix.platform }}
+          name: e2e-${{ matrix.platform }}-${{ matrix.shard }}
           path: |
-            apps/apple/artifacts/e2e-${{ matrix.platform }}.xcresult
+            apps/apple/artifacts/e2e-${{ matrix.platform }}-${{ matrix.shard }}.xcresult
             apps/apple/screenshots
           if-no-files-found: ignore
           retention-days: 14
