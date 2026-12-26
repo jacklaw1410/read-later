@@ -541,6 +541,55 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertEqual(layout.slot(for: target)!.midY - layout.offset, centerBefore, accuracy: 0.5)
     }
 
+    func testFollowingScrollRecentersAfterReportedOffsetRounding() {
+        let scrollMetrics = metrics(
+            preparedOverscanFraction: 0,
+            hysteresisFraction: 0,
+            minimumOverscan: 0,
+            minimumHysteresis: 0
+        )
+        let all = items(blockCount: 40) { _ in "one line" }
+        var layout = ReaderLayout(
+            items: all,
+            metrics: scrollMetrics,
+            viewportWidth: 800,
+            viewportHeight: 400,
+            anchor: .block(2)
+        )
+        let target = ReaderSlotID.block(20)
+        XCTAssertNotNil(layout.scroll(to: target))
+        let centered = layout.offset
+        _ = layout.setViewport(width: 800, height: 400, offset: centered + 0.4)
+        XCTAssertEqual(layout.offset, centered + 0.4, accuracy: 0.01)
+
+        let change = layout.recordMeasuredHeights([
+            target: ReaderSlotMeasurement(height: layout.slot(for: target)!.height + 180, width: layout.columnWidth),
+        ])
+        XCTAssertTrue(change.changed)
+        XCTAssertEqual(layout.slot(for: target)!.midY - layout.offset, 200, accuracy: 0.01)
+    }
+
+    func testViewportReportBeyondHalfPointClearsScrollAnchor() {
+        let scrollMetrics = metrics(
+            preparedOverscanFraction: 0,
+            hysteresisFraction: 0,
+            minimumOverscan: 0,
+            minimumHysteresis: 0
+        )
+        let all = items(blockCount: 40) { _ in "one line" }
+        var layout = ReaderLayout(
+            items: all,
+            metrics: scrollMetrics,
+            viewportWidth: 800,
+            viewportHeight: 400,
+            anchor: .block(2)
+        )
+        let target = ReaderSlotID.block(20)
+        XCTAssertNotNil(layout.scroll(to: target))
+        _ = layout.setViewport(width: 800, height: 400, offset: layout.offset - 2)
+        XCTAssertNil(layout.scrollAnchor)
+    }
+
     func testScrubFarJumpDropsOldStickyRange() {
         let scrubMetrics = metrics(
             bodyLineHeight: 300,
