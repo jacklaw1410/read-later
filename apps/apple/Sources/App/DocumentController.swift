@@ -119,12 +119,12 @@ final class DocumentController {
         } else {
             notice = .libraryRowLost
         }
+        let library = librarySnapshot()
         if let page {
             recorder?.persistRawPage(
                 RawPage(html: page.html, status: page.status, finalURL: page.url),
                 for: document)
         }
-        let library = librarySnapshot()
         let key = ReadLaterStore.Store.entryKey(for: document)
         let row = library.rows?.first { $0.entryKey == key }
         let seed = ReaderSeed(
