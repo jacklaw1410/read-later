@@ -113,63 +113,63 @@
     {
       "test": "StagePerformanceTests/testExtract()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "extract",
+      "arm": "reader.extract",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testPlan()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "plan",
+      "arm": "reader.plan",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testInvariant()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "invariant",
+      "arm": "reader.invariant",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testSha256()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "sha256",
+      "arm": "reader.sha256",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testSave()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "save",
+      "arm": "reader.save",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testSeed()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "seed",
+      "arm": "reader.seed",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testLibrary()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "library",
+      "arm": "reader.library",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testRecord()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "record",
+      "arm": "reader.record",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "StagePerformanceTests/testRead()",
       "metric": "com.apple.dt.XCTMetric_Clock.time.monotonic",
-      "arm": "read",
+      "arm": "reader.read",
       "fixture": "long-article-480",
       "gated": false
     },
@@ -183,49 +183,49 @@
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.extract.duration",
-      "arm": "extract",
+      "arm": "reader.extract",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.plan.duration",
-      "arm": "plan",
+      "arm": "reader.plan",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.invariant.duration",
-      "arm": "invariant",
+      "arm": "reader.invariant",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.save.duration",
-      "arm": "save",
+      "arm": "reader.save",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.record.duration",
-      "arm": "record",
+      "arm": "reader.record",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.read.duration",
-      "arm": "read",
+      "arm": "reader.read",
       "fixture": "long-article-480",
       "gated": false
     },
     {
       "test": "JourneySegmentsPerformanceTests/testJourneyLongArticle480()",
       "metric": "com.apple.dt.XCTMetric_OSSignpost-reader.library.duration",
-      "arm": "library",
+      "arm": "reader.library",
       "fixture": "long-article-480",
       "gated": false
     }

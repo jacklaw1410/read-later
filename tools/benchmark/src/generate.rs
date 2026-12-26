@@ -26,7 +26,6 @@ pub fn source(
         if !method.starts_with("test") {
             return Err(format!("{method} is not an XCTest method"));
         }
-        validate_identifier(&row.arm, "arm")?;
         match groups
             .iter_mut()
             .find(|group| group.class == class && group.method == method)
@@ -147,12 +146,12 @@ fn method_call<'a>(group: &Group<'a>) -> Result<(String, &'a str, bool), String>
     }
     let row = group.rows[0];
     let is_aggregate = row.fixture == "aggregate";
+    let case = enum_case(&row.arm)?;
     let call = if is_aggregate {
-        format!("try measure(.{})", row.arm)
+        format!("try measure(.{case})")
     } else {
         format!(
-            "try measure(.{}, fixture: \"{}\")",
-            row.arm,
+            "try measure(.{case}, fixture: \"{}\")",
             escape(&row.fixture)
         )
     };
@@ -170,10 +169,17 @@ fn split_test(test: &str) -> Result<(&str, &str), String> {
     Ok((class, method))
 }
 
+fn enum_case(arm: &str) -> Result<&str, String> {
+    let value = arm.strip_prefix("reader.").unwrap_or(arm);
+    validate_identifier(value, "arm")?;
+    Ok(value)
+}
+
 fn validate_identifier(value: &str, kind: &str) -> Result<(), String> {
-    if value
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
     {
         Ok(())
     } else {
@@ -235,6 +241,19 @@ mod tests {
         ));
         assert!(text.contains(
             "func testPlan027Hn() throws {\n        try measure(.plan, fixture: \"027-hn\")"
+        ));
+    }
+
+    #[test]
+    fn emits_the_swift_case_for_a_reader_prefixed_arm() {
+        let rows = manifest(vec![row(
+            "StagePerformanceTests/testExtract()",
+            "reader.extract",
+            "long-article-480",
+        )]);
+        let text = source(&rows, "manifest.json", None).unwrap();
+        assert!(text.contains(
+            "func testExtract() throws {\n        try measure(.extract, fixture: \"long-article-480\")"
         ));
     }
 
