@@ -16,9 +16,15 @@ final class EntryExtendedTests: XCTestCase {
                 let play = app.buttons[AccessibilityID.readerPlayPause]
                 XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
                 JourneySteps.tap(app, play)
-                waitForLabel("Pause", on: play, "playback did not start")
+                XCTAssertTrue(
+                    play.waitUntilLabel("Pause", timeout: Waits.state),
+                    "playback did not start"
+                )
                 JourneySteps.tap(app, play)
-                waitForLabel("Play", on: play, "pause did not land")
+                XCTAssertTrue(
+                    play.waitUntilLabel("Play", timeout: Waits.state),
+                    "pause did not land"
+                )
             }
             XCTContext.runActivity(named: "And the reader exited to the entry screen") { _ in
                 JourneySteps.tap(app, app.buttons[AccessibilityID.readerBack])
@@ -102,7 +108,7 @@ final class EntryExtendedTests: XCTestCase {
                 let sysPaste = app.buttons[AccessibilityID.entryPaste].firstMatch
                 XCTAssertTrue(sysPaste.waitUntilExists(timeout: Waits.state), "no paste button")
                 XCTAssertTrue(
-                    Waits.poll(timeout: Waits.state) { sysPaste.isEnabled },
+                    sysPaste.waitUntilEnabled(timeout: Waits.state),
                     "the paste button never enabled with a link on the board"
                 )
                 JourneySteps.tap(app, sysPaste)
@@ -133,13 +139,5 @@ final class EntryExtendedTests: XCTestCase {
         XCTAssertTrue(cut.waitUntilExists(timeout: Waits.state), "no Cut menu over the selection")
         cut.tap()
         #endif
-    }
-
-    private func waitForLabel(
-        _ expected: String,
-        on element: XCUIElement,
-        _ message: String
-    ) {
-        XCTAssertTrue(element.waitUntilLabel(expected, timeout: Waits.state), message)
     }
 }

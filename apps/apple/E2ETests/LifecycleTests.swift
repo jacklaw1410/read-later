@@ -17,14 +17,20 @@ final class LifecycleTests: XCTestCase {
 
                 XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
                 JourneySteps.tap(app, play)
-                waitForLabel("Pause", on: play, timeout: Waits.state, "playback did not start")
+                XCTAssertTrue(
+                    play.waitUntilLabel("Pause", timeout: Waits.state),
+                    "playback did not start"
+                )
             }
             XCTContext.runActivity(named: "When the app goes to the background and returns") { _ in
                 XCUIDevice.shared.press(.home)
                 app.activate()
             }
             XCTContext.runActivity(named: "Then the player offers Play (paused)") { _ in
-                waitForLabel("Play", on: play, timeout: Waits.state, "background did not pause playback")
+                XCTAssertTrue(
+                    play.waitUntilLabel("Play", timeout: Waits.state),
+                    "background did not pause playback"
+                )
             }
             XCTContext.runActivity(named: "And the article is still showing") { _ in
                 XCTAssertTrue(title.waitUntilExists(timeout: Waits.screen), "the article did not survive background")
@@ -47,24 +53,21 @@ final class LifecycleTests: XCTestCase {
             }
             XCTContext.runActivity(named: "When I tap play then pause") { _ in
                 JourneySteps.tap(app, play)
-                waitForLabel("Pause", on: play, timeout: Waits.state, "playback did not start")
+                XCTAssertTrue(
+                    play.waitUntilLabel("Pause", timeout: Waits.state),
+                    "playback did not start"
+                )
 
                 JourneySteps.tap(app, play)
-                waitForLabel("Play", on: play, timeout: Waits.state, "pause did not land")
+                XCTAssertTrue(
+                    play.waitUntilLabel("Play", timeout: Waits.state),
+                    "pause did not land"
+                )
             }
             XCTContext.runActivity(named: "Then the button offers Pause then Play") { _ in }
             XCTContext.runActivity(named: "And no assertion depends on timing or pace") { _ in
                 Artefacts.capture(app, name: "ios-voice-state", in: self)
             }
         }
-    }
-
-    private func waitForLabel(
-        _ expected: String,
-        on element: XCUIElement,
-        timeout: TimeInterval,
-        _ message: String
-    ) {
-        XCTAssertTrue(element.waitUntilLabel(expected, timeout: timeout), message)
     }
 }

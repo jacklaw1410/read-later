@@ -244,7 +244,7 @@ final class InteractionPerformanceTests: XCTestCase {
     private func tapPlayToggle(_ app: XCUIApplication, expect: String, message: String) {
         let play = playButton(app)
         JourneySteps.tap(app, play)
-        if pollReaderLabel(expect, on: play, timeout: 2) { return }
+        if play.waitUntilLabel(expect, timeout: 2) { return }
         JourneySteps.tap(app, play)
         waitForReaderLabel(expect, on: app, message)
     }
@@ -377,7 +377,7 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private func resumeAct(_ app: XCUIApplication) {
         dismissCard(app)
-        if pollReaderLabel("Pause", on: playButton(app), timeout: 2) { return }
+        if playButton(app).waitUntilLabel("Pause", timeout: 2) { return }
         dismissCard(app)
         waitForReaderLabel("Pause", on: app, "the voice did not resume after the card closed")
     }
@@ -425,15 +425,9 @@ final class InteractionPerformanceTests: XCTestCase {
     ) {
         for _ in 0 ..< 2 {
             JourneySteps.tap(app, play)
-            if pollReaderLabel(expected, on: play, timeout: 3) { return }
+            if play.waitUntilLabel(expected, timeout: 3) { return }
         }
-        XCTAssertTrue(pollReaderLabel(expected, on: play, timeout: Waits.state), message)
-    }
-
-    private func pollReaderLabel(
-        _ expected: String, on element: XCUIElement, timeout: TimeInterval
-    ) -> Bool {
-        Waits.poll(timeout: timeout) { element.label == expected }
+        XCTAssertTrue(play.waitUntilLabel(expected, timeout: Waits.state), message)
     }
 
     private func closeCardIfOpen(_ app: XCUIApplication) {

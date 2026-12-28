@@ -70,12 +70,7 @@ final class ReadingTests: XCTestCase {
         timeout: TimeInterval,
         _ message: String
     ) {
-        waitForPredicate(
-            NSPredicate(format: "label == %@", expected),
-            on: element,
-            timeout: timeout,
-            message
-        )
+        XCTAssertTrue(element.waitUntilLabel(expected, timeout: timeout), message)
     }
 
     private func waitForPredicate(

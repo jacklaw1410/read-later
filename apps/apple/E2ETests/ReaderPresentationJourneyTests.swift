@@ -164,19 +164,19 @@ final class ReaderPresentationJourneyTests: XCTestCase {
 
                 JourneySteps.tap(app, zoomIn)
                 XCTAssertTrue(
-                    waitForEnabled(zoomOut, enabled: true, timeout: Waits.state),
+                    zoomOut.waitUntilEnabled(timeout: Waits.state),
                     "zoom-out stayed disabled after zoom-in"
                 )
                 JourneySteps.tap(app, zoomOut)
                 XCTAssertTrue(
-                    waitForEnabled(zoomOut, enabled: false, timeout: Waits.state),
+                    zoomOut.waitUntilEnabled(false, timeout: Waits.state),
                     "zoom-out stayed enabled after zooming back to minimum"
                 )
             }
             XCTContext.runActivity(named: "Then closing the dialog leaves the page in place") { _ in
                 JourneySteps.tap(app, close)
                 XCTAssertTrue(
-                    waitForGone(dialog, timeout: Waits.state),
+                    dialog.waitUntilGone(timeout: Waits.state),
                     "the enlarge dialog did not dismiss"
                 )
                 scrollIntoView(app, element: caption)
@@ -562,13 +562,5 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             )
         }
         XCTFail("could not settle \(element) in the reader viewport")
-    }
-
-    private func waitForEnabled(_ element: XCUIElement, enabled: Bool, timeout: TimeInterval) -> Bool {
-        Waits.poll(timeout: timeout) { element.isEnabled == enabled }
-    }
-
-    private func waitForGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
-        element.waitUntilGone(timeout: timeout)
     }
 }

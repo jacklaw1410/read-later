@@ -33,7 +33,7 @@ final class CrossAppPasteTests: XCTestCase {
         XCTAssertTrue(sysPaste.waitUntilExists(timeout: Waits.state), "the paste line is missing")
         JourneySteps.dismissKeyboardIfPresent(app)
         XCTAssertTrue(
-            Waits.poll(timeout: Waits.state) { sysPaste.isEnabled },
+            sysPaste.waitUntilEnabled(timeout: Waits.state),
             "the paste button never enabled"
         )
         JourneySteps.tap(app, sysPaste)
@@ -96,7 +96,7 @@ final class CrossAppPasteTests: XCTestCase {
         XCTAssertTrue(sysPaste.waitUntilExists(timeout: Waits.state), "the paste line is missing")
         JourneySteps.dismissKeyboardIfPresent(app)
         XCTAssertTrue(
-            Waits.poll(timeout: Waits.state) { sysPaste.isEnabled },
+            sysPaste.waitUntilEnabled(timeout: Waits.state),
             "the paste button never enabled"
         )
         JourneySteps.tap(app, sysPaste)
