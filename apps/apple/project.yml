@@ -114,6 +114,9 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEVELOPER"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
+      configs:
+        Developer:
+          DEBUG_INFORMATION_FORMAT: dwarf
 
   ReadLaterLaunchPerformanceTests:
     type: bundle.ui-testing
@@ -132,6 +135,9 @@ targets:
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+      configs:
+        Developer:
+          DEBUG_INFORMATION_FORMAT: dwarf
 
   ReadLaterInteractionPerformanceTests:
     type: bundle.ui-testing
@@ -156,6 +162,9 @@ targets:
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+      configs:
+        Developer:
+          DEBUG_INFORMATION_FORMAT: dwarf
 
   ReadLaterEntryOpenPerformanceTests:
     type: bundle.ui-testing
@@ -182,6 +191,9 @@ targets:
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+      configs:
+        Developer:
+          DEBUG_INFORMATION_FORMAT: dwarf
 
   ReadLaterE2ETests:
     type: bundle.ui-testing
@@ -213,6 +225,9 @@ targets:
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+      configs:
+        Developer:
+          DEBUG_INFORMATION_FORMAT: dwarf
 
   ReadLaterVisualTests:
     type: bundle.ui-testing
@@ -240,6 +255,9 @@ targets:
         CODE_SIGNING_ALLOWED[sdk=macosx*]: YES
         CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
         CODE_SIGNING_REQUIRED[sdk=macosx*]: NO
+      configs:
+        Developer:
+          DEBUG_INFORMATION_FORMAT: dwarf
 
 schemes:
   ReadLater:

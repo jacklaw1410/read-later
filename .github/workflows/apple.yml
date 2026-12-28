@@ -230,6 +230,16 @@ jobs:
       - name: generate project
         working-directory: apps/apple
         run: xcodegen generate
+      # Share the SwiftPM manifest cache primed by the nightly release guard.
+      - name: cache SwiftPM
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-${{ hashFiles('packages/*/Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.xcode }}-
       - name: cache compilation cache
         uses: actions/cache@v6
         with:

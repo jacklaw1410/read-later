@@ -13,16 +13,16 @@ runs:
   using: composite
   steps:
     - name: select Xcode 27.2
-      shell: bash
-      run: |
-        sudo xcode-select -s /Applications/Xcode_27.2.app
-        xcodebuild -version
-        version="$(xcodebuild -version)"
-        grep -qx 'Xcode 27.2' <<< "$version"
-        grep -qx 'Build version 27B52' <<< "$version"
-    - name: version outputs
       id: versions
       shell: bash
       run: |
-        echo "xcode=$(xcodebuild -version | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
-        echo "swift=$(swift --version | head -1 | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
+        sudo xcode-select -s /Applications/Xcode_27.2.app
+        version="$(xcodebuild -version)"
+        printf '%s\n' "$version"
+        grep -qx 'Xcode 27.2' <<< "$version"
+        grep -qx 'Build version 27B52' <<< "$version"
+        swift_version="$(swift --version | head -1)"
+        xcode_key="$(printf '%s\n' "$version" | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
+        swift_key="$(printf '%s\n' "$swift_version" | tr -cs 'A-Za-z0-9.-' '-' | sed 's/-$//')"
+        echo "xcode=$xcode_key" >> "$GITHUB_OUTPUT"
+        echo "swift=$swift_key" >> "$GITHUB_OUTPUT"
