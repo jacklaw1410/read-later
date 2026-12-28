@@ -17,15 +17,15 @@ final class TitleRepeatTests: XCTestCase {
         defer { app.terminate() }
 
         let library = app.buttons[AccessibilityID.entryLibrary]
-        XCTAssertTrue(library.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
+        XCTAssertTrue(library.waitUntilExists(timeout: Waits.screen), "entry screen did not appear")
         JourneySteps.tap(app, library)
 
         let row = app.buttons.containing(.staticText, identifier: TitleRepeatExpectation.title).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: Waits.screen), "seeded article is not in the library")
+        XCTAssertTrue(row.waitUntilExists(timeout: Waits.screen), "seeded article is not in the library")
         JourneySteps.tap(app, row)
 
         let header = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
-        XCTAssertTrue(header.waitForExistence(timeout: Waits.screen), "reader header is missing")
+        XCTAssertTrue(header.waitUntilExists(timeout: Waits.screen), "reader header is missing")
         XCTAssertEqual(JourneySteps.displayed(header), TitleRepeatExpectation.title)
 
         let body = readerText(app, until: TitleRepeatExpectation.firstParagraph)
@@ -33,7 +33,7 @@ final class TitleRepeatTests: XCTestCase {
         XCTAssertFalse(body.contains(TitleRepeatExpectation.repeated), "the first paragraph repeats the title")
 
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
-        XCTAssertTrue(progress.waitForExistence(timeout: Waits.screen), "progress is missing")
+        XCTAssertTrue(progress.waitUntilExists(timeout: Waits.screen), "progress is missing")
         let atStart = try XCTUnwrap(progress.value as? String, "the progress element has no value")
         XCTAssertTrue(
             atStart.hasSuffix("0/\(TitleRepeatExpectation.spokenWords)"),
@@ -41,13 +41,9 @@ final class TitleRepeatTests: XCTestCase {
         )
 
         JourneySteps.tap(app, app.buttons[AccessibilityID.readerPlayPause])
-        let started = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value != %@", atStart),
-            object: progress
-        )
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [started], timeout: Waits.state),
-            .completed,
+        let started = NSPredicate(format: "value != %@", atStart)
+        XCTAssertTrue(
+            Waits.poll(timeout: Waits.state) { started.evaluate(with: progress) },
             "playback did not start at the first real paragraph"
         )
     }

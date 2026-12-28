@@ -33,7 +33,7 @@ final class LaunchSurfaceTests: XCTestCase {
         )
         let play = app.buttons[AccessibilityID.readerPlayPause]
         XCTAssertTrue(
-            play.waitForExistence(timeout: Waits.screen),
+            play.waitUntilExists(timeout: Waits.screen),
             "the seeded article did not open from the --debug.storeDir store"
         )
 

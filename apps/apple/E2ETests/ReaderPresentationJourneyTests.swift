@@ -24,7 +24,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             XCTContext.runActivity(named: "Given the reader presentation fixture is showing") { _ in
                 openFixture(app)
 
-                XCTAssertTrue(grid.waitForExistence(timeout: Waits.screen), "the table grid did not appear")
+                XCTAssertTrue(grid.waitUntilExists(timeout: Waits.screen), "the table grid did not appear")
             }
             XCTContext.runActivity(named: "When the table caption is scrolled into view") { _ in
                 scrollIntoView(app, element: caption)
@@ -101,7 +101,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                 openFixture(app)
             }
             XCTContext.runActivity(named: "When the reader scrolls from the top of the article") { _ in
-                XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+                XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
                 for _ in 0..<5 { wash.swipeDown() }
                 Artefacts.capture(app, name: "ios-reader-presentation-document-order", in: self)
             }
@@ -151,11 +151,11 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             }
             XCTContext.runActivity(named: "When I open the enlarge dialog and zoom") { _ in
                 JourneySteps.tap(app, placeholder)
-                XCTAssertTrue(dialog.waitForExistence(timeout: Waits.state), "the enlarge dialog did not open")
+                XCTAssertTrue(dialog.waitUntilExists(timeout: Waits.state), "the enlarge dialog did not open")
 
-                XCTAssertTrue(zoomIn.waitForExistence(timeout: Waits.state), "zoom-in is missing")
-                XCTAssertTrue(zoomOut.waitForExistence(timeout: Waits.state), "zoom-out is missing")
-                XCTAssertTrue(close.waitForExistence(timeout: Waits.state), "close is missing")
+                XCTAssertTrue(zoomIn.waitUntilExists(timeout: Waits.state), "zoom-in is missing")
+                XCTAssertTrue(zoomOut.waitUntilExists(timeout: Waits.state), "zoom-out is missing")
+                XCTAssertTrue(close.waitUntilExists(timeout: Waits.state), "close is missing")
                 XCTAssertEqual(zoomIn.label, "Zoom in")
                 XCTAssertEqual(zoomOut.label, "Zoom out")
                 XCTAssertEqual(close.label, "Close")
@@ -289,7 +289,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             XCTContext.runActivity(named: "Given the sample article is open") { _ in
                 JourneySteps.openSample(app)
 
-                XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+                XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
             }
             XCTContext.runActivity(named: "When the reader reaches the pull quote in the body") { _ in
                 XCTAssertFalse(shell.exists, "pull quote renders the skip shell; it reads where it stands")
@@ -325,25 +325,25 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                 block.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
             }
             XCTContext.runActivity(named: "Then the hit card names its word and shows an open-link chip") { _ in
-                XCTAssertTrue(hitCard.waitForExistence(timeout: Waits.state), "the linked hit word opened no card")
+                XCTAssertTrue(hitCard.waitUntilExists(timeout: Waits.state), "the linked hit word opened no card")
                 XCTAssertEqual(JourneySteps.displayed(word), "susurrus")
                 XCTAssertTrue(
-                    app.buttons[AccessibilityID.lookupOpenLink].waitForExistence(timeout: Waits.state),
+                    app.buttons[AccessibilityID.lookupOpenLink].waitUntilExists(timeout: Waits.state),
                     "the hit card for a linked word has no open-link chip"
                 )
                 Artefacts.capture(app, name: "ios-lookup-link-hit", in: self)
             }
             XCTContext.runActivity(named: "When I close it and tap the linked miss word") { _ in
                 JourneySteps.tap(app, app.buttons.matching(NSPredicate(format: "label == %@", "Close")).firstMatch)
-                XCTAssertTrue(hitCard.waitForNonExistence(timeout: Waits.state), "the hit card did not close")
+                XCTAssertTrue(hitCard.waitUntilGone(timeout: Waits.state), "the hit card did not close")
 
                 block.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75)).tap()
             }
             XCTContext.runActivity(named: "Then the miss card names its word and shows an open-link chip") { _ in
-                XCTAssertTrue(missCard.waitForExistence(timeout: Waits.state), "the linked miss word opened no card")
+                XCTAssertTrue(missCard.waitUntilExists(timeout: Waits.state), "the linked miss word opened no card")
                 XCTAssertEqual(JourneySteps.displayed(missWord), "zxqv")
                 XCTAssertTrue(
-                    app.buttons[AccessibilityID.lookupOpenLink].waitForExistence(timeout: Waits.state),
+                    app.buttons[AccessibilityID.lookupOpenLink].waitUntilExists(timeout: Waits.state),
                     "the miss card for a linked word has no open-link chip"
                 )
                 Artefacts.capture(app, name: "ios-lookup-link-miss", in: self)
@@ -367,7 +367,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             XCTContext.runActivity(named: "Given the sample article is open") { _ in
                 JourneySteps.openSample(app)
 
-                XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+                XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
             }
             XCTContext.runActivity(named: "When I scroll the footnote marker into view") { _ in
                 var hittable = marker.exists && marker.isHittable
@@ -383,7 +383,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                 JourneySteps.tap(app, marker)
             }
             XCTContext.runActivity(named: "Then the footnote opens with a Close control") { _ in
-                XCTAssertTrue(note.waitForExistence(timeout: Waits.state), "the footnote did not open")
+                XCTAssertTrue(note.waitUntilExists(timeout: Waits.state), "the footnote did not open")
                 XCTAssertTrue(close.exists, "the footnote has no Close control")
             }
             XCTContext.runActivity(named: "When I dismiss the footnote") { _ in
@@ -395,7 +395,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             }
             XCTContext.runActivity(named: "Then the footnote closes") { _ in
                 XCTAssertTrue(
-                    note.waitForNonExistence(timeout: Waits.state),
+                    note.waitUntilGone(timeout: Waits.state),
                     "Escape did not close the footnote"
                 )
                 XCTAssertFalse(close.exists, "the Close control outlived the footnote")
@@ -413,28 +413,26 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             let miss = app.descendants(matching: .any)[AccessibilityID.missCard]
             let notNow = app.buttons[AccessibilityID.missNotNow]
             XCTContext.runActivity(named: "Given a pasted article whose every word is unknown (\"zxqv\" repeated)") { _ in
-                XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
+                XCTAssertTrue(open.waitUntilExists(timeout: Waits.screen), "entry screen did not appear")
 
-                XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
+                XCTAssertTrue(field.waitUntilExists(timeout: Waits.state), "the entry field did not appear")
                 JourneySteps.focus(app, field)
         #if os(macOS)
                 let tall = String(repeating: "zxqv ", count: 200)
                 field.click()
                 let edit = app.menuBars.menuBarItems["Edit"]
                 let selectAll = edit.menuItems["Select All"]
-                XCTAssertTrue(selectAll.waitForExistence(timeout: Waits.state), "no Select All menu item")
+                XCTAssertTrue(selectAll.waitUntilExists(timeout: Waits.state), "no Select All menu item")
                 selectAll.click()
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(tall, forType: .string)
                 let paste = edit.menuItems["Paste"]
-                XCTAssertTrue(paste.waitForExistence(timeout: Waits.state), "no Paste menu item")
+                XCTAssertTrue(paste.waitUntilExists(timeout: Waits.state), "no Paste menu item")
                 paste.click()
-                let pasted = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value CONTAINS %@", "zxqv"),
-                    object: field
-                )
                 XCTAssertTrue(
-                    XCTWaiter().wait(for: [pasted], timeout: Waits.state) == .completed,
+                    Waits.poll(timeout: Waits.state) {
+                        JourneySteps.displayedValue(field).contains("zxqv")
+                    },
                     "the paste did not fill the entry field, got: \(JourneySteps.displayedValue(field))"
                 )
         #else
@@ -445,12 +443,12 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                 JourneySteps.tap(app, open)
 
                 XCTAssertTrue(
-                    title.waitForExistence(timeout: Waits.screen),
+                    title.waitUntilExists(timeout: Waits.screen),
                     "the pasted article did not open"
                 )
             }
             XCTContext.runActivity(named: "When the reader taps a word in the body") { _ in
-                XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+                XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
 
                 var opened = false
                 for dx in [0.5, 0.35, 0.65] {
@@ -460,7 +458,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                     #else
                     wash.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).tap()
                     #endif
-                    if miss.waitForExistence(timeout: Waits.state) {
+                    if miss.waitUntilExists(timeout: Waits.state) {
                         opened = true
                         break
                     }
@@ -469,7 +467,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
             }
             XCTContext.runActivity(named: "Then the miss card names that word") { _ in
                 let word = JourneySteps.texts(app, id: AccessibilityID.missWord)
-                XCTAssertTrue(word.waitForExistence(timeout: Waits.state), "the card does not name the word")
+                XCTAssertTrue(word.waitUntilExists(timeout: Waits.state), "the card does not name the word")
                 XCTAssertEqual(JourneySteps.displayed(word), "zxqv")
 
                 XCTAssertTrue(notNow.exists, "the Not now button is missing")
@@ -483,7 +481,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
                 JourneySteps.tap(app, notNow)
 
                 XCTAssertTrue(
-                    miss.waitForNonExistence(timeout: Waits.state),
+                    miss.waitUntilGone(timeout: Waits.state),
                     "the miss card did not close"
                 )
                 XCTAssertTrue(
@@ -497,13 +495,13 @@ final class ReaderPresentationJourneyTests: XCTestCase {
 
     private func openFixture(_ app: XCUIApplication) {
         let library = app.buttons[AccessibilityID.entryLibrary]
-        XCTAssertTrue(library.waitForExistence(timeout: Waits.screen), "the entry screen did not appear")
+        XCTAssertTrue(library.waitUntilExists(timeout: Waits.screen), "the entry screen did not appear")
         JourneySteps.tap(app, library)
         let row = JourneySteps.texts(app, id: fixtureTitle)
-        XCTAssertTrue(row.waitForExistence(timeout: Waits.screen), "the fixture row is missing")
+        XCTAssertTrue(row.waitUntilExists(timeout: Waits.screen), "the fixture row is missing")
         JourneySteps.tap(app, row)
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
-        XCTAssertTrue(title.waitForExistence(timeout: Waits.screen), "the reader did not open")
+        XCTAssertTrue(title.waitUntilExists(timeout: Waits.screen), "the reader did not open")
         XCTAssertEqual(JourneySteps.displayed(title), fixtureTitle, "the reader presentation fixture is not the open article")
     }
 
@@ -529,7 +527,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
 
     private func scrollIntoView(_ app: XCUIApplication, element: XCUIElement) {
         let wash = app.scrollViews[AccessibilityID.readerWash]
-        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+        XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
         for _ in 0..<15 {
             if element.exists, element.isHittable { return }
             wash.swipeUp()
@@ -543,7 +541,7 @@ final class ReaderPresentationJourneyTests: XCTestCase {
         maxDrags: Int = 15
     ) {
         let wash = app.scrollViews[AccessibilityID.readerWash]
-        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+        XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
         let viewport = wash.frame
         let startY = 0.65 + dragSpan / 2
         let endY = 0.65 - dragSpan / 2
@@ -567,18 +565,10 @@ final class ReaderPresentationJourneyTests: XCTestCase {
     }
 
     private func waitForEnabled(_ element: XCUIElement, enabled: Bool, timeout: TimeInterval) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "enabled == %@", NSNumber(value: enabled)),
-            object: element
-        )
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+        Waits.poll(timeout: timeout) { element.isEnabled == enabled }
     }
 
     private func waitForGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"),
-            object: element
-        )
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+        element.waitUntilGone(timeout: timeout)
     }
 }

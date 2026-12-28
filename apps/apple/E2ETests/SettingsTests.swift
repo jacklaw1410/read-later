@@ -10,19 +10,19 @@ final class SettingsTests: XCTestCase {
             let app = AppLauncher.launch()
             XCTContext.runActivity(named: "Given the settings sheet is showing") { _ in
                 let settings = app.buttons[AccessibilityID.entrySettings]
-                XCTAssertTrue(settings.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
+                XCTAssertTrue(settings.waitUntilExists(timeout: Waits.screen), "entry screen did not appear")
                 JourneySteps.tap(app, settings)
 
                 let appearance = JourneySteps.settingsControl(app, id: AccessibilityID.settingsAppearance)
                 XCTAssertTrue(
-                    appearance.waitForExistence(timeout: Waits.screen),
+                    appearance.waitUntilExists(timeout: Waits.screen),
                     "the appearance control is missing"
                 )
             }
             XCTContext.runActivity(named: "When I set the appearance to dark") { _ in
                 let appearance = JourneySteps.settingsControl(app, id: AccessibilityID.settingsAppearance)
                 let dark = JourneySteps.settingsOption(in: appearance, label: "Dark")
-                XCTAssertTrue(dark.waitForExistence(timeout: Waits.state), "the dark option is missing")
+                XCTAssertTrue(dark.waitUntilExists(timeout: Waits.state), "the dark option is missing")
                 JourneySteps.tap(app, dark)
                 waitForSelected(dark, timeout: Waits.state, message: "the dark option did not select")
             }
@@ -33,14 +33,14 @@ final class SettingsTests: XCTestCase {
             XCTContext.runActivity(named: "And I open settings again") { _ in
                 let settingsAgain = app.buttons[AccessibilityID.entrySettings]
                 XCTAssertTrue(
-                    settingsAgain.waitForExistence(timeout: Waits.screen),
+                    settingsAgain.waitUntilExists(timeout: Waits.screen),
                     "entry screen did not reappear"
                 )
                 JourneySteps.tap(app, settingsAgain)
 
                 let appearanceAgain = JourneySteps.settingsControl(app, id: AccessibilityID.settingsAppearance)
                 XCTAssertTrue(
-                    appearanceAgain.waitForExistence(timeout: Waits.screen),
+                    appearanceAgain.waitUntilExists(timeout: Waits.screen),
                     "the appearance control is missing after relaunch"
                 )
             }
@@ -48,7 +48,7 @@ final class SettingsTests: XCTestCase {
                 let appearanceAgain = JourneySteps.settingsControl(app, id: AccessibilityID.settingsAppearance)
                 let darkAgain = JourneySteps.settingsOption(in: appearanceAgain, label: "Dark")
                 XCTAssertTrue(
-                    darkAgain.waitForExistence(timeout: Waits.state),
+                    darkAgain.waitUntilExists(timeout: Waits.state),
                     "the dark option is missing after relaunch"
                 )
                 waitForSelected(darkAgain, timeout: Waits.state, message: "the dark choice did not survive")
@@ -65,19 +65,19 @@ final class SettingsTests: XCTestCase {
             let app = AppLauncher.launch()
             XCTContext.runActivity(named: "Given the settings sheet is showing") { _ in
                 let settings = app.buttons[AccessibilityID.entrySettings]
-                XCTAssertTrue(settings.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
+                XCTAssertTrue(settings.waitUntilExists(timeout: Waits.screen), "entry screen did not appear")
                 JourneySteps.tap(app, settings)
 
                 let handedness = JourneySteps.settingsControl(app, id: AccessibilityID.settingsHandedness)
                 XCTAssertTrue(
-                    handedness.waitForExistence(timeout: Waits.screen),
+                    handedness.waitUntilExists(timeout: Waits.screen),
                     "the play-side control is missing"
                 )
             }
             XCTContext.runActivity(named: "When I flip the play button to the left") { _ in
                 let handedness = JourneySteps.settingsControl(app, id: AccessibilityID.settingsHandedness)
                 let left = JourneySteps.settingsOption(in: handedness, label: "Left")
-                XCTAssertTrue(left.waitForExistence(timeout: Waits.state), "the left option is missing")
+                XCTAssertTrue(left.waitUntilExists(timeout: Waits.state), "the left option is missing")
                 JourneySteps.tap(app, left)
             }
             XCTContext.runActivity(named: "Then the left side is selected") { _ in
@@ -92,14 +92,14 @@ final class SettingsTests: XCTestCase {
             XCTContext.runActivity(named: "And I open settings again") { _ in
                 let settingsAgain = app.buttons[AccessibilityID.entrySettings]
                 XCTAssertTrue(
-                    settingsAgain.waitForExistence(timeout: Waits.screen),
+                    settingsAgain.waitUntilExists(timeout: Waits.screen),
                     "entry screen did not reappear"
                 )
                 JourneySteps.tap(app, settingsAgain)
 
                 let handednessAgain = JourneySteps.settingsControl(app, id: AccessibilityID.settingsHandedness)
                 XCTAssertTrue(
-                    handednessAgain.waitForExistence(timeout: Waits.screen),
+                    handednessAgain.waitUntilExists(timeout: Waits.screen),
                     "the play-side control is missing after relaunch"
                 )
             }
@@ -107,7 +107,7 @@ final class SettingsTests: XCTestCase {
                 let handednessAgain = JourneySteps.settingsControl(app, id: AccessibilityID.settingsHandedness)
                 let leftAgain = JourneySteps.settingsOption(in: handednessAgain, label: "Left")
                 XCTAssertTrue(
-                    leftAgain.waitForExistence(timeout: Waits.state),
+                    leftAgain.waitUntilExists(timeout: Waits.state),
                     "the left option is missing after relaunch"
                 )
                 if leftAgain.isSelected {
@@ -125,11 +125,6 @@ final class SettingsTests: XCTestCase {
         timeout: TimeInterval,
         message: String
     ) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isSelected == true"),
-            object: element
-        )
-        let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
-        XCTAssertTrue(result == .completed, message)
+        XCTAssertTrue(Waits.poll(timeout: timeout) { element.isSelected }, message)
     }
 }

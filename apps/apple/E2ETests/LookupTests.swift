@@ -15,7 +15,7 @@ final class LookupTests: XCTestCase {
                 openFixture(app)
 
                 XCTAssertTrue(
-                    app.scrollViews[AccessibilityID.readerWash].waitForExistence(timeout: Waits.screen),
+                    app.scrollViews[AccessibilityID.readerWash].waitUntilExists(timeout: Waits.screen),
                     "the reader body did not appear"
                 )
             }
@@ -56,7 +56,7 @@ final class LookupTests: XCTestCase {
                 }
 
                 func waitForCard() -> CardState {
-                    guard eitherCard.waitForExistence(timeout: Waits.state) else { return .none }
+                    guard eitherCard.waitUntilExists(timeout: Waits.state) else { return .none }
                     if hitCard.exists { return .hit }
                     if missCard.exists { return .miss }
                     XCTFail("a card is open but neither card query matches its identifier")
@@ -74,7 +74,7 @@ final class LookupTests: XCTestCase {
                     scrim.tap()
                     #endif
                     XCTAssertTrue(
-                        eitherCard.waitForNonExistence(timeout: Waits.state),
+                        eitherCard.waitUntilGone(timeout: Waits.state),
                         "the card stayed open after the scrim tap, so the next tap would land on its scrim"
                     )
                 }
@@ -99,7 +99,7 @@ final class LookupTests: XCTestCase {
 
                         let word = JourneySteps.texts(app, id: AccessibilityID.lookupWord)
                         XCTAssertTrue(
-                            word.waitForExistence(timeout: Waits.state),
+                            word.waitUntilExists(timeout: Waits.state),
                             "the hit card does not name the word"
                         )
                         let shown = JourneySteps.displayed(word)
@@ -110,7 +110,7 @@ final class LookupTests: XCTestCase {
 
                         let gloss = JourneySteps.texts(app, id: AccessibilityID.lookupGloss)
                         XCTAssertTrue(
-                            gloss.waitForExistence(timeout: Waits.state),
+                            gloss.waitUntilExists(timeout: Waits.state),
                             "the hit card carries no gloss"
                         )
                         XCTAssertNotNil(
@@ -129,7 +129,7 @@ final class LookupTests: XCTestCase {
 
                         let word = JourneySteps.texts(app, id: AccessibilityID.missWord)
                         XCTAssertTrue(
-                            word.waitForExistence(timeout: Waits.state),
+                            word.waitUntilExists(timeout: Waits.state),
                             "the miss card does not name the word"
                         )
                         let shown = JourneySteps.displayed(word)
@@ -169,15 +169,15 @@ final class LookupTests: XCTestCase {
 
     private func openFixture(_ app: XCUIApplication) {
         let library = app.buttons[AccessibilityID.entryLibrary]
-        XCTAssertTrue(library.waitForExistence(timeout: Waits.screen), "the entry screen did not appear")
+        XCTAssertTrue(library.waitUntilExists(timeout: Waits.screen), "the entry screen did not appear")
         JourneySteps.tap(app, library)
 
         let row = JourneySteps.texts(app, id: fixtureTitle)
-        XCTAssertTrue(row.waitForExistence(timeout: Waits.screen), "the fixture is not in the library")
+        XCTAssertTrue(row.waitUntilExists(timeout: Waits.screen), "the fixture is not in the library")
         JourneySteps.tap(app, row)
 
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
-        XCTAssertTrue(title.waitForExistence(timeout: Waits.screen), "the fixture did not open")
+        XCTAssertTrue(title.waitUntilExists(timeout: Waits.screen), "the fixture did not open")
         XCTAssertEqual(
             JourneySteps.displayed(title),
             fixtureTitle,
@@ -187,7 +187,7 @@ final class LookupTests: XCTestCase {
 
     private func scrollIntoView(_ app: XCUIApplication, element: XCUIElement) {
         let wash = app.scrollViews[AccessibilityID.readerWash]
-        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body did not appear")
+        XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body did not appear")
         for _ in 0..<15 {
             if element.exists, element.isHittable { return }
             wash.swipeUp()

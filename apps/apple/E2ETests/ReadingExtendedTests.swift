@@ -15,18 +15,18 @@ final class ReadingExtendedTests: XCTestCase {
                 JourneySteps.openSample(app)
             }
             try XCTContext.runActivity(named: "And the reader is paused at the first word") { _ in
-                XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+                XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
                 XCTAssertEqual(play.label, "Play", "the reader did not start paused")
 
                 XCTAssertTrue(
-                    progress.waitForExistence(timeout: Waits.screen),
+                    progress.waitUntilExists(timeout: Waits.screen),
                     "the reading progress element is missing"
                 )
                 start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
             }
             XCTContext.runActivity(named: "When I step forward one sentence") { _ in
                 let next = app.buttons[AccessibilityID.readerStepForward]
-                XCTAssertTrue(next.waitForExistence(timeout: Waits.screen), "the next-sentence step is missing")
+                XCTAssertTrue(next.waitUntilExists(timeout: Waits.screen), "the next-sentence step is missing")
                 JourneySteps.tap(app, next)
             }
             XCTContext.runActivity(named: "Then the reading progress changes") { _ in
@@ -57,7 +57,7 @@ final class ReadingExtendedTests: XCTestCase {
             XCTContext.runActivity(named: "When I set the speed to 1.2x") { _ in
                 setSpeed(app, to: "1.2×", label: "Speed 1.2 times")
 
-                XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+                XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
                 JourneySteps.tap(app, play)
                 waitForLabel("Pause", on: play, timeout: Waits.state, "playback did not start")
                 JourneySteps.tap(app, play)
@@ -70,13 +70,13 @@ final class ReadingExtendedTests: XCTestCase {
             XCTContext.runActivity(named: "And I open the sample article again") { _ in
                 JourneySteps.openLibraryRow(app, title: "The Quiet Power of Slow Reading")
                 XCTAssertTrue(
-                    JourneySteps.texts(app, id: AccessibilityID.readerTitle).waitForExistence(timeout: Waits.screen),
+                    JourneySteps.texts(app, id: AccessibilityID.readerTitle).waitUntilExists(timeout: Waits.screen),
                     "the library row did not reopen the article"
                 )
             }
             XCTContext.runActivity(named: "Then the speed still reads 1.2x") { _ in
                 let speed = app.buttons[AccessibilityID.readerSpeed]
-                XCTAssertTrue(speed.waitForExistence(timeout: Waits.screen), "the speed control is missing")
+                XCTAssertTrue(speed.waitUntilExists(timeout: Waits.screen), "the speed control is missing")
                 XCTAssertEqual(JourneySteps.displayed(speed), "Speed 1.2 times", "the speed did not survive the relaunch")
                 Artefacts.capture(app, name: "ios-speed", in: self)
             }
@@ -95,10 +95,10 @@ final class ReadingExtendedTests: XCTestCase {
             try XCTContext.runActivity(named: "Given the sample article is open at the fast scripted voice") { _ in
                 JourneySteps.openSample(app)
 
-                XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+                XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
 
                 XCTAssertTrue(
-                    progress.waitForExistence(timeout: Waits.screen),
+                    progress.waitUntilExists(timeout: Waits.screen),
                     "the reading progress element is missing"
                 )
                 start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
@@ -137,12 +137,12 @@ final class ReadingExtendedTests: XCTestCase {
             try XCTContext.runActivity(named: "Given the sample article is playing") { _ in
                 JourneySteps.openSample(app)
 
-                XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+                XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
                 JourneySteps.tap(app, play)
                 waitForLabel("Pause", on: play, timeout: Waits.state, "the play button did not start the voice")
 
                 XCTAssertTrue(
-                    progress.waitForExistence(timeout: Waits.screen),
+                    progress.waitUntilExists(timeout: Waits.screen),
                     "the reading progress element is missing"
                 )
                 start = try XCTUnwrap(progress.value as? String, "the progress element has no value")
@@ -185,7 +185,7 @@ final class ReadingExtendedTests: XCTestCase {
                     AccessibilityID.clock,
                 ] {
                     XCTAssertTrue(
-                        app.descendants(matching: .any)[id].waitForExistence(timeout: Waits.screen),
+                        app.descendants(matching: .any)[id].waitUntilExists(timeout: Waits.screen),
                         "missing rail control \(id)"
                     )
                 }
@@ -202,7 +202,7 @@ final class ReadingExtendedTests: XCTestCase {
             XCTContext.runActivity(named: "Given the sample article is open") { _ in
                 JourneySteps.openSample(app)
 
-                XCTAssertTrue(clock.waitForExistence(timeout: Waits.screen), "the clock is missing")
+                XCTAssertTrue(clock.waitUntilExists(timeout: Waits.screen), "the clock is missing")
                 start = JourneySteps.displayedValue(clock)
                 XCTAssertTrue(start.contains("left"), "the clock did not start in time+count mode: \(start)")
             }
@@ -243,7 +243,7 @@ final class ReadingExtendedTests: XCTestCase {
             XCTContext.runActivity(named: "Given the sample article is open") { _ in
                 JourneySteps.openSample(app)
 
-                XCTAssertTrue(dot.waitForExistence(timeout: Waits.screen), "the follow dot is missing")
+                XCTAssertTrue(dot.waitUntilExists(timeout: Waits.screen), "the follow dot is missing")
                 XCTAssertEqual(dot.label, "Following wash, tap to hold", "the dot did not start following")
             }
             XCTContext.runActivity(named: "When I tap the follow dot") { _ in
@@ -261,7 +261,7 @@ final class ReadingExtendedTests: XCTestCase {
 
     private func setSpeed(_ app: XCUIApplication, to option: String, label: String) {
         let speed = app.buttons[AccessibilityID.railSpeed]
-        XCTAssertTrue(speed.waitForExistence(timeout: Waits.screen), "the speed control is missing")
+        XCTAssertTrue(speed.waitUntilExists(timeout: Waits.screen), "the speed control is missing")
         JourneySteps.tap(app, speed)
         JourneySteps.tap(app, speed)
         waitForLabel(label, on: speed, timeout: Waits.state, "the speed did not change")
@@ -311,8 +311,6 @@ final class ReadingExtendedTests: XCTestCase {
         timeout: TimeInterval,
         _ message: String
     ) {
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
-        XCTAssertTrue(result == .completed, message)
+        XCTAssertTrue(Waits.poll(timeout: timeout) { predicate.evaluate(with: element) }, message)
     }
 }

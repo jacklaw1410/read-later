@@ -14,43 +14,34 @@ final class CrossAppPasteTests: XCTestCase {
             "BoardWriter did not launch"
         )
         XCTAssertTrue(
-            writer.staticTexts["Board written"].waitForExistence(timeout: 5),
+            writer.staticTexts["Board written"].waitUntilExists(timeout: 5),
             "BoardWriter did not report its write"
         )
         writer.terminate()
 
         let app = AppLauncher.launch()
         let field = app.textViews[AccessibilityID.entryLinkField]
-        XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
+        XCTAssertTrue(field.waitUntilExists(timeout: Waits.state), "the entry field did not appear")
         JourneySteps.focus(app, field)
         field.press(forDuration: 1.2)
         let selectAll = app.menuItems["Select All"]
-        XCTAssertTrue(selectAll.waitForExistence(timeout: Waits.state), "no Select All menu")
+        XCTAssertTrue(selectAll.waitUntilExists(timeout: Waits.state), "no Select All menu")
         selectAll.tap()
         app.typeText("\u{8}")
 
         let sysPaste = app.buttons[AccessibilityID.entryPaste].firstMatch
-        XCTAssertTrue(sysPaste.waitForExistence(timeout: Waits.state), "the paste line is missing")
+        XCTAssertTrue(sysPaste.waitUntilExists(timeout: Waits.state), "the paste line is missing")
         JourneySteps.dismissKeyboardIfPresent(app)
-        let enabled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "enabled == true"), object: sysPaste
-        )
-        let result = XCTWaiter().wait(for: [enabled], timeout: Waits.state)
         XCTAssertTrue(
-            result == .completed,
+            Waits.poll(timeout: Waits.state) { sysPaste.isEnabled },
             "the paste button never enabled"
         )
         JourneySteps.tap(app, sysPaste)
 
-        let filled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(
-                format: "value CONTAINS %@", "example.com"
-            ),
-            object: field
-        )
-        let delivered = XCTWaiter().wait(for: [filled], timeout: 10)
         XCTAssertTrue(
-            delivered == .completed,
+            Waits.poll(timeout: 10) {
+                JourneySteps.displayedValue(field).contains("example.com")
+            },
             "the tap did not fill the field, got: \(JourneySteps.displayedValue(field))"
         )
     }
@@ -86,36 +77,33 @@ final class CrossAppPasteTests: XCTestCase {
             "BoardWriter did not launch"
         )
         XCTAssertTrue(
-            writer.staticTexts["Board written"].waitForExistence(timeout: 5),
+            writer.staticTexts["Board written"].waitUntilExists(timeout: 5),
             "BoardWriter did not report its write"
         )
         writer.terminate()
 
         let app = AppLauncher.launch()
         let field = app.textViews[AccessibilityID.entryLinkField]
-        XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
+        XCTAssertTrue(field.waitUntilExists(timeout: Waits.state), "the entry field did not appear")
         JourneySteps.focus(app, field)
         field.press(forDuration: 1.2)
         let selectAll = app.menuItems["Select All"]
-        XCTAssertTrue(selectAll.waitForExistence(timeout: Waits.state), "no Select All menu")
+        XCTAssertTrue(selectAll.waitUntilExists(timeout: Waits.state), "no Select All menu")
         selectAll.tap()
         app.typeText("\u{8}")
 
         let sysPaste = app.buttons[AccessibilityID.entryPaste].firstMatch
-        XCTAssertTrue(sysPaste.waitForExistence(timeout: Waits.state), "the paste line is missing")
+        XCTAssertTrue(sysPaste.waitUntilExists(timeout: Waits.state), "the paste line is missing")
         JourneySteps.dismissKeyboardIfPresent(app)
-        let enabled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "enabled == true"), object: sysPaste
-        )
         XCTAssertTrue(
-            XCTWaiter().wait(for: [enabled], timeout: Waits.state) == .completed,
+            Waits.poll(timeout: Waits.state) { sysPaste.isEnabled },
             "the paste button never enabled"
         )
         JourneySteps.tap(app, sysPaste)
 
         let note = app.staticTexts[EntryCopy.pasteBlockedNote]
         XCTAssertTrue(
-            note.waitForExistence(timeout: 12),
+            note.waitUntilExists(timeout: 12),
             "the blocked note never appeared; field holds: \(JourneySteps.displayedValue(field))"
         )
     }
