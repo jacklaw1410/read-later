@@ -28,7 +28,7 @@ final class EntryOpenPerformanceTests: XCTestCase {
             "--debug.storeDir=\(store.path)",
         ])
         XCTAssertTrue(
-            app.buttons[AccessibilityID.entryOpen].waitForExistence(timeout: Waits.screen),
+            app.buttons[AccessibilityID.entryOpen].waitUntilExists(timeout: Waits.screen),
             "the entry screen did not appear"
         )
     }
@@ -75,11 +75,11 @@ final class EntryOpenPerformanceTests: XCTestCase {
             closeReader()
         }
         XCTAssertTrue(
-            app.buttons[AccessibilityID.entryOpen].waitForExistence(timeout: Waits.screen),
+            app.buttons[AccessibilityID.entryOpen].waitUntilExists(timeout: Waits.screen),
             "the entry screen did not appear"
         )
         let field = app.textViews[AccessibilityID.entryLinkField]
-        XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
+        XCTAssertTrue(field.waitUntilExists(timeout: Waits.state), "the entry field did not appear")
         let value = (field.value as? String) ?? ""
         XCTAssertTrue(
             value.contains("fixture.readlater.invalid/long-article-fixture"),
@@ -89,7 +89,7 @@ final class EntryOpenPerformanceTests: XCTestCase {
 
     private func openFromEntry() {
         let open = app.buttons[AccessibilityID.entryOpen]
-        XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "the Open button is missing")
+        XCTAssertTrue(open.waitUntilExists(timeout: Waits.screen), "the Open button is missing")
         let firstFramesBefore = telemetryEvents().filter {
             $0.event == TelemetryName.readerFirstFrame
         }.count
@@ -103,7 +103,7 @@ final class EntryOpenPerformanceTests: XCTestCase {
         )
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
         XCTAssertTrue(
-            title.waitForExistence(timeout: 60),
+            title.waitUntilExists(timeout: 60),
             "the Reader did not open the long-article entry fixture"
         )
         XCTAssertEqual(
@@ -131,10 +131,10 @@ final class EntryOpenPerformanceTests: XCTestCase {
 
     private func closeReader() {
         let back = app.buttons[AccessibilityID.readerBack]
-        XCTAssertTrue(back.waitForExistence(timeout: Waits.screen), "the reader Back button is missing")
+        XCTAssertTrue(back.waitUntilExists(timeout: Waits.screen), "the reader Back button is missing")
         JourneySteps.tap(app, back)
         XCTAssertTrue(
-            app.buttons[AccessibilityID.entryOpen].waitForExistence(timeout: Waits.screen),
+            app.buttons[AccessibilityID.entryOpen].waitUntilExists(timeout: Waits.screen),
             "the entry screen did not return after closing the reader"
         )
     }

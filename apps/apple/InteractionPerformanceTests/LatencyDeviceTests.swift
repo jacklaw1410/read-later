@@ -111,7 +111,7 @@ extension InteractionPerformanceTests {
         JourneySteps.openLibraryRow(app, title: run.articleTitle)
 
         XCTAssertTrue(
-            app.buttons[AccessibilityID.readerPlayPause].waitForExistence(timeout: Waits.screen),
+            app.buttons[AccessibilityID.readerPlayPause].waitUntilExists(timeout: Waits.screen),
             "the seeded article did not open"
         )
     }
@@ -167,7 +167,7 @@ extension InteractionPerformanceTests {
     private func scrubBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
-        XCTAssertTrue(progress.waitForExistence(timeout: Waits.screen), "the reading progress element is missing")
+        XCTAssertTrue(progress.waitUntilExists(timeout: Waits.screen), "the reading progress element is missing")
         var rng = SplitMix64(state: run.seed)
         var log: [String] = []
 
@@ -248,7 +248,7 @@ extension InteractionPerformanceTests {
     private func lookupBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         let wash = app.scrollViews[AccessibilityID.readerWash]
-        XCTAssertTrue(wash.waitForExistence(timeout: Waits.screen), "the reader body is missing")
+        XCTAssertTrue(wash.waitUntilExists(timeout: Waits.screen), "the reader body is missing")
         let card = app.otherElements[AccessibilityID.lookupCard]
         let miss = app.otherElements[AccessibilityID.missCard]
         var rng = SplitMix64(state: run.seed)
@@ -283,7 +283,7 @@ extension InteractionPerformanceTests {
             let tapStart = Date()
             wash.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
             let opened: String? = {
-                if card.waitForExistence(timeout: 0.8) { return "card" }
+                if card.waitUntilExists(timeout: 0.8) { return "card" }
                 if miss.exists { return "miss" }
                 return nil
             }()
@@ -297,8 +297,8 @@ extension InteractionPerformanceTests {
             log.append("lookup \(lookups): \(kind) opened at (\(dx), \(dy)) tap-to-card \(String(format: "%.0f", popoverMs)) ms")
             let closeStart = Date()
             dismissCardIfPresent(app)
-            _ = card.waitForNonExistence(timeout: Waits.state)
-            _ = miss.waitForNonExistence(timeout: Waits.state)
+            _ = card.waitUntilGone(timeout: Waits.state)
+            _ = miss.waitUntilGone(timeout: Waits.state)
             if play.label == "Play" {
                 JourneySteps.tap(app, play)
                 _ = waitForLabel("Pause", on: play)
@@ -329,20 +329,20 @@ extension InteractionPerformanceTests {
         var log: [String] = []
         for cycle in 1...run.cycles {
             let library = app.buttons[AccessibilityID.entryLibrary]
-            guard library.waitForExistence(timeout: Waits.screen) else {
+            guard library.waitUntilExists(timeout: Waits.screen) else {
                 log.append("open \(cycle): library button missing")
                 break
             }
             JourneySteps.tap(app, library)
             let row = app.buttons.containing(.staticText, identifier: run.articleTitle).firstMatch
-            guard row.waitForExistence(timeout: Waits.screen) else {
+            guard row.waitUntilExists(timeout: Waits.screen) else {
                 log.append("open \(cycle): no library row for title")
                 break
             }
             let tapStart = Date()
             JourneySteps.tap(app, row)
             let reader = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
-            if reader.waitForExistence(timeout: Waits.screen) {
+            if reader.waitUntilExists(timeout: Waits.screen) {
                 let openMs = Date().timeIntervalSince(tapStart) * 1000.0
                 log.append("open \(cycle): reader showing, tap-to-reader \(String(format: "%.0f", openMs)) ms")
             } else {
@@ -350,12 +350,12 @@ extension InteractionPerformanceTests {
                 break
             }
             let back = app.buttons[AccessibilityID.readerBack]
-            guard back.waitForExistence(timeout: Waits.screen) else {
+            guard back.waitUntilExists(timeout: Waits.screen) else {
                 log.append("open \(cycle): back button missing")
                 break
             }
             JourneySteps.tap(app, back)
-            if library.waitForExistence(timeout: Waits.screen) {
+            if library.waitUntilExists(timeout: Waits.screen) {
                 log.append("open \(cycle): back at entry")
             } else {
                 log.append("open \(cycle): entry did not return")
@@ -370,8 +370,8 @@ extension InteractionPerformanceTests {
         let speed = app.buttons[AccessibilityID.readerSpeed]
         let plus = app.buttons[AccessibilityID.railSpeedPlus]
         let minus = app.buttons[AccessibilityID.railSpeedMinus]
-        XCTAssertTrue(plus.waitForExistence(timeout: Waits.screen), "the speed plus stepper is missing")
-        XCTAssertTrue(minus.waitForExistence(timeout: Waits.screen), "the speed minus stepper is missing")
+        XCTAssertTrue(plus.waitUntilExists(timeout: Waits.screen), "the speed plus stepper is missing")
+        XCTAssertTrue(minus.waitUntilExists(timeout: Waits.screen), "the speed minus stepper is missing")
         var log: [String] = []
 
         guard startPlayback(app, play) else {
@@ -410,7 +410,7 @@ extension InteractionPerformanceTests {
     private func seekBatch(_ app: XCUIApplication, run: DeviceRun) {
         let play = app.buttons[AccessibilityID.readerPlayPause]
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
-        XCTAssertTrue(progress.waitForExistence(timeout: Waits.screen), "the reading progress element is missing")
+        XCTAssertTrue(progress.waitUntilExists(timeout: Waits.screen), "the reading progress element is missing")
         var rng = SplitMix64(state: run.seed &+ 0x9E37)
         var log: [String] = []
 
@@ -465,9 +465,7 @@ extension InteractionPerformanceTests {
 
     @discardableResult
     private func waitForLabel(_ expected: String, on element: XCUIElement, timeout: TimeInterval = Waits.state) -> Bool {
-        let predicate = NSPredicate(format: "label == %@", expected)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        element.waitUntilLabel(expected, timeout: timeout)
     }
 
     private func attach(_ lines: [String], name: String) {

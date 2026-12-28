@@ -8,7 +8,7 @@ final class EntryTests: XCTestCase {
             XCTContext.runActivity(named: "Given the app starts with no saved state") { _ in }
             let open = app.buttons[AccessibilityID.entryOpen]
             XCTContext.runActivity(named: "And the entry screen is showing") { _ in
-                XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
+                XCTAssertTrue(open.waitUntilExists(timeout: Waits.screen), "entry screen did not appear")
             }
             XCTContext.runActivity(named: "And the link field holds the sample link") { _ in
                 XCTAssertTrue(
@@ -21,7 +21,7 @@ final class EntryTests: XCTestCase {
             }
             XCTContext.runActivity(named: "Then the sample article is showing") { _ in
                 let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
-                XCTAssertTrue(title.waitForExistence(timeout: Waits.screen), "the article did not open")
+                XCTAssertTrue(title.waitUntilExists(timeout: Waits.screen), "the article did not open")
                 XCTAssertEqual(JourneySteps.displayed(title), "The Quiet Power of Slow Reading")
                 Artefacts.capture(app, name: "ios-article", in: self)
             }
@@ -38,7 +38,7 @@ final class EntryTests: XCTestCase {
             XCTContext.runActivity(named: "And I go back before playing a word") { _ in
                 JourneySteps.tap(app, app.buttons[AccessibilityID.readerBack])
                 XCTAssertTrue(
-                    app.buttons[AccessibilityID.entryOpen].waitForExistence(timeout: Waits.screen),
+                    app.buttons[AccessibilityID.entryOpen].waitUntilExists(timeout: Waits.screen),
                     "exit did not return to entry"
                 )
             }
@@ -46,7 +46,7 @@ final class EntryTests: XCTestCase {
                 JourneySteps.tap(app, app.buttons[AccessibilityID.entryLibrary])
                 let row = JourneySteps.texts(app, id: ArticleLibrary.title)
                 XCTAssertTrue(
-                    row.waitForExistence(timeout: Waits.state),
+                    row.waitUntilExists(timeout: Waits.state),
                     "an immediate back lost the library row"
                 )
             }
@@ -58,7 +58,7 @@ final class EntryTests: XCTestCase {
             let app = AppLauncher.launch()
             let field = app.textViews[AccessibilityID.entryLinkField]
             XCTContext.runActivity(named: "Given the entry field is empty") { _ in
-                XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
+                XCTAssertTrue(field.waitUntilExists(timeout: Waits.state), "the entry field did not appear")
                 JourneySteps.clearField(field, in: app)
             }
             XCTContext.runActivity(named: "When the reader taps Open") { _ in
@@ -68,7 +68,7 @@ final class EntryTests: XCTestCase {
             let error = app.descendants(matching: .any)[AccessibilityID.entryError]
             XCTContext.runActivity(named: "Then the error box shows") { _ in
                 XCTAssertTrue(
-                    error.waitForExistence(timeout: Waits.state),
+                    error.waitUntilExists(timeout: Waits.state),
                     "a refused Open showed no error"
                 )
             }
@@ -88,9 +88,9 @@ final class EntryTests: XCTestCase {
             let library = app.buttons[AccessibilityID.entryLibrary]
             let settings = app.buttons[AccessibilityID.entrySettings]
             XCTContext.runActivity(named: "Given the entry screen is showing with the keyboard down") { _ in
-                XCTAssertTrue(field.waitForExistence(timeout: Waits.state), "the entry field did not appear")
-                XCTAssertTrue(library.waitForExistence(timeout: Waits.state), "the Library chrome did not appear")
-                XCTAssertTrue(settings.waitForExistence(timeout: Waits.state), "the Settings chrome did not appear")
+                XCTAssertTrue(field.waitUntilExists(timeout: Waits.state), "the entry field did not appear")
+                XCTAssertTrue(library.waitUntilExists(timeout: Waits.state), "the Library chrome did not appear")
+                XCTAssertTrue(settings.waitUntilExists(timeout: Waits.state), "the Settings chrome did not appear")
             }
             let libraryY = library.frame.minY
             let settingsY = settings.frame.minY
@@ -136,7 +136,7 @@ final class EntryTests: XCTestCase {
                 )
 
                 let open = app.buttons[AccessibilityID.entryOpen]
-                XCTAssertTrue(open.waitForExistence(timeout: Waits.state), "the Open button did not appear")
+                XCTAssertTrue(open.waitUntilExists(timeout: Waits.state), "the Open button did not appear")
                 var attempts = 0
                 while !open.isHittable && attempts < 3 {
                     field.swipeUp()

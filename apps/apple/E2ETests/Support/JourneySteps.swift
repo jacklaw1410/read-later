@@ -7,15 +7,15 @@ import AppKit
 enum JourneySteps {
     static func openSample(_ app: XCUIApplication) {
         let open = app.buttons[AccessibilityID.entryOpen]
-        XCTAssertTrue(open.waitForExistence(timeout: Waits.screen), "entry screen did not appear")
+        XCTAssertTrue(open.waitUntilExists(timeout: Waits.screen), "entry screen did not appear")
         tap(app, open)
         #if os(macOS)
-        if open.waitForExistence(timeout: 3) {
+        if open.waitUntilExists(timeout: 3) {
             JourneySteps.tap(app, open)
         }
         #endif
         XCTAssertTrue(
-            JourneySteps.texts(app, id: AccessibilityID.readerTitle).waitForExistence(timeout: Waits.screen),
+            JourneySteps.texts(app, id: AccessibilityID.readerTitle).waitUntilExists(timeout: Waits.screen),
             "the article did not open"
         )
     }
@@ -40,7 +40,7 @@ enum JourneySteps {
     static func tap(_ app: XCUIApplication, _ element: XCUIElement) {
         front(app)
         XCTAssertTrue(
-            element.waitForExistence(timeout: Waits.state),
+            element.waitUntilExists(timeout: Waits.state),
             "the tap target did not exist: \(element)"
         )
         let deadline = Date().addingTimeInterval(Waits.state)
@@ -55,7 +55,7 @@ enum JourneySteps {
         #if os(iOS)
         for _ in 0..<3 {
             tap(app, field)
-            if app.keyboards.firstMatch.waitForExistence(timeout: Waits.state) {
+            if app.keyboards.firstMatch.waitUntilExists(timeout: Waits.state) {
                 return
             }
         }
@@ -106,17 +106,17 @@ enum JourneySteps {
 
     static func openLibraryRow(_ app: XCUIApplication, title: String) {
         let library = app.buttons[AccessibilityID.entryLibrary]
-        XCTAssertTrue(library.waitForExistence(timeout: Waits.screen), "the library button is missing")
+        XCTAssertTrue(library.waitUntilExists(timeout: Waits.screen), "the library button is missing")
         tap(app, library)
         #if os(macOS)
         let row = app.buttons.containing(.any, identifier: title).firstMatch
         #else
         let row = app.buttons.containing(.staticText, identifier: title).firstMatch
         #endif
-        XCTAssertTrue(row.waitForExistence(timeout: Waits.screen), "no library row for \(title)")
+        XCTAssertTrue(row.waitUntilExists(timeout: Waits.screen), "no library row for \(title)")
         tap(app, row)
         XCTAssertTrue(
-            texts(app, id: AccessibilityID.readerTitle).waitForExistence(timeout: Waits.screen),
+            texts(app, id: AccessibilityID.readerTitle).waitUntilExists(timeout: Waits.screen),
             "the library row did not open"
         )
     }
@@ -126,9 +126,7 @@ enum JourneySteps {
         let done = doneButton(app)
         guard done.exists else { return }
         tapOnce(done)
-        let gone = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"), object: done)
-        _ = XCTWaiter.wait(for: [gone], timeout: Waits.state)
+        _ = done.waitUntilGone(timeout: Waits.state)
         #endif
     }
 
@@ -139,7 +137,7 @@ enum JourneySteps {
         field.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         #else
         focus(app, field)
-        if !app.menuItems["Select All"].waitForExistence(timeout: 1) {
+        if !app.menuItems["Select All"].waitUntilExists(timeout: 1) {
             tap(app, field)
         }
         selectAll(in: app)
@@ -150,7 +148,7 @@ enum JourneySteps {
     static func selectAll(in app: XCUIApplication) {
         let selectAll = app.menuItems["Select All"]
         XCTAssertTrue(
-            selectAll.waitForExistence(timeout: Waits.state),
+            selectAll.waitUntilExists(timeout: Waits.state),
             "no Select All menu over the field"
         )
         selectAll.tap()

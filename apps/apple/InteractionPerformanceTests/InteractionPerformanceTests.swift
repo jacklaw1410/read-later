@@ -244,7 +244,7 @@ final class InteractionPerformanceTests: XCTestCase {
     private func tapPlayToggle(_ app: XCUIApplication, expect: String, message: String) {
         let play = playButton(app)
         JourneySteps.tap(app, play)
-        if pollReaderLabel(expect, on: play, timeout: 2) { return }
+        if play.waitUntilLabel(expect, timeout: 2) { return }
         JourneySteps.tap(app, play)
         waitForReaderLabel(expect, on: app, message)
     }
@@ -254,7 +254,7 @@ final class InteractionPerformanceTests: XCTestCase {
         let before = JourneySteps.displayed(speed)
         let stepper = app.buttons[speedUpNext ? AccessibilityID.railSpeedPlus : AccessibilityID.railSpeedMinus]
         XCTAssertTrue(
-            stepper.waitForExistence(timeout: Waits.state),
+            stepper.waitUntilExists(timeout: Waits.state),
             "the speed stepper is missing"
         )
         JourneySteps.tap(app, stepper)
@@ -272,7 +272,7 @@ final class InteractionPerformanceTests: XCTestCase {
     private func scrubAct(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
         XCTAssertTrue(
-            progress.waitForExistence(timeout: Waits.screen),
+            progress.waitUntilExists(timeout: Waits.screen),
             "the reading progress element is missing"
         )
         let sweep: [CGFloat] = scrubForwardNext ? Self.scrubSweep : Array(Self.scrubSweep.reversed())
@@ -354,7 +354,7 @@ final class InteractionPerformanceTests: XCTestCase {
     private func presentAct(_ app: XCUIApplication) {
         _ = tapWordUntilLookup(app, at: hitPoint)
         XCTAssertTrue(
-            hitCard(app).waitForExistence(timeout: Waits.state),
+            hitCard(app).waitUntilExists(timeout: Waits.state),
             "the hit card did not appear"
         )
     }
@@ -377,7 +377,7 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private func resumeAct(_ app: XCUIApplication) {
         dismissCard(app)
-        if pollReaderLabel("Pause", on: playButton(app), timeout: 2) { return }
+        if playButton(app).waitUntilLabel("Pause", timeout: 2) { return }
         dismissCard(app)
         waitForReaderLabel("Pause", on: app, "the voice did not resume after the card closed")
     }
@@ -385,7 +385,7 @@ final class InteractionPerformanceTests: XCTestCase {
     private func cardCloseAct(_ app: XCUIApplication) {
         dismissCard(app)
         XCTAssertTrue(
-            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            eitherCard(app).waitUntilGone(timeout: Waits.state),
             "the card did not close"
         )
     }
@@ -401,7 +401,7 @@ final class InteractionPerformanceTests: XCTestCase {
         )
         dismissCard(app)
         XCTAssertTrue(
-            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            eitherCard(app).waitUntilGone(timeout: Waits.state),
             "the lookup card did not close"
         )
     }
@@ -425,24 +425,16 @@ final class InteractionPerformanceTests: XCTestCase {
     ) {
         for _ in 0 ..< 2 {
             JourneySteps.tap(app, play)
-            if pollReaderLabel(expected, on: play, timeout: 3) { return }
+            if play.waitUntilLabel(expected, timeout: 3) { return }
         }
-        XCTAssertTrue(pollReaderLabel(expected, on: play, timeout: Waits.state), message)
-    }
-
-    private func pollReaderLabel(
-        _ expected: String, on element: XCUIElement, timeout: TimeInterval
-    ) -> Bool {
-        let predicate = NSPredicate(format: "label == %@", expected)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        XCTAssertTrue(play.waitUntilLabel(expected, timeout: Waits.state), message)
     }
 
     private func closeCardIfOpen(_ app: XCUIApplication) {
         guard eitherCard(app).exists else { return }
         dismissCard(app)
         XCTAssertTrue(
-            eitherCard(app).waitForNonExistence(timeout: Waits.state),
+            eitherCard(app).waitUntilGone(timeout: Waits.state),
             "the previous lookup card did not close during setup"
         )
     }
@@ -453,14 +445,14 @@ final class InteractionPerformanceTests: XCTestCase {
         ensurePlaying(app)
         _ = tapWordUntilLookup(app, at: point)
         XCTAssertTrue(
-            eitherCard(app).waitForExistence(timeout: Waits.state),
+            eitherCard(app).waitUntilExists(timeout: Waits.state),
             "the precondition card did not open"
         )
     }
 
     private func resetPositionToStart(_ app: XCUIApplication) {
         let progress = app.descendants(matching: .any)[AccessibilityID.readerProgress]
-        guard progress.waitForExistence(timeout: Waits.screen) else { return }
+        guard progress.waitUntilExists(timeout: Waits.screen) else { return }
         let commitsBefore = telemetryEvents().filter { $0.event == TelemetryName.scrubCommit }.count
         JourneySteps.front(app)
         let coordinate = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
@@ -478,7 +470,7 @@ final class InteractionPerformanceTests: XCTestCase {
         scrollLinkedBlockIntoView(app)
         _ = tapWordUntilLookup(app, at: point)
         XCTAssertTrue(
-            eitherCard(app).waitForExistence(timeout: Waits.state),
+            eitherCard(app).waitUntilExists(timeout: Waits.state),
             "the precondition card did not open"
         )
     }
@@ -505,13 +497,13 @@ final class InteractionPerformanceTests: XCTestCase {
             if waitForLookupOutcome(app, word: word, expected: expected, timeout: 5, baseline: baseline) {
                 if eitherCard(app).exists {
                     dismissCard(app)
-                    _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
+                    _ = eitherCard(app).waitUntilGone(timeout: Waits.state)
                 }
                 return point
             }
             if eitherCard(app).exists {
                 dismissCard(app)
-                _ = eitherCard(app).waitForNonExistence(timeout: Waits.state)
+                _ = eitherCard(app).waitUntilGone(timeout: Waits.state)
             }
             scrollLinkedBlockIntoView(app)
         }
@@ -537,7 +529,7 @@ final class InteractionPerformanceTests: XCTestCase {
     private func tapWord(_ app: XCUIApplication, at point: CGVector) {
         let block = linkedBlock(app)
         XCTAssertTrue(
-            block.waitForExistence(timeout: Waits.screen),
+            block.waitUntilExists(timeout: Waits.screen),
             "the linked-word block never surfaced"
         )
         JourneySteps.front(app)
@@ -564,9 +556,9 @@ final class InteractionPerformanceTests: XCTestCase {
         }
         guard landed else { return false }
         if expected == .hit {
-            XCTAssertTrue(hitCard(app).waitForExistence(timeout: Waits.state), "the hit card did not appear")
+            XCTAssertTrue(hitCard(app).waitUntilExists(timeout: Waits.state), "the hit card did not appear")
         } else {
-            XCTAssertTrue(missCard(app).waitForExistence(timeout: Waits.state), "the miss card did not appear")
+            XCTAssertTrue(missCard(app).waitUntilExists(timeout: Waits.state), "the miss card did not appear")
         }
         return true
     }
@@ -593,19 +585,19 @@ final class InteractionPerformanceTests: XCTestCase {
     private func openFixture(_ app: XCUIApplication) {
         let library = app.buttons[AccessibilityID.entryLibrary]
         XCTAssertTrue(
-            library.waitForExistence(timeout: Waits.screen),
+            library.waitUntilExists(timeout: Waits.screen),
             "the entry screen did not appear"
         )
         JourneySteps.tap(app, library)
         let row = JourneySteps.texts(app, id: "Reader Presentation Fixture")
         XCTAssertTrue(
-            row.waitForExistence(timeout: Waits.screen),
+            row.waitUntilExists(timeout: Waits.screen),
             "the fixture row is missing"
         )
         JourneySteps.tap(app, row)
         let title = JourneySteps.texts(app, id: AccessibilityID.readerTitle)
         XCTAssertTrue(
-            title.waitForExistence(timeout: Waits.screen),
+            title.waitUntilExists(timeout: Waits.screen),
             "the reader did not open"
         )
         XCTAssertEqual(
@@ -617,7 +609,7 @@ final class InteractionPerformanceTests: XCTestCase {
 
     private func playButton(_ app: XCUIApplication) -> XCUIElement {
         let play = app.buttons[AccessibilityID.readerPlayPause]
-        XCTAssertTrue(play.waitForExistence(timeout: Waits.screen), "the play button is missing")
+        XCTAssertTrue(play.waitUntilExists(timeout: Waits.screen), "the play button is missing")
         return play
     }
 
@@ -631,7 +623,7 @@ final class InteractionPerformanceTests: XCTestCase {
         let block = linkedBlock(app)
         let wash = app.scrollViews[AccessibilityID.readerWash]
         XCTAssertTrue(
-            wash.waitForExistence(timeout: Waits.screen),
+            wash.waitUntilExists(timeout: Waits.screen),
             "the reader body did not appear"
         )
         for _ in 0 ..< 15 {
@@ -684,10 +676,8 @@ final class InteractionPerformanceTests: XCTestCase {
         _ expected: String, on app: XCUIApplication, _ message: String
     ) {
         let target = playButton(app)
-        let predicate = NSPredicate(format: "label == %@", expected)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: target)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [expectation], timeout: Waits.state), .completed,
+        XCTAssertTrue(
+            target.waitUntilLabel(expected, timeout: Waits.state),
             message
         )
     }
