@@ -124,7 +124,7 @@ enum JourneySteps {
         #if os(iOS)
         let done = doneButton(app)
         guard done.exists else { return }
-        tapOnce(done)
+        tapOnce(done, hittable: done.isHittable)
         _ = done.waitUntilGone(timeout: Waits.state)
         #endif
     }
