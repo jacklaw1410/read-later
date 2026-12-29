@@ -27,6 +27,7 @@ final class InteractionPerformanceTests: XCTestCase {
         "testLookupPresentPerformance", "testLookupResumePerformance",
         "testCardClosePerformance",
     ]
+    private static let positionResetMethods = lookupMethods.union(["testScrubPerformance"])
 
     private var app: XCUIApplication!
     private var directory: URL!
@@ -59,7 +60,9 @@ final class InteractionPerformanceTests: XCTestCase {
             missPoint = Self.sharedMissPoint
             closeCardIfOpen(app)
             ensurePaused(app)
-            resetPositionToStart(app)
+            if Self.positionResetMethods.contains(where: { name.contains($0) }) {
+                resetPositionToStart(app)
+            }
         } else {
             Self.sharedApp = nil
             Self.calibrated = false

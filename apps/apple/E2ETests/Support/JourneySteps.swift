@@ -43,12 +43,15 @@ enum JourneySteps {
             element.waitUntilExists(timeout: Waits.state),
             "the tap target did not exist: \(element)"
         )
-        let deadline = Date().addingTimeInterval(Waits.state)
-        while Date() < deadline && (!element.isHittable || !element.isEnabled) {
-            Thread.sleep(forTimeInterval: 0.25)
+        var enabled = false
+        var hittable = false
+        Waits.poll(timeout: Waits.state) {
+            enabled = element.isEnabled
+            hittable = element.isHittable
+            return enabled && hittable
         }
-        XCTAssertTrue(element.isEnabled, "the tap target stayed disabled: \(element)")
-        tapOnce(element)
+        XCTAssertTrue(enabled, "the tap target stayed disabled: \(element)")
+        tapOnce(element, hittable: hittable)
     }
 
     static func focus(_ app: XCUIApplication, _ field: XCUIElement) {
@@ -65,19 +68,15 @@ enum JourneySteps {
         #endif
     }
 
-    private static func tapOnce(_ element: XCUIElement) {
+    private static func tapOnce(_ element: XCUIElement, hittable: Bool) {
         #if os(macOS)
-        let deadline = Date().addingTimeInterval(Waits.state)
-        while Date() < deadline && !element.isHittable {
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        if element.isHittable {
+        if hittable {
             element.click()
         } else {
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         }
         #else
-        if element.isHittable {
+        if hittable {
             element.tap()
         } else {
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

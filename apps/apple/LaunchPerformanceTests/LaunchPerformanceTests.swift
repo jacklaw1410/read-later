@@ -2,7 +2,13 @@ import ReadLaterUI
 import XCTest
 
 final class LaunchPerformanceTests: XCTestCase {
-    private static let iterations = 10
+    private static func integerEnvironment(_ name: String, fallback: Int) -> Int {
+        let env = ProcessInfo.processInfo.environment
+        return env["TEST_RUNNER_\(name)"].flatMap(Int.init)
+            ?? env["TESTRUNNER_\(name)"].flatMap(Int.init)
+            ?? env[name].flatMap(Int.init)
+            ?? fallback
+    }
 
     func testLaunchPerformance() throws {
         let metric = XCTOSSignpostMetric(
@@ -11,7 +17,8 @@ final class LaunchPerformanceTests: XCTestCase {
             name: "launch"
         )
         let options = XCTMeasureOptions()
-        options.iterationCount = Self.iterations
+        options.iterationCount = max(
+            1, Self.integerEnvironment("READ_LATER_BENCH_ITERATIONS", fallback: 10))
         measure(metrics: [metric], options: options) {
             let app = XCUIApplication()
             app.launchArguments = []
@@ -23,14 +30,16 @@ final class LaunchPerformanceTests: XCTestCase {
             )
             let entry = app.descendants(matching: .any)[AccessibilityID.entryStrip]
             let reader = app.descendants(matching: .any)[AccessibilityID.readerTitle]
+            var surfaced = false
             let deadline = Date().addingTimeInterval(30)
-            while Date() < deadline && !entry.exists && !reader.exists {
+            while Date() < deadline {
+                if entry.exists || reader.exists {
+                    surfaced = true
+                    break
+                }
                 Thread.sleep(forTimeInterval: 0.05)
             }
-            XCTAssertTrue(
-                entry.exists || reader.exists,
-                "the app did not present its first surface"
-            )
+            XCTAssertTrue(surfaced, "the app did not present its first surface")
             Thread.sleep(forTimeInterval: 0.2)
             app.terminate()
         }
